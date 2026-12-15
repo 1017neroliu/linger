@@ -133,3 +133,26 @@ def test_websocket_presence(tmp_path):
             assert events[2]["tool"] == "time" and all(
                 set(e) == {"state", "tool"} for e in events
             )
+
+
+def test_stage_preferences(tmp_path):
+    async def check(c, get, post, wait):
+        p = (await get("profile"))["profile"]
+        assert p["stage"]["reply"] == "desk"
+        edit = dict(
+            expected="",
+            revision=0,
+            stage=dict(idle="stand", color="jade", pace="soft", reply="keys"),
+        )
+        assert (
+            await c.post("profile/look", json={**edit, "stage": {"color": "bad"}})
+        ).status_code == 422
+        updated = (await post("profile/look", **edit))["profile"]
+        assert updated["stage"] == edit["stage"]
+        assert updated["previous"] == "" and updated["look_revision"] == 1
+        assert (await c.post("profile/look", json=edit)).status_code == 409
+        restored = (await post("profile/look", expected="", revision=1))["profile"]
+        assert restored["stage"] == p["stage"] and restored["look_revision"] == 2
+        assert not (await get("profile"))["pictures"]
+
+    asyncio.run(scenario(tmp_path, check))

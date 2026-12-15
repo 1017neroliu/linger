@@ -11,7 +11,17 @@ from pydantic import BaseModel, Field
 from storage import atomic
 
 
+class StageLook(BaseModel):
+    idle: Literal["natural", "stand", "listen"] = "natural"
+    reply: Literal["desk", "keys", "listen"] = "desk"
+    color: Literal["original", "jade", "violet", "rose", "blue"] = "original"
+    pace: Literal["normal", "soft", "quick"] = "normal"
+
+
 class Profile(BaseModel):
+    stage: StageLook = Field(default_factory=StageLook)
+    previous_stage: StageLook | None = None
+    look_revision: int = Field(0, ge=0)
     name: str = Field("灵儿", min_length=1, max_length=20)
     address: str = Field("", max_length=32)
     tone: str = Field("自然、清晰", max_length=100)
@@ -47,7 +57,9 @@ class Picture(BaseModel):
 
 class LookChange(BaseModel):
     expected: str = Field(max_length=50)
-    picture: Picture | None = None  # 不带图片即回退
+    revision: int | None = Field(None, ge=0)
+    stage: StageLook | None = None
+    picture: Picture | None = None  # 未提供新造型时回退
 
 
 def read_profile(store):
@@ -152,7 +164,16 @@ def routes(app, jobs, active):
     @app.post("/api/profile")
     async def save(p: Profile):
         old = read_profile(store)
-        p.previous = old.avatar if old.avatar != p.avatar else old.previous
+        # 兼容只提供头像的旧设置页，保留已选的动作和配色。
+        if not {"look_revision", "stage"}.intersection(p.model_fields_set):
+            p.look_revision = old.look_revision
+            p.stage = old.stage
+        if p.look_revision != old.look_revision:
+            raise HTTPException(409, "形象已变化，请刷新后重试")
+        changed = (p.avatar, p.stage) != (old.avatar, old.stage)
+        p.previous = old.avatar if changed else old.previous
+        p.previous_stage = old.stage if changed else old.previous_stage
+        p.look_revision = old.look_revision + int(changed)
         p.welcomed = bool(old.welcomed or old.avatar or p.avatar or p.welcomed)
         raw = p.model_dump_json()
         pics = pictures()
@@ -191,12 +212,21 @@ def routes(app, jobs, active):
     async def change_look(change: LookChange):
         # 图片与切换在同一次本机请求中完成，避免旧页面覆盖最新称呼或头像。
         p = read_profile(store)
-        if change.expected != p.avatar:
+        if change.expected != p.avatar or change.revision not in (
+            None,
+            p.look_revision,
+        ):
             raise HTTPException(409, "形象已在其他页面更改，请刷新后再试")
-        if change.picture:
+        if change.stage is not None:
+            if change.picture or change.revision is None:
+                raise HTTPException(400, "请指定单个造型和当前版本")
+            p.avatar = ""
+            p.stage = change.stage
+        elif change.picture:
             p.avatar = await upload(change.picture)
         elif p.previous is not None:
             p.avatar = p.previous
+            p.stage = p.previous_stage or p.stage
         else:
             raise HTTPException(409, "没有可回退的形象")
         p.welcomed = True
@@ -210,6 +240,7 @@ def routes(app, jobs, active):
             raise HTTPException(409, "请先切换并保存其他头像或背景")
         if key == p.previous:
             p.previous = None
+            p.previous_stage = None
             atomic(store.memory / "identity.json", p.model_dump_json())
         (folder / (key + ".b64")).unlink()
         (folder / (key + ".json")).unlink(missing_ok=True)
