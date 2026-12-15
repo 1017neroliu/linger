@@ -1,0 +1,398 @@
+const states = {
+  idle: "空闲",
+  rest: "休息",
+  warming: "启动中",
+  thinking: "思考中",
+  working: "工作中",
+  typing: "正在回复",
+  listening: "正在听",
+  speaking: "正在朗读",
+  background: "后台任务中",
+  offline: "连接已断开",
+  waiting: "等待确认",
+  notifying: "新提醒",
+  error: "出错",
+  done: "完成",
+};
+let idleTimer, resetTimer;
+function setMood(state, tool = "") {
+  portrait.mood(state, tool);
+  const button = $("#companion");
+  clearTimeout(resetTimer);
+  clearTimeout(idleTimer);
+  button.dataset.state = state;
+  if (!controller) $("#status").textContent = states[state];
+  button.title = states[state] + " · 设置形象与查看运行状态";
+  if (["error", "done", "notifying"].includes(state))
+    resetTimer = setTimeout(
+      () => portrait.settle(),
+      state === "notifying" ? 3000 : state === "done" ? 2000 : 2200,
+    );
+  if (state === "idle") idleTimer = setTimeout(() => setMood("rest"), 120000);
+}
+for (const event of ["pointerdown", "keydown"])
+  document.addEventListener(event, () => {
+    if (["idle", "rest"].includes($("#companion").dataset.state))
+      setMood("idle");
+  });
+window.addEventListener("linger-state", ({ detail }) => {
+  if (detail === "notifying") {
+    portrait.notice();
+    if (controller || portrait.occupied()) return;
+  }
+  if (portrait.voicing() && detail !== "waiting") return portrait.settle();
+  if (states[detail]) setMood(detail);
+});
+function applyIdentity(info) {
+  const { profile: p, pictures } = info;
+  $("#brandName").textContent = p.name;
+  document.title = p.name + " · Linger";
+  $("h1").textContent =
+    `你好${p.address ? "，" + p.address : ""}，我是${p.name}`;
+  document.body.classList.toggle("still", !p.animate || p.reduced);
+  $(".reactor").classList.toggle("custom", !!p.avatar);
+  window.dispatchEvent(new Event("linger-avatar"));
+  document
+    .querySelectorAll(".assistant")
+    .forEach((el) => (el.dataset.name = p.name));
+  portrait.apply(info);
+}
+setMood("warming");
+api("profile")
+  .then((v) => {
+    applyIdentity(v);
+    portrait.start(v);
+    if (!controller && $("#companion").dataset.state === "warming")
+      setMood("idle");
+  })
+  .catch(() => setMood("error"));
+async function resizePicture(file) {
+  if (
+    !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
+    file.size > 5 * 1024 * 1024
+  )
+    throw Error("请选择 5 MiB 以内的 PNG、JPEG 或 WebP");
+  const bitmap = await createImageBitmap(file);
+  const size = Math.min(bitmap.width, bitmap.height),
+    c = document.createElement("canvas");
+  c.width = c.height = 256;
+  c.getContext("2d").drawImage(
+    bitmap,
+    (bitmap.width - size) / 2,
+    (bitmap.height - size) / 2,
+    size,
+    size,
+    0,
+    0,
+    256,
+    256,
+  );
+  bitmap.close();
+  return c.toDataURL().split(",")[1];
+}
+async function personal(selected) {
+  modal("形象与运行状态");
+  const root = add(panel, "div", "", "studio studioBody personal"),
+    left = add(root, "div", ""),
+    right = add(root, "div", "");
+  const { profile: p, pictures, costumes } = await api("profile");
+  if (!root.isConnected) return;
+  add(left, "h3", "称呼与语气");
+  const form = add(left, "form", "");
+  field(form, "助手名字", "name", p.name).maxLength = 20;
+  field(form, "怎么称呼你", "address", p.address, "text", false).maxLength = 32;
+  field(form, "回答语气", "tone", p.tone, "text", false).maxLength = 100;
+  const label = add(form, "label", "");
+  const toggle = add(label, "input", "");
+  toggle.type = "checkbox";
+  toggle.checked = p.animate;
+  label.append(" 启用状态动画（遵循系统减弱动效设置）");
+  const recallLabel = add(left, "label", "");
+  const follow = add(recallLabel, "input", "");
+  follow.type = "checkbox";
+  follow.checked = p.followups;
+  recallLabel.append(" 在问候时接着聊以前的话题");
+  add(
+    left,
+    "p",
+    "在本机从近 21 天的对话提取一个兴趣、城市和日期，模型模式会发送这些线索与当天相关的周末巡检结果。每天最多一次，不自动联网查询。也可以在记忆手册中写「跟进：我的第一场摄影展」。",
+  );
+  const preferences = portrait.settings(right, p, pictures);
+  let current = selected ?? p.avatar;
+  add(left, "h3", "我的头像");
+  const choices = add(left, "div", "", "faces");
+  for (const key of ["", ...Object.keys(pictures)]) {
+    const b = action(choices, "", () => {
+      current = key;
+      for (const el of choices.children)
+        el.setAttribute("aria-pressed", el === b);
+    });
+    b.ariaLabel = key ? "切换头像 " + key : "冬日灵儿";
+    b.setAttribute("aria-pressed", key === current);
+    if (!key || costumes[key])
+      add(b, "img", "").src = costumePack.avatar(
+        costumes[key] || costumePack.winterLook(),
+      );
+    else {
+      b.textContent = "原图";
+      b.title = "历史原图或背景 · 仅供导出，显示默认角色";
+    }
+  }
+  const upload = field(
+    left,
+    "上传参考图 · 仅取配色",
+    "picture",
+    "",
+    "file",
+    false,
+  );
+  upload.accept = "image/png,image/jpeg,image/webp";
+  action(left, "上传并选中", async () => {
+    if (!upload.files.length) throw Error("请先选择图片");
+    const costume = await costumePack.palette(
+      await resizePicture(upload.files[0]),
+      costumes[current] || costumePack.winterLook(),
+    );
+    const png = await costumePack.png(costume);
+    const key = await api("pictures", { png, costume });
+    costumes[key] = costume;
+    pictures[key] = png;
+    const b = action(choices, "", () => {
+      current = key;
+      for (const el of choices.children)
+        el.setAttribute("aria-pressed", el === b);
+    });
+    b.ariaLabel = "切换头像 " + key;
+    add(b, "img", "").src = costumePack.avatar(costume);
+    b.click();
+    upload.value = "";
+  });
+  action(left, "导出选中头像", () => {
+    if (!current) throw Error("请选择已上传的头像");
+    downloadFile(
+      new Blob(
+        [Uint8Array.from(atob(pictures[current]), (x) => x.charCodeAt(0))],
+        { type: "image/png" },
+      ),
+      "avatar.png",
+    );
+  });
+  if (Object.keys(costumes).length)
+    action(left, "导出部件配置", () => {
+      if (!costumes[current]) throw Error("请选择组装模式制作的头像");
+      downloadFile(
+        new Blob([JSON.stringify(costumes[current], null, 2)], {
+          type: "application/json",
+        }),
+        "costume.json",
+      );
+    });
+  action(left, "移除头像", async () => {
+    if (current && confirm("删除所选头像？")) {
+      await api(`pictures/${current}/delete`, {});
+      await personal();
+    }
+  });
+  const save = submit(form, "保存形象与称呼", async (v) => {
+    const payload = {
+      ...p,
+      ...v,
+      ...(await preferences()),
+      animate: toggle.checked,
+      followups: follow.checked,
+      avatar: current,
+    };
+    await api("profile", payload);
+    applyIdentity(await api("profile"));
+    if (current !== p.avatar) portrait.dismiss();
+    dialog.close();
+  });
+  save.setAttribute("form", "identityForm");
+  form.id = "identityForm";
+  left.append(save);
+  add(right, "h3", "运行状态");
+  const health = add(right, "div", "");
+  async function check() {
+    try {
+      const h = await api("health");
+      health.replaceChildren();
+      card(
+        health,
+        h.database && h.scheduler ? "本机服务正常" : "调度器异常",
+        `已运行 ${Math.floor(h.uptime / 60)} 分钟 · 可用空间 ${(h.free / 2 ** 30).toFixed(1)} GiB`,
+      );
+      card(
+        health,
+        "任务与断点",
+        `进行中 ${h.active} 个对话、${h.jobs} 个任务\n未完成正文 ${h.partial} 条 · 中断任务 ${h.interrupted} 个`,
+      );
+    } catch {
+      health.textContent = "无法读取服务状态，请检查本机服务。";
+      setMood("error");
+    }
+  }
+  action(right, "刷新状态", check);
+  action(right, "打开任务中心", () => $("#jobs").click());
+  add(right, "p", "以下会话有未完成正文。打开最近一次中断的会话可继续生成。");
+  await check();
+  for (const r of await api("checkpoints"))
+    action(right, r.title + " · " + r.size + " 字", () => {
+      if (controller) return;
+      dialog.close();
+      openSession(r.sid);
+    });
+}
+$("#personal").onclick = $("#companion").onclick = () => personal();
+$("#shortcuts").onclick = () => {
+  modal("快捷指令");
+  add(panel, "p", "只填入输入框，检查后再发送。斜杠指令适用于离线模式。");
+  for (const [name, text] of [
+    ["查看时间", "/时间"],
+    ["查看记忆", "/记忆"],
+    ["检索记忆", "/回忆 "],
+    ["记录偏好", "/记住 偏好："],
+    ["会话摘要", "/摘要"],
+    ["搜索网页", "/搜索 "],
+  ])
+    action(panel, name, () => {
+      dialog.close();
+      input.value += text;
+      input.focus();
+    });
+  action(panel, "打开技能库", () => extensions());
+  action(panel, "查看运行状态", () => personal());
+};
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recorder;
+$("#voice").onclick = () => {
+  if (recorder) {
+    recorder.stop();
+    return;
+  }
+  if (!Recognition) {
+    warn(Error("当前浏览器不支持语音识别，可使用系统输入法。"));
+    return;
+  }
+  if (
+    !confirm(
+      "本次使用麦克风，音量在本机驱动角色动作。浏览器可能将音频交给在线语音服务识别。允许本次语音输入？识别结果不会自动发送。",
+    )
+  )
+    return;
+  localReader.stop();
+  if (reading) readAloud("", reading);
+  const r = new Recognition();
+  r.lang = "zh-CN";
+  let stream,
+    context,
+    ended = false;
+  function release() {
+    ended = true;
+    stream?.getTracks().forEach((track) => track.stop());
+    if (context && context.state !== "closed") context.close();
+    liveActor.microphone(null);
+    window.removeEventListener("pagehide", release);
+  }
+  r.onstart = async () => {
+    portrait.voice("listening");
+    window.addEventListener("pagehide", release);
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (ended) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const buf = new Float32Array(analyser.fftSize);
+      liveActor.microphone(() => {
+        analyser.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (const v of buf) sum += v * v;
+        return Math.min(1, Math.sqrt(sum / buf.length) * 9);
+      });
+    } catch {
+      release();
+      if (recorder === r) $("#activity").textContent = "正在听 · 音量不可用";
+    }
+  };
+  r.onresult = (e) => {
+    input.value += e.results[0][0].transcript;
+    input.focus();
+  };
+  r.onerror = () =>
+    warn(Error("语音识别失败，请检查麦克风权限与浏览器语音服务"));
+  r.onend = () => {
+    release();
+    recorder = null;
+    portrait.voice("");
+    $("#voice").textContent = "语音输入";
+  };
+  r.start();
+  recorder = r;
+  $("#voice").textContent = "停止录音";
+};
+let reading;
+function readAloud(text, button) {
+  localReader.stop();
+  if (recorder) return warn(Error("请先停止语音输入"));
+  if (!window.speechSynthesis) {
+    warn(Error("浏览器不支持朗读"));
+    return;
+  }
+  const last = reading;
+  reading = null;
+  speechSynthesis.cancel();
+  if (last) portrait.voice("");
+  if (last) last.textContent = "朗读";
+  if (button === last) return;
+  const voice = speechSynthesis
+    .getVoices()
+    .find((v) => v.localService && v.lang.startsWith("zh"));
+  if (
+    !voice &&
+    !confirm("未找到本地中文声音。浏览器可能使用在线语音服务，是否继续？")
+  )
+    return;
+  reading = button;
+  button.textContent = "停止朗读";
+  const parts = Array.from(text);
+  let index = 0;
+  function next() {
+    if (reading !== button) return;
+    if (index >= parts.length) {
+      reading = null;
+      portrait.voice("");
+      button.textContent = "朗读";
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(
+      parts.slice(index, index + 120).join(""),
+    );
+    index += 120;
+    u.lang = "zh-CN";
+    if (voice) u.voice = voice;
+    u.onstart = () => {
+      if (reading === button) {
+        liveActor.syllable(u.text.length * 245);
+        portrait.voice("speaking");
+      }
+    };
+    u.onboundary = () => {
+      if (reading === button) liveActor.syllable(280);
+    };
+    u.onend = next;
+    u.onerror = () => {
+      if (reading === button) {
+        reading = null;
+        portrait.voice("");
+        button.textContent = "朗读";
+        warn(Error("朗读失败，请检查中文语音包"));
+      }
+    };
+    speechSynthesis.speak(u);
+  }
+  next();
+}

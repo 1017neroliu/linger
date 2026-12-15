@@ -1,0 +1,562 @@
+const tabs = ["目标", "想法", "产物", "巡检", "关系", "整理", "预算"];
+let currentTab = "目标";
+const service = () =>
+  provider.value === "offline"
+    ? "离线模式"
+    : provider.selectedOptions[0].textContent;
+const card = (root, title, detail) => {
+  const row = add(root, "div", "", "sheet");
+  add(row, "strong", title);
+  if (detail) add(row, "p", detail);
+  return row;
+};
+function field(root, title, name, value = "", type = "text", required = true) {
+  const label = add(root, "label", title),
+    el = add(
+      label,
+      Array.isArray(type)
+        ? "select"
+        : type === "textarea"
+          ? "textarea"
+          : "input",
+      "",
+    );
+  el.name = name;
+  el.required = required;
+  if (Array.isArray(type))
+    for (const [id, label] of type) add(el, "option", label).value = id;
+  else if (type !== "textarea") el.type = type;
+  el.value = value;
+  return el;
+}
+function submit(f, text, fn) {
+  const b = add(f, "button", text, "primary");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    b.disabled = true;
+    try {
+      await fn(Object.fromEntries(new FormData(f)));
+    } finally {
+      b.disabled = false;
+    }
+  };
+  return b;
+}
+function jump(box, id) {
+  const b = action(box, "回到会话", () => {
+    dialog.close();
+    openSession(id);
+  });
+  b.disabled = !!controller;
+}
+async function update(path, body, tab = currentTab) {
+  const view = panel.firstElementChild;
+  const result = await api(path, body);
+  await refresh();
+  if (view?.isConnected && dialog.open) await desk(tab);
+  return result;
+}
+async function desk(tab = currentTab) {
+  currentTab = tab;
+  modal("工作台");
+  dialog.scrollTop = 0;
+  const wrap = add(panel, "div", "", "studio"),
+    bar = add(wrap, "div", "", "switches");
+  for (const name of tabs) action(bar, name, () => desk(name), name === tab);
+  const root = add(wrap, "div", "", "studioBody");
+  const state = await api("studio");
+  if (!root.isConnected) return;
+
+  const left = add(root, "div", "", "controls"),
+    right = add(root, "div", "", "results");
+  function reload() {
+    action(right, "刷新状态", () => desk(tab));
+  }
+  if (tab === "产物" && state.drafts.length) root.classList.add("libraryView");
+  if (tab === "目标" || tab === "产物") {
+    const goal = tab === "目标";
+    add(left, "h3", goal ? "推进一个目标" : "创建产物");
+    const f = add(left, "form", "");
+    field(f, "标题", "title").maxLength = 140;
+    field(
+      f,
+      goal ? "目标、限制与第一步" : "要求或正文",
+      "prompt",
+      input.value,
+      "textarea",
+    ).maxLength = goal ? 2500 : 30000;
+    field(f, "交付形式", "format", "md", [
+      ["md", "Markdown 文档"],
+      ["page", "网页"],
+      ["check", "互动清单"],
+    ]);
+    if (!goal)
+      field(f, "创建方式", "provider", "offline", [
+        ["offline", "直接保存正文"],
+        ...(provider.value === "offline"
+          ? []
+          : [[provider.value, service() + " 生成"]]),
+      ]);
+    add(
+      f,
+      "p",
+      goal
+        ? `新建独立会话，由 ${service()} 拆解目标并交付第一步。`
+        : "关联当前会话，网页和清单使用固定模板。",
+    );
+    add(f, "p", "使用模型会发送标题及要求，可能计费。");
+    const b = submit(f, goal ? "创建并推进" : "创建产物", async (v) => {
+      await update("plans", {
+        ...v,
+        goal,
+        sid,
+        provider: v.provider || provider.value,
+      });
+    });
+    if (goal && provider.value === "offline") {
+      b.disabled = true;
+      add(f, "p", "请在对话页切换至模型后创建目标。");
+    }
+    reload();
+    for (const d of state.drafts) {
+      if (goal && !d.goal) continue;
+      const g = state.goals.find((x) => x.id === d.goal),
+        jobs = state.progress.filter((x) => x.draft === d.id);
+      const box = card(
+        right,
+        d.title,
+        `${g ? (g.done ? "已完成" : "进行中") + " · " : ""}${d.revision ? "v" + d.revision : "尚未出稿"} · 会话 #${d.sid}`,
+      );
+      if (g && goal) add(box, "div", g.plan);
+      for (const j of jobs.slice(0, goal ? jobs.length : 1))
+        add(
+          box,
+          "p",
+          `任务 #${j.job} · ${j.status} · ${j.feedback.slice(0, 90)}`,
+        );
+      action(
+        box,
+        d.revision ? "预览" : "查看或重试",
+        () => showDraft(d.id),
+        true,
+      );
+      if (d.revision) {
+        for (const label of ["编辑正文", "历史版本", "提交修改意见"])
+          action(box, label, () => showDraft(d.id, label));
+        action(box, "导出 v" + d.revision, () => exportDraft(d.id, d.revision));
+      }
+      jump(box, d.sid);
+      if (g)
+        action(box, g.done ? "重新打开" : "标为完成", () =>
+          update(`goals/${g.id}/toggle`, {}),
+        );
+    }
+    if (!right.querySelector(".sheet"))
+      add(
+        right,
+        "p",
+        goal
+          ? "还没有目标。试试为下周的分享准备一份提纲。"
+          : "还没有产物。可以先保存一份清单。",
+      );
+  } else if (tab === "想法") {
+    add(left, "h3", "从记忆中选一件小事");
+    add(
+      left,
+      "p",
+      `本地根据档案、长期记忆和今日日记生成。启动会把卡片中的任务发给 ${service()}，可能计费。`,
+    );
+    if (provider.value === "offline")
+      add(left, "p", "请先切换至模型，才能启动任务。");
+    for (const i of state.ideas) {
+      const box = card(right, i.text, i.source);
+      add(box, "p", i.task);
+      action(
+        box,
+        "启动任务",
+        () => update("ideas", { key: i.key, sid, provider: provider.value }),
+        true,
+      ).disabled = provider.value === "offline";
+      action(box, "七天内不再推荐", () =>
+        update("ideas", { key: i.key, reject: true }),
+      );
+    }
+    if (!state.ideas.length)
+      add(right, "p", "暂无新想法，可以在记忆手册写下感兴趣的主题。");
+  } else if (tab === "巡检") {
+    if (state.watches.some((w) => w.kind === "watch"))
+      root.classList.add("libraryView", "watchView");
+    add(left, "h3", "只在有变化时通知");
+    const f = add(left, "form", "");
+    field(f, "关注主题", "title");
+    const source = field(f, "来源", "source", "web", [
+      ["web", "公开网页"],
+      ["weekend", "周末天气与活动"],
+      ["calendar", "未来 24 小时的本机提醒"],
+      ["host", "本机资源使用情况（CPU、内存、磁盘）"],
+      ["jobs", "灵儿任务状态"],
+    ]);
+    const url = field(f, "公开 HTTPS 地址", "url", "", "url");
+    const selector = field(f, "页面区域 CSS 选择器", "selector", "body");
+    const city = field(f, "目的地", "city", "", []);
+    city.disabled = city.parentElement.hidden = true;
+    add(city, "option", "请选择城市").value = "";
+    api("weekend").then((cities) => {
+      for (const c of cities) add(city, "option", c).value = c;
+    });
+    const thresholds = thresholdFields(f);
+    const help = add(f, "p", "");
+    source.onchange = () => {
+      city.disabled = city.parentElement.hidden = source.value !== "weekend";
+      if (
+        f.elements.cron &&
+        ["0 17 * * 5", "0 8,12,18 * * *"].includes(f.elements.cron.value)
+      )
+        f.elements.cron.value =
+          source.value === "weekend" ? "0 17 * * 5" : "0 8,12,18 * * *";
+      thresholds.disabled = thresholds.hidden = source.value !== "host";
+      help.textContent = {
+        weekend:
+          "开启后首次即查，有变化再通知。默认每周五 17 点。向 Open-Meteo 查询城市天气，向 Bing 搜索周末活动，不发送聊天记录，不调用模型。",
+        web: "首次非静默检查记录基线。保存即授权定时访问该网址。",
+        jobs: "仅检查灵儿的提醒与后台分析任务状态。监控 CPU 请选择「本机资源使用情况」。",
+        calendar: "检查未来 24 小时的本机提醒。",
+        host: "仅在计划时间采样，不持续监控，不调用模型。",
+      }[source.value];
+      for (const el of [url, selector])
+        el.disabled = el.parentElement.hidden = source.value !== "web";
+    };
+    source.onchange();
+    field(f, "五段 cron · 本机时间", "cron", "0 8,12,18 * * *");
+    const pair = add(f, "div", "", "pair");
+    for (const [title, key, n] of [
+      ["静默起始小时", "start", 22],
+      ["结束小时", "end", 7],
+    ]) {
+      const el = field(pair, title, key, n, "number");
+      el.min = 0;
+      el.max = 23;
+    }
+    add(f, "p", "静默起止小时相同则全天检查。");
+    submit(f, "开启巡检", ({ source, cpu, memory, disk, ...v }) =>
+      update("watches", {
+        ...v,
+        sid,
+        calendar: source === "calendar",
+        resources: source === "host" ? { cpu, memory, disk } : null,
+      }),
+    );
+    reload();
+    for (const w of state.watches.filter((x) => x.kind === "watch")) {
+      if (w.url) {
+        watchCard(right, w);
+        continue;
+      }
+      if (w.selector.startsWith("@weekend:")) {
+        const city = w.selector.split(":")[1];
+        const box = card(
+          right,
+          w.text,
+          `${city} · ${w.cron} · ${w.status} · ${w.checked ? "最近查询 " + new Date(w.checked).toLocaleString() : "等待首次查询"}`,
+        );
+        if (w.baseline) renderMarkdown(add(box, "div", ""), w.baseline);
+        if (w.result?.startsWith("检查失败")) add(box, "p", w.result, "error");
+        action(box, "检查一次", () => update(`watches/${w.id}/run`, {}));
+        jump(box, w.sid);
+        action(box, "停止巡检", () => update(`jobs/${w.id}/cancel`, {}));
+        continue;
+      }
+      if (w.selector === "@host") {
+        resourceCard(right, w);
+        continue;
+      }
+      const box = card(
+        right,
+        w.text,
+        `${w.url || (w.selector === "@calendar" ? "未来 24 小时提醒" : "本机任务")} · ${w.cron} · 静默 ${w.start}–${w.end} 时`,
+      );
+      if (w.selector !== "@calendar") {
+        add(box, "p", "当前仅跟踪灵儿任务，不采集系统资源。");
+        resourceConfig(box, w);
+      }
+      add(box, "div", w.baseline ?? "待建立基线");
+      if (w.result?.startsWith("检查失败")) add(box, "p", w.result, "error");
+      add(
+        box,
+        "p",
+        w.status +
+          (w.due ? " · 下次 " + new Date(w.due * 1000).toLocaleString() : ""),
+      );
+      action(box, "检查一次", () => update(`watches/${w.id}/run`, {}));
+      jump(box, w.sid);
+      action(box, "停止巡检", () => update(`jobs/${w.id}/cancel`, {}));
+    }
+  } else if (tab === "关系") {
+    add(left, "h3", "记录明确的关系");
+    const f = add(left, "form", "");
+    field(f, "人物或群体", "person");
+    field(f, "关系，如「任职于」", "link");
+    field(f, "关联人物或群体", "other");
+    add(f, "p", "提到任一端的名称时，关系会随对话发给当前模型。");
+    submit(f, "保存关系", (v) => update("relations", v));
+    for (const r of state.relations) {
+      const box = card(right, `${r.person}　→　${r.other}`, r.link);
+      action(box, "移除", () => update(`relations/${r.id}/remove`, {}));
+    }
+  } else if (tab === "整理") {
+    add(left, "h3", "整理长期记忆");
+    add(
+      left,
+      "p",
+      "手动整理会从用户档案（USER.md）和日记中提取以「记住：」「偏好：」「决定：」「长期：」「待办：」开头的独立行，追加至 MEMORY.md，保留原文。",
+    );
+    const run = action(
+      left,
+      "立即整理",
+      async () => {
+        run.disabled = true;
+        run.textContent = "正在整理…";
+        status.textContent = "正在检查档案与日记";
+        try {
+          const result = await api("reviews", { detailed: true });
+          if (!run.isConnected) return;
+          await desk("整理");
+          const target = $("#reviewStatus");
+          if (!target) return;
+          add(target, "strong", result.status);
+          const skipped = [
+            ["duplicate", "已存在"],
+            ["retired", "已撤回或移除"],
+            ["expired", "已过期"],
+            ["private", "含敏感信息"],
+          ]
+            .filter(([k]) => result[k])
+            .map(([k, label]) => `${label} ${result[k]} 条`);
+          add(
+            target,
+            "p",
+            result.matched
+              ? `识别 ${result.matched} 条` +
+                  (skipped.length ? " · " + skipped.join(" · ") : "")
+              : "没有找到标记行。请在用户档案或日记中另起一行填写，例如「长期：学习人工智能 Agent 技术」。直接写入 MEMORY.md 的内容无需整理。",
+          );
+          if (result.added.length) {
+            const list = add(target, "ul", "");
+            for (const line of result.added) add(list, "li", line.slice(2));
+          }
+          target.scrollIntoView({ block: "nearest" });
+        } catch (e) {
+          if (status.isConnected) {
+            status.textContent = e.message;
+            status.classList.add("error");
+          } else warn(e);
+        } finally {
+          run.disabled = false;
+          run.textContent = "立即整理";
+        }
+      },
+      true,
+    );
+    const status = add(left, "div", "", "reviewReport");
+    status.id = "reviewStatus";
+    status.setAttribute("role", "status");
+    action(left, "查看长期记忆", () => openNotes("MEMORY.md"));
+    add(left, "p", "定期整理仅扫描日记。可用【截至 2027-01-01】标明有效期。");
+    const w = state.watches.find((x) => x.kind === "curate");
+    if (w) {
+      add(left, "p", "定期整理 · " + w.cron);
+      action(left, "停止定期整理", () => update(`jobs/${w.id}/cancel`, {}));
+    } else {
+      const f = add(left, "form", "");
+      field(f, "定期整理 · 五段 cron", "cron", "0 23 * * *");
+      submit(f, "启用定期整理", (v) => update("reviews", v));
+    }
+    action(right, "查看记忆手册", () => $("#memory").onclick());
+    for (const r of state.reviews) {
+      const box = card(right, r.stamp, r.undone ? "已回滚" : "已整理");
+      if (!r.undone)
+        action(box, "回滚此次整理", () => update(`reviews/${r.id}/undo`, {}));
+    }
+  } else {
+    add(left, "h3", "请求前检查预算");
+    const f = add(left, "form", "");
+    for (const [k, label] of Object.entries({
+      daily: "每日 tokens",
+      task: "每轮对话或单次任务 tokens",
+      rate: "云端每百万 tokens 单价（元）",
+      money: "每日预估金额上限（元）",
+      per_task: "每轮或单次任务金额上限（元）",
+    })) {
+      const el = field(f, label, k, state.usage.limits[k], "number");
+      el.min = 0;
+      if (["rate", "money", "per_task"].includes(k)) el.step = "any";
+    }
+    add(
+      f,
+      "p",
+      "0 表示不设限或未定价。请求按输入字节和最大输出预留，未收到用量时保留估算。金额仅供参考。",
+    );
+    submit(f, "保存预算", (v) => update("budget", v));
+    add(right, "h3", "最近用量");
+    for (const day of state.usage.days)
+      card(
+        right,
+        day.day + ` · ${day.tokens} tokens`,
+        `${day.calls} 次请求 · ${day.estimated} 次估算 · ¥${day.cost.toFixed(5)}`,
+      );
+    add(right, "h3", "今日任务与对话");
+    for (const t of state.usage.tasks)
+      card(
+        right,
+        t.scope,
+        `${t.model} · ${t.tokens} tokens · ¥${t.cost.toFixed(5)}`,
+      );
+  }
+}
+async function exportDraft(id, revision) {
+  const r = await fetch(`/api/drafts/${id}/export/${revision}`, {
+    headers: { "X-Linger": "1" },
+  });
+  if (!r.ok) throw Error("导出失败，请重新打开该版本");
+  const name = r.headers
+    .get("Content-Disposition")
+    ?.match(/filename="([^"]+)"/)?.[1];
+  downloadFile(await r.blob(), name || `linger-${id}-v${revision}.md`);
+}
+async function showDraft(id, tab = "预览", rev) {
+  const [state, versions] = await Promise.all([
+    api("studio"),
+    api("drafts/" + id),
+  ]);
+  const d = state.drafts.find((x) => x.id === id);
+  if (!d) throw Error("找不到产物");
+  const latest = versions[0];
+  let selected = versions.find((v) => v.revision === rev) || latest;
+  modal(d.title);
+  dialog.scrollTop = 0;
+  const root = add(panel, "div", "", "studio draftReader"),
+    toolbar = add(root, "div", "", "draftBar"),
+    pane = add(root, "div", "", "draftPane");
+  const editForm = document.createElement("form"),
+    body = field(
+      editForm,
+      "Markdown 源文 · 保存将创建新版本",
+      "body",
+      selected?.body || "",
+      "textarea",
+    );
+  body.maxLength = 30000;
+  submit(editForm, "另存为新版本", async (v) => {
+    await api("drafts/" + id, {
+      ...v,
+      revision: latest.revision,
+      feedback: `手动编辑 v${selected.revision}`,
+    });
+    await showDraft(id);
+  });
+  const feedbackForm = document.createElement("form");
+  const note = field(feedbackForm, "修改意见", "feedback", "", "textarea");
+  note.placeholder = "例如：保留原表格，把结论提前，并补充一个案例。";
+  note.maxLength = 1000;
+  const pending = state.progress.some(
+    (j) => j.draft === id && ["等待中", "运行中"].includes(j.status),
+  );
+  const blocked = provider.value === "offline" || pending;
+  add(
+    feedbackForm,
+    "p",
+    pending
+      ? "已有任务在生成，请稍后刷新或到任务中心查看。"
+      : blocked
+        ? "请在对话页选择模型后再提交。"
+        : `会把标题、${latest ? `最新版本 v${latest.revision} 的完整正文、` : ""}修改意见发给 ${service()}，可能产生费用。生成成功后保留旧版。`,
+  );
+  submit(feedbackForm, latest ? "提交修改意见" : "提交生成要求", async (v) => {
+    if (selected && body.value !== selected.body) {
+      throw Error(
+        "有未保存的正文，请先在「编辑正文」中另存为新版本，再提交修改意见。",
+      );
+    }
+    const job = await api("drafts/" + id, {
+      ...v,
+      revision: latest?.revision || 0,
+      provider: provider.value,
+    });
+    await desk("产物");
+    $("#warning").textContent =
+      `已提交任务 #${job.id}，生成结果将回到关联会话。`;
+  }).disabled = blocked;
+  function display(name) {
+    toolbar.replaceChildren();
+    pane.replaceChildren();
+    dialog.scrollTop = 0;
+    const top = add(toolbar, "div", "", "readerTop");
+    action(top, "← 我的产物", () => desk("产物"));
+    jump(top, d.sid);
+    if (selected) {
+      add(
+        top,
+        "strong",
+        `v${selected.revision} / ${latest.revision} · ${d.format === "md" ? "Markdown" : "HTML"}`,
+      );
+      action(top, "导出此版本", () => exportDraft(id, selected.revision), true);
+      const row = add(toolbar, "div", "", "switches");
+      for (const label of ["预览", "编辑正文", "历史版本", "提交修改意见"])
+        action(row, label, () => display(label), name === label);
+    }
+    if (!latest || name === "提交修改意见") {
+      pane.append(feedbackForm);
+      return;
+    }
+    if (name === "历史版本") {
+      for (const v of versions) {
+        const box = card(
+          pane,
+          `v${v.revision} ${v === latest ? "· 最新" : ""}　${v.stamp}`,
+          v.feedback,
+        );
+        action(
+          box,
+          "预览此版",
+          () => {
+            if (
+              body.value !== selected.body &&
+              !confirm("切换版本将放弃未保存的正文，继续吗？")
+            )
+              return;
+            selected = v;
+            body.value = v.body;
+            display("预览");
+          },
+          true,
+        );
+        action(box, "导出 v" + v.revision, () => exportDraft(id, v.revision));
+      }
+    } else if (name === "编辑正文") pane.append(editForm);
+    else {
+      const preview = add(pane, "div", "", "preview");
+      const dirty = body.value !== selected.body;
+      if (dirty)
+        add(
+          preview,
+          "p",
+          "正在预览未保存的修改。导出仍使用已保存版本。",
+          "error",
+        );
+      if (d.format === "check") {
+        for (const line of body.value.split("\n").filter(Boolean)) {
+          const label = add(preview, "label", "");
+          add(label, "input", "").type = "checkbox";
+          renderMarkdown(
+            add(label, "span", ""),
+            line.replace(/^\s*[-*] (?:\[ \] )?/, ""),
+            true,
+          );
+        }
+      } else renderMarkdown(add(preview, "div", ""), body.value);
+    }
+  }
+  display(tab);
+}
+$("#studio").onclick = () => desk();
+$("#library").onclick = () => desk("产物");

@@ -1,0 +1,814 @@
+/* 伙伴栏与聊天区各自滚动。窄屏使用抽屉，不压缩正文宽度。 */
+#rail {
+  --rail: clamp(244px, 21vw, 326px);
+  flex: none;
+  width: 0;
+  overflow: hidden;
+  transition: width 0.25s ease;
+  background: var(--panel);
+  position: relative;
+}
+#rail.shown {
+  width: var(--rail);
+}
+.railBody {
+  width: var(--rail);
+  height: 100%;
+  overflow: auto;
+  padding: 16px 18px 28px;
+  text-align: center;
+  border-left: 1px solid var(--edge);
+  scrollbar-width: thin;
+}
+.railTitle,
+.lookHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.railTitle {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  margin: 0 0 16px 4px;
+}
+#fold {
+  font: 24px/1 sans-serif;
+  padding: 4px 10px;
+}
+#scene {
+  border-radius: 18px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: radial-gradient(
+    ellipse at 50% 68%,
+    color-mix(in srgb, var(--accent) 23%, var(--paper)),
+    var(--paper)
+  );
+  background-size: cover;
+  background-position: center;
+  transition: filter 0.4s;
+  aspect-ratio: 0.84;
+  display: grid;
+  align-items: center;
+}
+#scene:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(ellipse, var(--accent), transparent 68%);
+  opacity: 0;
+}
+#actor {
+  width: 100%;
+}
+.doll {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+#actorName {
+  display: block;
+  font-size: 20px;
+  margin: 18px 0 3px;
+  overflow-wrap: anywhere;
+}
+#activity {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 24px;
+}
+#activity:before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  margin: 0 7px 2px 0;
+  border-radius: 50%;
+}
+.railBody > button {
+  width: 100%;
+  margin-bottom: 8px;
+  border: 1px solid var(--edge);
+  font-size: 14px;
+}
+#dress,
+#inboxHint {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+#signal {
+  position: absolute;
+  top: 6%;
+  right: 9%;
+  min-width: 30px;
+  padding: 0 6px;
+  border-radius: 18px 18px 18px 3px;
+  font: bold 18px/30px var(--mono);
+  color: var(--on-primary, #061221);
+  background: var(--accent);
+}
+#signal:empty {
+  display: none;
+}
+#flakes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+#flakes i {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: white;
+  opacity: 0.74;
+  top: -6%;
+  animation: flake 7s linear infinite;
+}
+#flakes i:nth-child(3n) {
+  width: 5px;
+  height: 5px;
+  filter: blur(1px);
+}
+#orb {
+  position: fixed;
+  z-index: 1;
+  touch-action: none;
+  user-select: none;
+  padding: 4px;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  box-shadow: 0 5px 20px #0003;
+  transition:
+    left 0.25s,
+    top 0.25s,
+    filter 0.25s;
+  cursor: grab;
+}
+#orb.drag {
+  transition: none;
+  cursor: grabbing;
+}
+#orb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  border-radius: 50%;
+  animation: orbBreath 4s ease-in-out infinite;
+}
+#orb:before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+}
+#orb:is(
+    [data-state="background"],
+    [data-state="working"],
+    [data-state="thinking"],
+    [data-state="typing"],
+    [data-state="warming"]
+  ):before {
+  border-color: var(--accent) transparent;
+  animation: orbit 1.2s linear infinite;
+}
+#orb:is(
+    .unread,
+    [data-state="waiting"],
+    [data-state="notifying"],
+    [data-state="done"],
+    [data-state="typing"],
+    [data-state="error"],
+    [data-state="offline"],
+    [data-state="listening"],
+    [data-state="speaking"]
+  )
+  span {
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  background: var(--accent);
+  color: var(--on-primary, #061221);
+  min-width: 18px;
+  border-radius: 14px;
+  font: bold 14px/18px var(--mono);
+}
+#orb:is([data-state="waiting"], [data-state="done"], [data-state="notifying"])
+  span,
+#rail:is([data-state="waiting"], [data-state="done"], [data-state="notifying"])
+  #signal {
+  animation: bob 0.7s ease-in-out infinite alternate;
+}
+#orb:is([data-state="error"], [data-state="offline"]),
+#rail:is([data-state="error"], [data-state="offline"]) #scene {
+  filter: grayscale(0.92);
+}
+#orb[data-state="done"] img {
+  animation: cheer 0.6s ease-in-out 2;
+}
+#dresser {
+  width: min(640px, 100%);
+  margin: 12px auto 24px;
+  border: 1px solid var(--edge);
+  padding: 18px 20px;
+  background: var(--panel);
+  border-radius: 15px;
+  flex-shrink: 0;
+}
+main:has(#dresser:not([hidden])) #intro .reactor,
+main:has(#dresser:not([hidden])) #hint {
+  display: none;
+}
+:root[data-theme] main:has(#dresser:not([hidden])) #intro {
+  padding: 12px 0 0;
+}
+:root[data-theme] main:has(#dresser:not([hidden])) #intro h1 {
+  font-size: 22px;
+  margin: 0;
+}
+:root[data-theme] main:has(#dresser:not([hidden])) #examples {
+  margin-top: 12px;
+}
+#dresser p,
+#dresser small {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 6px 0 10px;
+}
+#dresser .lookHeading small {
+  color: var(--accent);
+  margin: 0;
+  white-space: nowrap;
+}
+#dresser form,
+.styleChoices,
+.lookButtons,
+.candidate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#dresser form {
+  margin: 12px 0;
+  background: var(--paper);
+  border-radius: 9px;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--edge);
+}
+#lookText {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  outline: none;
+}
+#dresser form:focus-within {
+  border-color: var(--accent);
+}
+#dresser button {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+#dresser form button,
+.styleChoices button {
+  background: var(--soft, #172c43);
+  color: var(--accent);
+}
+#dresser button:hover {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.candidate:not(:empty) {
+  margin: 12px 0;
+  gap: 18px;
+  background: var(--paper);
+  padding: 8px 18px;
+  border-radius: 10px;
+}
+.candidate .doll,
+.candidate img {
+  width: min(34%, 154px);
+  border-radius: 12px;
+}
+.candidate > div {
+  min-width: 100px;
+  flex: 1;
+}
+.candidate i {
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  margin-right: 5px;
+  border: 1px solid #8887;
+}
+.personal label[hidden] {
+  display: none !important;
+}
+@media (max-width: 1060px) {
+  #rail {
+    position: fixed;
+    z-index: 3;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    --rail: min(300px, 92vw);
+    box-shadow: -12px 0 48px #0004;
+    transform: translateX(105%);
+    width: var(--rail);
+    transition: transform 0.25s;
+  }
+  #rail.shown {
+    transform: translateX(0);
+  }
+  #rail .railBody {
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
+  }
+  #scene {
+    max-width: min(245px, 38dvh);
+    margin: auto;
+  }
+}
+@media (max-width: 540px) {
+  #dresser {
+    padding: 12px;
+    margin: 10px auto;
+  }
+  .lookHeading {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .styleChoices,
+  .lookButtons {
+    gap: 4px;
+  }
+  #dresser button {
+    padding: 6px 7px;
+  }
+  .candidate:not(:empty) {
+    gap: 9px;
+    padding: 8px;
+  }
+  .candidate p {
+    font-size: 12px;
+  }
+}
+/* 所有旋转都使用角色 viewBox 中的关节，手臂在镜像前使用同一肩轴。 */
+#scene {
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow:
+    0 8px 24px #15234418,
+    inset 0 0 0 1px #ffffff23;
+  transition: filter 0.25s;
+  background-color: #dce8f4;
+  background-image: radial-gradient(
+    ellipse at 45% 38%,
+    #fffaf7 0%,
+    #e2e9fb 54%,
+    #becfe8 100%
+  );
+  border-radius: 24px;
+  aspect-ratio: 0.88;
+}
+#scene:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#actor {
+  width: 94%;
+  margin: auto;
+  filter: drop-shadow(0 7px 5px #4d597522);
+}
+#actor .doll {
+  overflow: visible;
+}
+#sparks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+#actor .arm {
+  transform-origin: 94px 204px;
+  transform: rotate(-12deg);
+}
+#actor .sleeve {
+  transform-origin: 94px 204px;
+}
+#actor .hand {
+  transform-origin: 94px 242px;
+}
+#actor .body {
+  transform-origin: 140px 276px;
+  animation: inhale 3.8s ease-in-out infinite;
+}
+#actor .lean {
+  transform-origin: 140px 241px;
+}
+#actor .head {
+  transform-origin: 140px 187px;
+}
+#actor .hair-back,
+#actor .locks {
+  transform-origin: 68px 108px;
+}
+#actor .hair-front {
+  transform-origin: 140px 47px;
+}
+#actor .tie {
+  transform-origin: 0 0;
+  animation: drift 3.7s -0.7s ease-in-out infinite alternate;
+}
+#actor .accessories {
+  transform-origin: 140px 81px;
+}
+#actor .pendant {
+  transform-origin: 50px 98px;
+  animation: drift 2.6s -0.3s ease-in-out infinite alternate;
+}
+#actor .cloak {
+  transform-origin: 140px 190px;
+  animation: drift 4.3s -1.3s ease-in-out infinite alternate;
+}
+#actor .locks {
+  animation: drift 3.2s -0.8s ease-in-out infinite alternate;
+}
+#actor .brow {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+#actor .mouth {
+  transform-origin: 140px 163px;
+}
+#actor .eyes {
+  transform-origin: 140px 134px;
+}
+#actor :is(.eyeball, .eyelids, .lash, .lid-line) {
+  transform-origin: 0 0;
+}
+#actor :is(.head, .lean, .arm, .prop, .sweat, .love) {
+  transition:
+    transform 0.25s cubic-bezier(0.24, 0.65, 0.25, 1),
+    opacity 0.25s;
+}
+#actor .prop {
+  transform: translateY(13px);
+  transform-origin: 140px 240px;
+}
+#actor .phones {
+  transform: translateY(-20px);
+  transform-origin: 140px 88px;
+}
+#rail[data-state="warming"] .arm {
+  transform: rotate(138deg);
+}
+#rail[data-state="warming"] .sleeve {
+  animation: reach 1.4s ease-in-out infinite alternate;
+}
+#rail[data-state="warming"] #scene:before {
+  animation: lightUp 1.7s ease-in-out infinite alternate;
+  background: radial-gradient(ellipse, #fffbe8, #fff0 70%);
+}
+#rail[data-state="thinking"] .left {
+  transform: translate(-5px, 15px) rotate(-151deg);
+}
+#rail[data-state="thinking"] .left .sleeve {
+  animation: chin 2.1s ease-in-out infinite alternate;
+}
+#rail[data-state="thinking"] .head {
+  transform: translateX(5px) rotate(-4deg);
+}
+#rail[data-state="thinking"] #signal {
+  animation: bob 1.4s ease-in-out infinite alternate;
+  background: transparent;
+  color: #7e81a6;
+  box-shadow: none;
+  width: 44px;
+  height: 44px;
+}
+#rail[data-state="typing"] .keys,
+#rail:is([data-state="background"], [data-state="working"]) .book,
+#rail:is([data-state="listening"], [data-state="speaking"]) .phones {
+  opacity: 1;
+  transform: translateY(0);
+}
+#rail[data-state="typing"] .arm {
+  transform: translateY(-9px) rotate(-34deg);
+}
+#rail:is([data-state="background"], [data-state="working"]) .arm {
+  transform: translateY(-20px) rotate(7deg);
+}
+#rail:is([data-state="background"], [data-state="working"]) .page {
+  transform-origin: 140px 235px;
+  animation: turn 2.1s ease-in-out infinite;
+}
+#rail:is([data-state="background"], [data-state="working"]) .right .sleeve {
+  animation: readPage 2.1s ease-in-out infinite;
+}
+#rail:is([data-state="listening"], [data-state="speaking"]) .head {
+  animation: listen 2s ease-in-out infinite;
+}
+#rail[data-state="listening"] .left {
+  transform: rotate(151deg);
+}
+#rail[data-state="waiting"] .right {
+  transform: rotate(136deg);
+}
+#rail[data-state="waiting"] .right .sleeve {
+  animation: wave 0.72s ease-in-out infinite alternate;
+}
+#rail[data-state="waiting"] .lean {
+  transform: translate(-2px, -3px) rotate(-3deg);
+}
+#rail[data-state="notifying"] .lean {
+  transform: translate(3px, -4px) rotate(4deg);
+}
+#rail[data-state="notifying"] .head {
+  animation: peek 0.9s ease-in-out 3;
+}
+#rail:is([data-state="error"], [data-state="offline"]) .left {
+  transform: translate(6px, -24px) rotate(-155deg);
+}
+#rail:is([data-state="error"], [data-state="offline"]) .head {
+  transform: translate(6px, 10px) rotate(-4deg);
+}
+#rail:is([data-state="error"], [data-state="offline"]) .sweat {
+  opacity: 1;
+  animation: drop 1.6s ease-in infinite;
+}
+#rail[data-state="done"] .arm {
+  transform: translate(-21px, 17px) rotate(-85deg);
+}
+#rail[data-state="done"] .love {
+  opacity: 1;
+  transform-origin: 140px 216px;
+  animation: cheer 0.7s ease-in-out infinite;
+}
+#signal,
+#orb span:not(:empty) {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  padding: 5px;
+  background: #fffaf5;
+  color: #585577;
+  border-radius: 50%;
+  box-shadow: 0 3px 10px #34446e22;
+}
+#signal:empty,
+#orb span:empty {
+  display: none;
+}
+#signal svg,
+#orb svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+#orb span:not(:empty) {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 21px;
+  height: 21px;
+  padding: 3px;
+}
+#orb span:before {
+  content: none !important;
+}
+#orb {
+  padding: 2px;
+  background: #eef2ff;
+  border-color: #b3c4dc;
+}
+#orb img {
+  object-fit: contain;
+  background: #f6f2ff;
+}
+:root[data-theme] #face:has(img),
+:root[data-theme] .faces button:has(img) {
+  background: #e1eafa;
+}
+#waves {
+  position: absolute;
+  top: 5%;
+  left: 40%;
+  width: 20%;
+  height: 24px;
+  opacity: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+  transform: translateY(-6px);
+}
+#waves i {
+  height: 17px;
+  width: 3px;
+  border-radius: 3px;
+  background: #71658e;
+}
+#rail:is([data-state="listening"], [data-state="speaking"]) #waves {
+  opacity: 1;
+  transform: translateY(0);
+}
+@keyframes turn {
+  0%,
+  25% {
+    transform: scaleX(1);
+  }
+  78%,
+  100% {
+    transform: scaleX(-1);
+  }
+}
+@keyframes readPage {
+  0%,
+  20%,
+  100% {
+    transform: rotate(0deg);
+  }
+  60% {
+    transform: rotate(-33deg);
+  }
+}
+@keyframes chin {
+  to {
+    transform: translateY(4px) rotate(5deg);
+  }
+}
+@keyframes reach {
+  to {
+    transform: rotate(14deg);
+  }
+}
+@keyframes peek {
+  50% {
+    translate: -5px 1px;
+    rotate: -6deg;
+  }
+}
+@keyframes listen {
+  50% {
+    transform: rotate(3deg);
+  }
+}
+@keyframes wave {
+  from {
+    transform: rotate(-13deg);
+  }
+  to {
+    transform: rotate(12deg);
+  }
+}
+@keyframes flake {
+  to {
+    transform: translate(-22px, 430px);
+  }
+}
+@keyframes orbBreath {
+  50% {
+    transform: scale(0.92);
+  }
+}
+@keyframes orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes inhale {
+  50% {
+    transform: scale(1.012, 1.028) translateY(-1px);
+  }
+}
+@keyframes drift {
+  from {
+    transform: rotate(-2deg);
+  }
+  to {
+    transform: rotate(2deg);
+  }
+}
+@keyframes lightUp {
+  from {
+    opacity: 0.1;
+  }
+  to {
+    opacity: 0.6;
+  }
+}
+@keyframes wonder {
+  0%,
+  100% {
+    transform: translate(-4px, -4px);
+  }
+  50% {
+    transform: translate(4px, -3px);
+  }
+}
+@keyframes bob {
+  to {
+    transform: translateY(-5px) rotate(7deg);
+  }
+}
+@keyframes drop {
+  to {
+    transform: translateY(19px);
+    opacity: 0;
+  }
+}
+@keyframes cheer {
+  50% {
+    transform: translateY(-5px) scale(1.17);
+  }
+}
+#rail:not(.shown) * {
+  animation-play-state: paused !important;
+}
+body.still :is(#rail, #rail *, #orb, #orb *),
+body.still #scene:before {
+  animation: none !important;
+  transition: none !important;
+}
+body.still #flakes {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#rail, #rail *, #orb, #orb *),
+  #scene:before {
+    animation: none !important;
+    transition: none !important;
+  }
+  #flakes {
+    display: none;
+  }
+}
+
+#dresser::before {
+  content: attr(data-author);
+  display: block;
+  background: var(--assistant-icon, var(--avatar, url("/unit.svg"))) left
+    center/25px 25px no-repeat;
+  padding-left: 33px;
+  color: var(--accent);
+  font-size: 13px;
+  line-height: 26px;
+  font-weight: 600;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+#rail:not(.shown) #scene:before {
+  animation-play-state: paused;
+}
+@media (max-width: 1060px) {
+  #rail:not(.shown) {
+    visibility: hidden;
+    transition:
+      transform 0.25s,
+      visibility 0s 0.3s;
+  }
+}
+
+#actor .hand {
+  transition: transform 0.25s;
+}
+#actor .extension {
+  transform-origin: 94px 236px;
+  transform: scaleY(0.01);
+  transition: transform 0.25s;
+}
+#rail:is([data-state="warming"], [data-state="waiting"]) .right .extension,
+#actor[data-gesture="stretch"] .extension,
+#rail[data-state="warming"] .left .extension,
+#rail:is([data-state="error"], [data-state="offline"]) .left .extension {
+  transform: scaleY(1);
+}
+#rail:is([data-state="warming"], [data-state="waiting"]) .right .hand,
+#actor[data-gesture="stretch"] .hand,
+#rail[data-state="warming"] .left .hand,
+#rail:is([data-state="error"], [data-state="offline"]) .left .hand {
+  transform: translateY(23px);
+}
+#actor .arm-right .sleeve {
+  animation-delay: -0.08s;
+}

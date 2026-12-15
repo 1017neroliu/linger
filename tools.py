@@ -1,0 +1,241 @@
+import asyncio
+import http.client
+import ipaddress
+import re
+import socket
+import subprocess
+from urllib.parse import urlencode, urlsplit
+
+from bs4 import BeautifulSoup
+
+from storage import atomic, now
+
+SPECS = {
+    "artifact": (
+        "用户明确要求生成可导出产物时调用。format 为 md 文档、page 纯文本网页、check 每行一项的勾选清单。body 只写正文，不写代码。",
+        ["title", "format", "body"],
+    ),
+    "schedule": (
+        "用户明确要求时创建定时提醒或后台分析。kind 为 reminder 或 agent，when 为带时区的 ISO 时间、五段 cron、或 now（立即）。text 为任务全文。",
+        ["kind", "when", "text"],
+    ),
+    "browse": (
+        "公开静态网页，steps 是 JSON 数组字符串，每项 action=fill/click/extract，selector 为 CSS，fill 含 value。只允许同站 GET，extract 前三项。",
+        ["url", "steps"],
+    ),
+    "mcp": (
+        "调用已注册 MCP，arguments 为 JSON 对象字符串",
+        ["endpoint", "name", "arguments"],
+    ),
+    "recall": ("从旧对话与记忆检索，引用来源回答", ["query"]),
+    "time": ("查询当前时间", []),
+    "read": ("读取工作区单个文本文件", ["name"]),
+    "write": ("创建或覆盖工作区文本文件", ["name", "content"]),
+    "remember": ("明确要求记住或稳定偏好时，追加到指定记忆文件", ["name", "content"]),
+    "shell": ("只接受完整命令 pwd、ls、date", ["command"]),
+    "search": ("Bing 网页搜索", ["query"]),
+    "fetch": ("读取公网 HTTPS 网页", ["url"]),
+}
+SCHEMA = [
+    dict(
+        type="function",
+        function=dict(
+            name=k,
+            description=d,
+            parameters=dict(
+                type="object",
+                properties={p: {"type": "string"} for p in fields},
+                required=fields,
+                additionalProperties=False,
+            ),
+        ),
+    )
+    for k, (d, fields) in SPECS.items()
+]
+
+
+class BingRedirect(ValueError):
+    """仅供隔离浏览器重新导航到经过核对的区域站点。"""
+
+    def __init__(self, url):
+        super().__init__("Bing 跳转到中文站")
+        self.url = url
+
+
+def webpage(url, search=False, raw=False):
+    u = urlsplit(url)
+    if (
+        u.scheme != "https"
+        or u.port not in (None, 443)
+        or not u.hostname
+        or u.username is not None
+    ):
+        raise ValueError("仅允许公网 HTTPS 地址")
+    host = u.hostname.encode("idna").decode()
+    if not re.fullmatch("[a-zA-Z0-9.-]+", host):
+        raise ValueError("域名无效")
+    ips = [r[4][0] for r in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
+    for ip in ips:
+        addr = ipaddress.ip_address(ip)
+        if (
+            not addr.is_global
+            or addr.is_multicast
+            or getattr(addr, "ipv4_mapped", None)
+        ):
+            raise ValueError("禁止访问非公网地址")
+    # 固定已校验的地址，TLS 仍校验证书域名。禁止跟随重定向。
+    conn = http.client.HTTPSConnection(host, timeout=7)
+    conn._create_connection = lambda *a, **kw: socket.create_connection(
+        (ips[0], 443), 7
+    )
+    try:
+        from urllib.parse import quote
+
+        conn.request(
+            "GET",
+            quote(
+                (u.path or "/") + ("?" + u.query if u.query else ""), safe="/%?=&:+,;@"
+            ),
+            headers={"User-Agent": "Mozilla/5.0 Linger/1.0"},
+        )
+        response = conn.getresponse()
+        if response.status in (301, 302, 303, 307, 308):
+            target = response.getheader("Location", "")
+            expected = u._replace(netloc="cn.bing.com", fragment="").geturl()
+            if (
+                raw
+                and host == "www.bing.com"
+                and u.path in ("/", "/search")
+                and target == expected
+            ):
+                raise BingRedirect(expected)
+            raise ValueError(
+                f"HTTP {response.status}，已阻止页面重定向，请直接使用目标页面的 HTTPS 地址"
+            )
+        if response.status != 200 or not response.getheader(
+            "Content-Type", ""
+        ).startswith("text/"):
+            raise ValueError(f"网页不可用 HTTP {response.status}")
+        doc = BeautifulSoup(response.read(512000), "html.parser")
+        if raw:
+            for elem in doc.select("script,iframe,object,embed,meta[http-equiv],base"):
+                elem.decompose()
+            return str(doc)
+        if search:
+            hits = []
+            for a in doc.select("li.b_algo h2 a[href]")[:5]:
+                link = a["href"]
+                hits.append(a.get_text(strip=True) + " " + link)
+            if not hits:
+                raise ValueError("未取得搜索结果，可能受到访问限制")
+            return "\n".join(hits)
+        return doc.get_text(" ", strip=True)[:5000]
+    except TimeoutError as exc:
+        raise ValueError("网页连接或读取超时，请稍后重试") from exc
+    except socket.gaierror as exc:
+        raise ValueError("网页域名解析失败，请检查网址和网络") from exc
+    except (OSError, http.client.HTTPException, UnicodeError) as exc:
+        raise ValueError("网页连接失败") from exc
+    finally:
+        conn.close()
+
+
+def file_path(store, name):
+    if not re.fullmatch(r"[\w-][\w .-]{0,119}", name):
+        raise ValueError("仅允许工作区根目录的普通文件名")
+    path = store.workspace / name
+    if path.is_symlink() or (
+        path.exists() and (not path.is_file() or path.stat().st_nlink != 1)
+    ):
+        raise ValueError("禁止访问链接或特殊文件")
+    return path
+
+
+def validate(store, tool, args):
+    if (
+        tool not in SPECS
+        or not isinstance(args, dict)
+        or set(args) != set(SPECS[tool][1])
+    ):
+        raise ValueError("不支持的工具或参数")
+    if any(
+        not isinstance(v, str) or len(v) > 12000 or store.clean(v) != v
+        for v in args.values()
+    ):
+        raise ValueError("参数过长或含敏感信息")
+    if tool == "artifact" and (
+        args["format"] not in ("md", "page", "check")
+        or not 0 < len(args["title"].strip()) <= 140
+        or not args["body"].strip()
+    ):
+        raise ValueError("产物标题、格式或正文不正确")
+    if tool == "browse":
+        from browsing import plan
+
+        plan(**args)
+    if tool == "mcp":
+        from connectors import validate_call
+
+        validate_call(store, **args)
+    if tool == "shell" and args["command"] not in ("pwd", "ls", "date"):
+        raise ValueError("已拦截命令，仅允许 pwd、ls、date")
+    if tool in ("write", "read"):
+        file_path(store, args["name"])
+    if tool == "remember" and args["name"] not in store.notes():
+        raise ValueError("未知记忆文件")
+
+
+async def execute(store, tool, args, report=None):
+    validate(store, tool, args)
+    if tool == "browse":
+        from browsing import browse
+
+        return await browse(**args, report=report)
+    if tool == "mcp":
+        from connectors import call
+
+        return await call(store, **args)
+    if tool == "recall":
+        from recall import search
+
+        return (
+            "\n".join(
+                f"[{hit['source']}] {hit['text'][:550]}"
+                for hit in search(store, args["query"])
+            )
+            or "无匹配结果"
+        )
+    if tool == "time":
+        return now()
+    if tool == "shell":
+        result = await asyncio.to_thread(
+            subprocess.run,
+            ["/usr/bin/" + args["command"]],
+            cwd=store.workspace,
+            env={"LANG": "C.UTF-8"},
+            capture_output=True,
+            timeout=3,
+            check=True,
+        )
+        return result.stdout[:5000].decode(errors="replace") or "命令完成，无输出"
+    if tool == "search":
+        return await asyncio.to_thread(
+            webpage,
+            "https://cn.bing.com/search?" + urlencode({"q": args["query"]}),
+            True,
+        )
+    if tool == "fetch":
+        return await asyncio.to_thread(webpage, args["url"])
+    name = args["name"]
+    if tool == "remember":
+        text = store.notes()[name] + args["content"] + "\n"
+        if len(text) > 12000:
+            raise ValueError("记忆已满，请先整理")
+        atomic(store.memory / name, text)
+        return "已追加到 " + name
+    path = file_path(store, name)
+    if tool == "read":
+        with path.open(encoding="utf8") as f:
+            return f.read(5000)
+    atomic(path, args["content"])
+    return "已写入 " + name

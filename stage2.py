@@ -1,0 +1,131 @@
+import asyncio
+import json
+from contextlib import asynccontextmanager
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field
+
+import connectors
+import runtime
+from jobs import Job
+from recall import search
+
+
+class Server(BaseModel):
+    endpoint: str = Field(max_length=240)
+    remove: bool = False
+
+
+class Retry(BaseModel):
+    resume: bool = False
+    runs: int = Field(ge=0)
+
+
+class Query(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+
+
+class Exclude(BaseModel):
+    digest: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+def lifecycle(jobs):
+    @asynccontextmanager
+    async def lifespan(app):
+        log = runtime.runtime_log(jobs.store.root)
+        log.info("服务启动")
+        app.state.restarting = False
+        task = asyncio.create_task(runtime.supervise(app, jobs, log))
+        app.state.scheduler = task
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            jobs.store.db.close()
+            log.info("服务停止")
+            for handler in log.handlers:
+                handler.close()
+
+    return lifespan
+
+
+def routes(app, jobs):
+    db = jobs.store
+
+    @app.get("/api/jobs")
+    async def items():
+        rows = db.rows(
+            "SELECT id,sid,kind,text,provider,due,cron,quiet,status,result,runs FROM jobs ORDER BY id DESC"
+        )
+
+        parts = {x["job"]: x["body"] for x in db.rows("SELECT * FROM job_parts")}
+        for row in rows:
+            if row["id"] in parts:
+                row["saved"] = len(parts[row["id"]])
+                if row["status"] in ("中断", "已取消"):
+                    row["result"] = "未完成正文\n\n" + parts[row["id"]]
+            if row["id"] in jobs.progress and row["kind"] == "agent":
+                row["received"] = jobs.progress[row["id"]]
+        return rows
+
+    @app.post("/api/jobs/{ident}/retry")
+    async def retry(ident: int, request: Retry):
+        try:
+            jobs.retry(ident, request.runs, request.resume)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        return True
+
+    @app.post("/api/jobs")
+    async def create(job: Job):
+        try:
+            return jobs.create(job)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/jobs/{ident}/cancel")
+    async def cancel(ident: int):
+        try:
+            await jobs.cancel(ident)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        return True
+
+    @app.get("/api/deliveries")
+    async def deliveries(after: int):
+        return db.rows(
+            "SELECT id,sid,content FROM messages WHERE role='delivery' AND id>? ORDER BY id LIMIT 50",
+            after,
+        )
+
+    @app.get("/api/servers")
+    async def servers():
+        return [
+            dict(endpoint=r["endpoint"], ok=r["ok"], tools=json.loads(r["schema"]))
+            for r in db.rows("SELECT * FROM servers")
+        ]
+
+    @app.post("/api/servers")
+    async def register(s: Server):
+        if db.clean(s.endpoint) != s.endpoint:
+            raise HTTPException(400, "请移除敏感信息")
+        if s.remove:
+            db.db.execute("DELETE FROM servers WHERE endpoint=?", (s.endpoint,))
+            db.audit(None, "MCP " + s.endpoint, "移除")
+        else:
+            try:
+                await connectors.check(db, s.endpoint)
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+        return await servers()
+
+    @app.post("/api/recall")
+    async def recall(q: Query):
+        return search(db, q.query)
+
+    @app.post("/api/exclude")
+    async def exclude(item: Exclude):
+        db.db.execute("INSERT OR IGNORE INTO excluded VALUES(?)", (item.digest,))
+        db.audit(None, "记忆检索", "排除来源")
+        return True
