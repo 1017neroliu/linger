@@ -55,6 +55,93 @@ const server = spawn("./run.sh", [], {
     };
     const applied = () => page.waitForSelector("#dresser", { state: "hidden" });
     await wait("#lookText");
+    await wait("#actor.snowPack[data-pose=idle]");
+    const layers = await page
+      .locator("#actor > [data-pose]")
+      .evaluateAll(async (imgs) => {
+        await Promise.all(imgs.map((x) => x.decode?.()));
+        return imgs.map((x) => [
+          x.naturalWidth || x.width,
+          x.naturalHeight || x.height,
+          getComputedStyle(x).transitionDuration,
+        ]);
+      });
+    assert.equal(layers.length, 9);
+    assert(
+      layers.every(
+        ([w, h, d]) => w === 640 && h === 640 && d.includes("0.25s"),
+      ),
+    );
+    assert.equal(
+      await page.getAttribute("#orb img", "src"),
+      "/linger-v11/00-floating-ball-head.png",
+    );
+    assert.equal(await page.locator("canvas#flakes").count(), 1);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(
+      await page
+        .locator("#actor img.visible")
+        .evaluate((n) => n.getAnimations().length),
+      0,
+    );
+    await click("#voice");
+    await wait("#actor[data-pose=listening-headphones]");
+    assert.equal(
+      await page
+        .locator("#actor img.visible")
+        .evaluate((n) => n.getAnimations().length),
+      0,
+    );
+    await click("#voice");
+    await wait("#actor[data-pose=idle]");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    assert.match(await page.innerText("#dresser"), /组装模式/);
+    await text("先用默认形象");
+    await applied();
+    await page.reload();
+    await wait("#rail.shown");
+    assert.equal(await page.isVisible("#dresser"), false);
+    const previousPosts = events.length;
+    await send("平时站着，回复时戴耳机敲键盘");
+    await wait("#dresser.chat-fitting .primary:enabled");
+    await send("换成青玉色，打字轻快一点");
+    await wait("#dresser.chat-fitting .primary:enabled");
+    assert.equal((await api()).profile.stage.color, "original");
+    assert.equal(await page.locator(".fitPair canvas").count(), 2);
+    await send("确认应用");
+    await applied();
+    await page.reload();
+    await wait("#actor.snowPack[data-pose=idle]");
+    assert.deepEqual((await api()).profile.stage, {
+      idle: "stand",
+      reply: "desk",
+      pace: "quick",
+      color: "jade",
+    });
+    assert(!events.slice(previousPosts).some((e) => e.state === "thinking"));
+    await click("#undoLook");
+    await wait("#actor img.visible");
+    await click("#chatLook");
+    await wait("#dresser.chat-fitting");
+    await send("取消");
+    await applied();
+    assert.equal(
+      await page.evaluate(() =>
+        portrait.command("请推荐一副适合敲键盘时戴的耳机"),
+      ),
+      false,
+    );
+    await click("#companion");
+    await text("用描述定制形象");
+    for (const style of ["像素风", "简约扁平", "Q 版仙侠"]) {
+      await text(style);
+      assert.equal(await page.textContent(".candidate strong"), style);
+    }
+    await page.fill("#lookText", "大眼睛、白皮肤、仙气斗篷、粉蓝发饰");
+    await page.press("#lookText", "Enter");
+    assert.equal((await api()).profile.avatar, "");
+    await click("#dresser .primary");
+    await applied();
     for (const part of [
       "head",
       "eyes",
@@ -78,23 +165,6 @@ const server = spawn("./run.sh", [], {
       0,
     );
     assert.equal(await page.locator("#actor").innerText(), "");
-    assert.match(await page.innerText("#dresser"), /组装模式/);
-    await text("先用默认形象");
-    await applied();
-    await page.reload();
-    await wait("#rail.shown");
-    assert.equal(await page.isVisible("#dresser"), false);
-    await click("#companion");
-    await text("用描述定制形象");
-    for (const style of ["像素风", "简约扁平", "Q 版仙侠"]) {
-      await text(style);
-      assert.equal(await page.textContent(".candidate strong"), style);
-    }
-    await page.fill("#lookText", "大眼睛、白皮肤、仙气斗篷、粉蓝发饰");
-    await page.press("#lookText", "Enter");
-    assert.equal((await api()).profile.avatar, "");
-    await click("#dresser .primary");
-    await applied();
     let info = await api();
     const key = info.profile.avatar,
       initial = info.costumes[key];
@@ -145,8 +215,13 @@ const server = spawn("./run.sh", [], {
           .getAnimations({ subtree: true })
           .map((a) => a.animationName),
       );
-    for (const anim of ["inhale", "drift", "flake"])
+    for (const anim of ["inhale", "drift"])
       assert((await animations()).includes(anim), anim);
+    const snowFrame = () =>
+      page.locator("canvas#flakes").evaluate((c) => c.toDataURL());
+    const firstSnow = await snowFrame();
+    await page.waitForTimeout(160);
+    assert.notEqual(await snowFrame(), firstSnow, "雪层逐帧变化");
     // 检查逐帧驱动的视线、惯性、眨眼、随机手势和输入反应。
     await wait("#actor[data-gesture]");
     await page.waitForFunction(

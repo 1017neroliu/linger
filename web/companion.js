@@ -127,13 +127,14 @@ async function personal(selected) {
       for (const el of choices.children)
         el.setAttribute("aria-pressed", el === b);
     });
-    b.ariaLabel = key ? "切换头像 " + key : "冬日灵儿";
+    b.ariaLabel = key ? "切换头像 " + key : "灵儿 v1.1 · 默认形象";
     b.setAttribute("aria-pressed", key === current);
     if (!key || costumes[key])
-      add(b, "img", "").src = costumePack.avatar(
-        costumes[key] || costumePack.winterLook(),
-      );
-    else {
+      add(b, "img", "").src = key
+        ? costumePack.avatar(costumes[key])
+        : snowPortrait.head;
+    if (!key) b.title = b.ariaLabel;
+    else if (!costumes[key]) {
       b.textContent = "原图";
       b.title = "历史原图或背景 · 仅供导出，显示默认角色";
     }

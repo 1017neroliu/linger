@@ -113,6 +113,29 @@ const liveActor = (() => {
       free = state === "idle" || state === "rest",
       work = ["typing", "working", "background"].includes(state),
       typing = state === "typing";
+    snowPortrait.tick(t, dt);
+    const talk = state === "speaking";
+    const amplitude = talk
+      ? energy
+        ? energy()
+        : t < boundary
+          ? 1
+          : t < spokenUntil
+            ? 0.23 + 0.21 * Math.sin(t * 0.029)
+            : 0
+      : 0;
+    const level = state === "listening" && mic ? mic() : amplitude;
+    const volume = spring("volume", level, dt, 270, 24);
+    if (state === "listening" || talk) {
+      nodes.bars.forEach(
+        (n, i) =>
+          (n.style.scale = `1 ${0.18 + volume * (1 + 0.5 * Math.sin(i * 3 + t / 94))}`),
+      );
+    }
+    if (!nodes.body) {
+      effect(dt);
+      return;
+    }
     if (t > expires) emotion = "";
     const mood = ["error", "offline"].includes(state) ? "care" : emotion;
     actor.classList.toggle("concerned", mood === "care");
@@ -216,25 +239,9 @@ const liveActor = (() => {
     nodes.head.style.translate = `${x * 3}px ${y * 4 + shy * 4}px`;
     nodes.hair.forEach((n) => (n.style.rotate = swing + "deg"));
     if (nodes.coat) nodes.coat.style.rotate = coat + "deg";
-    const talk = state === "speaking";
-    const amplitude = talk
-      ? energy
-        ? energy()
-        : t < boundary
-          ? 1
-          : t < spokenUntil
-            ? 0.23 + 0.21 * Math.sin(t * 0.029)
-            : 0
-      : 0;
-    const level = state === "listening" && mic ? mic() : amplitude;
-    const volume = spring("volume", level, dt, 270, 24);
     if (state === "listening" || talk) {
       nodes.head.style.translate = `${x * 3}px ${y * 3 + volume * 13}px`;
       nodes.head.style.rotate = clamp((angle + volume * 8) / 7) * 7 + "deg";
-      nodes.bars.forEach(
-        (n, i) =>
-          (n.style.scale = `1 ${0.18 + volume * (1 + 0.5 * Math.sin(i * 3 + t / 94))}`),
-      );
     }
     const open = spring("mouth", amplitude, dt, 460, 32);
     nodes.eyes.forEach(
@@ -281,11 +288,12 @@ const liveActor = (() => {
   }
   function sync() {
     const enabled =
-      !!nodes.body &&
+      (!!nodes.body || actor.classList.contains("snowPack")) &&
       !document.hidden &&
       !reduced.matches &&
       !document.body.classList.contains("still") &&
       rail.classList.contains("shown");
+    snowPortrait.sync(enabled);
     if (enabled === active) return;
     active = enabled;
     cancelAnimationFrame(raf);
@@ -393,6 +401,7 @@ const liveActor = (() => {
     },
     pulse(length) {
       const now = performance.now();
+      if (!nodes.body) return snowPortrait.pulse();
       if (!active || now - beat < 65) return;
       const span = Math.min(
         195,

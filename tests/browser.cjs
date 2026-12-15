@@ -33,20 +33,17 @@ const server = spawn("./run.sh", [], {
     }
     await page.waitForSelector("#examples button");
     assert.equal(await page.inputValue("#theme"), "geek");
-    for (const [id, hero] of [
-      ["ink", "landscape"],
-      ["armor", "unit"],
-      ["geek", "pixel"],
-    ]) {
+    for (const id of ["ink", "armor", "geek"]) {
       await page.fill("#chat textarea", "未发送的草稿");
       await page.selectOption("#theme", id);
       assert.equal(await page.inputValue("#chat textarea"), "未发送的草稿");
       await page.reload();
       await page.waitForSelector("#examples button");
       assert.equal(await page.inputValue("#theme"), id);
+      await page.waitForSelector(".reactor.custom img", { state: "attached" });
       assert.equal(
         await page.getAttribute(".reactor img", "src"),
-        `/${hero}.svg`,
+        "/linger-v11/00-floating-ball-head.png",
       );
       await page.setViewportSize({ width: 320, height: 568 });
       assert.ok(

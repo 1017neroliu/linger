@@ -19,11 +19,12 @@ const portrait = (() => {
   function draw() {
     if (!info) return;
     const { profile: p, pictures, costumes } = info,
-      recipe = costumes[p.avatar] || defaultLook();
-    $("#actor").innerHTML = pack.draw(recipe);
+      recipe = costumes[p.avatar];
+    snowPortrait.mount(!recipe, p.stage);
+    if (recipe) $("#actor").innerHTML = pack.draw(recipe);
     liveActor.mount(p);
     $("#actorName").textContent = p.name;
-    const src = pack.avatar(recipe);
+    const src = recipe ? pack.avatar(recipe) : snowPortrait.head;
     $("#orb img").src = src;
     $("#face").replaceChildren();
     add($("#face"), "img", "").src = src;
@@ -31,8 +32,8 @@ const portrait = (() => {
       "--assistant-icon",
       `url("${src}")`,
     );
-    $(".reactor").classList.toggle("custom", !!p.avatar);
-    if (p.avatar) $(".reactor img").src = src;
+    $(".reactor").classList.add("custom");
+    $(".reactor img").src = src;
     $("#undoLook").hidden = p.previous == null;
     scene.style.backgroundColor = p.backdrop.startsWith("#") ? p.backdrop : "";
     scene.style.backgroundImage = pictures[p.backdrop]
@@ -47,19 +48,28 @@ const portrait = (() => {
     draw();
   }
   function dismiss() {
+    chatLook.close();
     box.hidden = true;
     box.replaceChildren();
     staged = null;
     draftLook = null;
   }
-  async function select(picture) {
+  async function select(picture, stage) {
+    if (stage && info.profile.look_revision == null)
+      throw Error("服务正在升级，请稍后刷新再试");
     applyIdentity(
-      await api("profile/look", { expected: info.profile.avatar, picture }),
+      await api("profile/look", {
+        expected: info.profile.avatar,
+        revision: info.profile.look_revision ?? 0,
+        picture,
+        stage,
+      }),
     );
     dismiss();
     if (!small.matches) expand(true);
   }
   function show(first = false) {
+    if (chatLook.opened()) dismiss();
     if (!info) return;
     if (dialog.open) dialog.close();
     if (small.matches) expand(false);
@@ -80,7 +90,7 @@ const portrait = (() => {
     add(
       box,
       "p",
-      "挑一个风格，或描述眼睛、肤色、头发、发饰和斗篷。我会先给你看效果。",
+      "默认形象为灵儿 v1.1。点聊天框的「定制形象」可换配色和动作，以下选项可切换到分层组装模式。",
     );
     const options = add(box, "div", "", "styleChoices");
     const preview = add(box, "div", "", "candidate");
@@ -88,7 +98,7 @@ const portrait = (() => {
       box,
       "small",
       info.pictures[info.profile.avatar] && !info.costumes[info.profile.avatar]
-        ? "旧图片已保留，当前使用分层角色。上传参考图只提取配色。"
+        ? "旧图片已保留，当前使用灵儿 v1.1。上传参考图只为组装模式取色。"
         : "",
     );
     note.role = "status";
@@ -231,6 +241,24 @@ const portrait = (() => {
     scroll();
   }
   function command(text) {
+    if (!box.hidden && staged && !chatLook.opened()) {
+      if (/^(确认应用|确认|就这样|应用|保存形象)$/.test(text)) {
+        $("#dresser .primary").click();
+        return true;
+      }
+      if (/^(取消|不改了|算了)$/.test(text)) {
+        dismiss();
+        return true;
+      }
+      if (
+        !text.startsWith("/") &&
+        text.length < 80 &&
+        /发型|长发|短发|衣服|裙子|斗篷|发饰|眼睛|肤色|蝴蝶结|发簪/.test(text) &&
+        !/[?？]|怎么|为什么|教程/.test(text)
+      )
+        return assemble(text);
+    }
+    if (chatLook.command(text)) return true;
     const cmd = text.match(
       /^\/?(?:定制形象|修改形象|换形象|换头像|改形象)[：:，,\s]*(.*)$/s,
     );
@@ -242,9 +270,12 @@ const portrait = (() => {
         ))
     )
       return false;
+    return assemble(cmd ? cmd[1] : text);
+  }
+  function assemble(text) {
     show();
     const field = $("#lookText");
-    field.value = cmd ? cmd[1] : text;
+    field.value = text;
     if (field.value) field.form.requestSubmit();
     return true;
   }
@@ -265,7 +296,7 @@ const portrait = (() => {
     add(
       root,
       "p",
-      "点击角色打招呼。上传参考图只提取颜色，保留独立的眼睛、手臂和服饰动作。",
+      "我的头像第一项是灵儿 v1.1，按实时状态切换九种姿势。视线跟随、五官表情与语音口型仅用于分层组装形象。",
     );
     const mode = field(
       root,
@@ -338,6 +369,7 @@ const portrait = (() => {
       (["working", "background"].includes(state) && verbs[key]) ||
       states[state];
     for (const el of [rail, orb]) el.dataset.state = state;
+    snowPortrait.update();
     $("#activity").textContent = label;
     const symbols = {
       waiting: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
@@ -528,12 +560,6 @@ const portrait = (() => {
     moved = false;
   };
   function start(v) {
-    for (let i = 0; i < 24; i++) {
-      const dot = add($("#flakes"), "i", "");
-      dot.style.left = ((i * 37) % 100) + "%";
-      dot.style.animationDelay = -i * 0.74 + "s";
-      dot.style.animationDuration = 5 + (i % 6) + "s";
-    }
     try {
       const pos = JSON.parse(localStorage.getItem(spot));
       if (pos && Number.isFinite(pos[1])) [side, ratio] = pos;
@@ -553,9 +579,12 @@ const portrait = (() => {
   }
   return {
     apply,
+    profile: () => info?.profile,
+    select,
     start,
     settings,
     command,
+    assemble,
     dismiss,
     mood,
     delivery,

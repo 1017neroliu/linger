@@ -50,6 +50,9 @@ async def check(root):
             await page.goto(f"http://127.0.0.1:{port}")
             await page.wait_for_selector("#examples button")
             await page.select_option("#provider", "ollama")
+            await page.wait_for_selector("#actor.snowPack img.visible")
+            await page.get_by_text("Q 版仙侠", exact=True).click()
+            await page.click("#dresser .primary")
             await page.wait_for_selector("#rail.shown #actor .arm")
             await page.evaluate(
                 """() => {

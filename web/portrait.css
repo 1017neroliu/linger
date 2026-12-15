@@ -121,22 +121,9 @@
   inset: 0;
   pointer-events: none;
   overflow: hidden;
-  z-index: 1;
-}
-#flakes i {
-  position: absolute;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: white;
-  opacity: 0.74;
-  top: -6%;
-  animation: flake 7s linear infinite;
-}
-#flakes i:nth-child(3n) {
-  width: 5px;
-  height: 5px;
-  filter: blur(1px);
+  z-index: 0;
+  width: 100%;
+  height: 100%;
 }
 #orb {
   position: fixed;
@@ -681,11 +668,6 @@ main:has(#dresser:not([hidden])) #hint {
     transform: rotate(12deg);
   }
 }
-@keyframes flake {
-  to {
-    transform: translate(-22px, 430px);
-  }
-}
 @keyframes orbBreath {
   50% {
     transform: scale(0.92);
@@ -811,4 +793,199 @@ body.still #flakes {
 }
 #actor .arm-right .sleeve {
   animation-delay: -0.08s;
+}
+/* 透明素材按原画布对齐，背景、雪层、角色分别合成。 */
+#scene:has(.snowPack) {
+  background-color: #142339;
+  background-image: radial-gradient(
+    ellipse at 48% 56%,
+    #385571 0%,
+    #1c334c 54%,
+    #111e31 100%
+  );
+  box-shadow: inset 0 0 0 1px #accff225;
+}
+:root[data-theme="ink"] #scene:has(.snowPack) {
+  background-color: #dde9e6;
+  background-image: radial-gradient(ellipse at 50% 46%, #faf6e9, #c1dcd7);
+}
+#actor.snowPack {
+  position: relative;
+  aspect-ratio: 1;
+  width: 100%;
+  filter: drop-shadow(0 5px 6px #06183130);
+}
+#actor.snowPack > [data-pose] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  scale: 0.98;
+  transition:
+    opacity 0.25s ease,
+    scale 0.25s ease;
+  pointer-events: none;
+  transform-origin: 50% 84%;
+}
+#actor.snowPack > .visible {
+  opacity: 1;
+  scale: 1;
+  animation: snowBreathe 3.2s ease-in-out infinite;
+}
+#actor.snowPack :is([data-pose="thinking"], [data-pose="look-around"]).visible {
+  animation: snowThink 2.8s ease-in-out infinite;
+}
+#actor.snowPack [data-pose="typing"].visible {
+  animation: none;
+}
+#actor.snowPack [data-pose="listening-headphones"].visible {
+  animation: snowListen 1.6s ease-in-out infinite;
+}
+#actor.snowPack [data-pose="waiting"].visible {
+  animation: snowPeek 1.7s ease-in-out infinite;
+}
+#actor.snowPack [data-pose="error"].visible {
+  animation: snowOops 0.38s ease-out 1;
+}
+#actor.snowPack [data-pose="done"].visible {
+  animation: snowDone 0.6s ease-out 1;
+}
+#rail[data-state="waiting"] #signal {
+  animation: snowPulse 1.5s ease-in-out infinite;
+}
+#rail[data-state="error"]:has(.snowPack) #scene {
+  filter: none;
+}
+#rail[data-state="error"] #flakes {
+  filter: grayscale(1);
+  opacity: 0.34;
+}
+body:has(.snowPack) #orb img,
+body:has(.snowPack) #face img,
+body:has(.snowPack) .reactor img,
+#orb img[src*="00-floating"],
+#face img[src*="00-floating"],
+.faces img[src*="00-floating"],
+.reactor img[src*="00-floating"] {
+  object-view-box: inset(32% 15% 0% 15%);
+  object-fit: cover;
+}
+#orb:has(img[src*="00-floating"]) img {
+  background: radial-gradient(#f3f8ff, #aac6eb);
+}
+@keyframes snowBreathe {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes snowThink {
+  0%,
+  100% {
+    transform: rotate(-1.5deg);
+  }
+  50% {
+    transform: rotate(1.5deg);
+  }
+}
+@keyframes snowListen {
+  0%,
+  100% {
+    transform: rotate(-2deg);
+  }
+  50% {
+    transform: rotate(2deg);
+  }
+}
+@keyframes snowPeek {
+  40% {
+    transform: translateY(-7px) rotate(1deg);
+  }
+  62% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes snowOops {
+  25%,
+  65% {
+    transform: translateX(-3px);
+  }
+  45%,
+  80% {
+    transform: translateX(3px);
+  }
+}
+@keyframes snowDone {
+  50% {
+    transform: scale(1.04);
+  }
+}
+@keyframes snowPulse {
+  50% {
+    opacity: 0.7;
+    transform: scale(1.1);
+  }
+}
+#chatLook {
+  font-size: 13px;
+  padding: 5px 8px;
+  color: var(--accent);
+  background: var(--soft);
+  border-radius: 8px;
+}
+#chatLook[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+#dresser.chat-fitting .fitPair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 10px 0;
+}
+.fitPair > div {
+  position: relative;
+  border-radius: 15px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at center, #46647a, #15253c);
+  color: #e6f4ff;
+  font-size: 12px;
+  text-align: center;
+  padding: 4px 0 8px;
+}
+.fitPair :is(img, canvas) {
+  display: block;
+  margin: auto;
+  width: min(100%, 180px, 23vh);
+  height: auto;
+  aspect-ratio: 1;
+}
+#dresser.chat-fitting .styleChoices {
+  gap: 5px;
+  margin: 12px 0;
+}
+#dresser.chat-fitting .styleChoices button {
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 4px 9px;
+}
+#dresser.chat-fitting .lookButtons {
+  margin-top: 8px;
+}
+@media (max-width: 560px) {
+  #chat #chatLook,
+  #chat #voice,
+  #chat #shortcuts {
+    font-size: 12px;
+    padding: 5px 4px;
+    white-space: nowrap;
+  }
+  #chat div {
+    gap: 3px;
+  }
+  #chat .keyHint {
+    display: none;
+  }
+  #chat #send {
+    margin-left: auto;
+  }
 }

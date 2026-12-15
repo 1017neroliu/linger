@@ -232,7 +232,11 @@ function approval(v) {
     };
 }
 function busy(on) {
-  $("#new").disabled = provider.disabled = $("#config").disabled = on;
+  $("#chatLook").disabled =
+    $("#new").disabled =
+    provider.disabled =
+    $("#config").disabled =
+      on;
   $("#send").textContent = on ? "■" : "↑";
   $("#send").ariaLabel = on ? "停止生成" : "发送";
   input.required = !on;

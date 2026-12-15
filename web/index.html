@@ -18,9 +18,12 @@
     <script defer src="/watch.js"></script>
     <script defer src="/extensions.js"></script>
     <script defer src="/costumes.js"></script>
+    <script defer src="/desk.js"></script>
+    <script defer src="/snow-portrait.js"></script>
     <script defer src="/live.js"></script>
     <script defer src="/local-voice.js"></script>
     <script defer src="/portrait.js"></script>
+    <script defer src="/chat-look.js"></script>
     <script defer src="/companion.js"></script>
   </head>
   <body>
@@ -92,6 +95,7 @@
             required
           ></textarea>
           <div>
+            <button id="chatLook" type="button" aria-pressed="false">定制形象</button>
             <button id="shortcuts" type="button">快捷指令</button
             ><button id="voice" type="button">语音输入</button
             ><span class="keyHint">Enter 发送 · Shift + Enter 换行</span
@@ -122,7 +126,7 @@
             height="300"
             aria-hidden="true"
           ></canvas>
-          <div id="flakes" aria-hidden="true"></div>
+          <canvas id="flakes" width="640" height="720" aria-hidden="true"></canvas>
           <div id="actor"></div>
           <div id="signal" aria-hidden="true"></div>
           <div id="waves" aria-hidden="true">
