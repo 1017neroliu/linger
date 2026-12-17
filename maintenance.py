@@ -37,7 +37,11 @@ def inspect(root):
         if p.is_dir():
             for child in p.iterdir():
                 check(child)
-        elif p.is_file() and p.suffix not in (".sqlite", ".key"):
+        elif (
+            p.is_file()
+            and p.suffix not in (".sqlite", ".key")
+            and "attachments" not in p.relative_to(root).parts
+        ):
             with p.open("rb") as f:
                 if re.search(
                     rb'(?i)sk-[\w-]{8,}|xoxb-[\w-]{8,}|(?:api[_-]?key|password|access_token|bot_token)\s*["\x27]?\s*[:=]\s*["\x27]?[\w-]{6,}',
@@ -58,10 +62,24 @@ def inspect(root):
             cipher = Fernet((root / "vault.key").read_bytes())
         except ValueError:
             return issues + ["主密钥格式异常，请恢复原 vault.key"]
-        for (url,) in db.execute("SELECT base_url FROM config WHERE provider='openai'"):
+        urls = [url for (url,) in db.execute("SELECT base_url FROM config WHERE provider='openai'")]
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='model_profiles'"
+        ).fetchone():
+            urls += [
+                url
+                for (url,) in db.execute(
+                    "SELECT base_url FROM model_profiles WHERE kind='openai'"
+                )
+            ]
+        for url in urls:
             if not re.fullmatch(r"https://[^@?#\s]+", url):
                 issues.append("模型地址异常，请恢复可信 HTTPS 地址")
         queries = ["SELECT secret FROM config WHERE secret!=''"]
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='model_profiles'"
+        ).fetchone():
+            queries.append("SELECT secret FROM model_profiles WHERE secret!=''")
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='integrations'"
         ).fetchone():
@@ -103,7 +121,7 @@ def export(store, password, include=False):
     box = vault(password, salt)
     files = {}
     size = 0
-    for root in [store.memory, store.workspace]:
+    for root in [store.memory, store.workspace, store.attachment_dir]:
         if root.is_symlink():
             raise ValueError("非法备份路径")
         for path in root.rglob("*"):
@@ -126,6 +144,9 @@ def export(store, password, include=False):
                 continue
             data[name] = store.rows(f'SELECT * FROM "{name}"')
         for row in data["config"]:
+            if not include:
+                row["secret"] = ""
+        for row in data.get("model_profiles", []):
             if not include:
                 row["secret"] = ""
     finally:
@@ -157,7 +178,30 @@ def restore(blob, password, target):
             Jobs(store)
             data = doc["data"]
             allowed = set(tables(db))
-            if set(data) | {"integrations", "job_parts"} != allowed:
+            if (
+                set(data)
+                | {
+                    "integrations",
+                    "job_parts",
+                    "activity_items",
+                    "activity_links",
+                    "design_tasks",
+                    "design_trace",
+                    "portrait_sets",
+                    "image_usage",
+                    "session_flags",
+                    "feedback",
+                    "suggestions",
+                    "rhythm",
+                    "decisions",
+                    "model_profiles",
+                    "attachments",
+                    "message_attachments",
+                    "response_feedback",
+                    "message_meta",
+                }
+                != allowed
+            ):
                 raise ValueError("备份版本不兼容")
             db.execute("BEGIN")
             for name, rows in data.items():
@@ -178,7 +222,7 @@ def restore(blob, password, target):
                 path = Path(name)
                 if (
                     len(path.parts) < 2
-                    or path.parts[0] not in ("memory", "workspace")
+                    or path.parts[0] not in ("memory", "workspace", "attachments")
                     or ".." in path.parts
                 ):
                     raise ValueError("非法路径")

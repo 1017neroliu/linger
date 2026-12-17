@@ -54,6 +54,7 @@ const server = spawn("./run.sh", [], {
       await click("#send");
     };
     const applied = () => page.waitForSelector("#dresser", { state: "hidden" });
+    await text("挑选伙伴形象");
     await wait("#lookText");
     await wait("#actor.snowPack[data-pose=idle]");
     const layers = await page
@@ -95,53 +96,26 @@ const server = spawn("./run.sh", [], {
     await click("#voice");
     await wait("#actor[data-pose=idle]");
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    assert.match(await page.innerText("#dresser"), /组装模式/);
+    assert.match(await page.innerText("#dresser"), /上传素材包/);
     await text("先用默认形象");
     await applied();
-    await page.reload();
-    await wait("#rail.shown");
-    assert.equal(await page.isVisible("#dresser"), false);
-    const previousPosts = events.length;
-    await send("平时站着，回复时戴耳机敲键盘");
-    await wait("#dresser.chat-fitting .primary:enabled");
-    await send("换成青玉色，打字轻快一点");
-    await wait("#dresser.chat-fitting .primary:enabled");
-    assert.equal((await api()).profile.stage.color, "original");
-    assert.equal(await page.locator(".fitPair canvas").count(), 2);
-    await send("确认应用");
-    await applied();
-    await page.reload();
-    await wait("#actor.snowPack[data-pose=idle]");
-    assert.deepEqual((await api()).profile.stage, {
-      idle: "stand",
-      reply: "desk",
-      pace: "quick",
-      color: "jade",
-    });
-    assert(!events.slice(previousPosts).some((e) => e.state === "thinking"));
-    await click("#undoLook");
-    await wait("#actor img.visible");
-    await click("#chatLook");
+    await send("换个造型");
     await wait("#dresser.chat-fitting");
-    await send("取消");
-    await applied();
-    assert.equal(
-      await page.evaluate(() =>
-        portrait.command("请推荐一副适合敲键盘时戴的耳机"),
-      ),
-      false,
+    await text("在线生图 · 未配置");
+    await text("收起");
+    // 仅从历史库选择旧头像，确保只读兼容仍有完整回归。
+    const key = "c0000000000000001";
+    fs.writeFileSync(
+      path.join(dir, "memory", "character.json"),
+      JSON.stringify({
+        [key]: { style: "fairy", eyes: 3, cape: "mist", accessory: "bow" },
+      }),
     );
     await click("#companion");
-    await text("用描述定制形象");
-    for (const style of ["像素风", "简约扁平", "Q 版仙侠"]) {
-      await text(style);
-      assert.equal(await page.textContent(".candidate strong"), style);
-    }
-    await page.fill("#lookText", "大眼睛、白皮肤、仙气斗篷、粉蓝发饰");
-    await page.press("#lookText", "Enter");
-    assert.equal((await api()).profile.avatar, "");
-    await click("#dresser .primary");
-    await applied();
+    await wait(".faces button:nth-child(2)");
+    await click(".faces button:nth-child(2)");
+    await text("保存形象与称呼");
+    await wait("#actor .arm");
     for (const part of [
       "head",
       "eyes",
@@ -166,12 +140,12 @@ const server = spawn("./run.sh", [], {
     );
     assert.equal(await page.locator("#actor").innerText(), "");
     let info = await api();
-    const key = info.profile.avatar,
-      initial = info.costumes[key];
+    const initial = info.costumes[key];
     assert.equal(initial.skin, "pale");
     assert.equal(initial.eyes, 3);
     assert.equal(initial.cape, "mist");
     assert.equal(initial.accessory, "bow");
+    const savedPng = await page.evaluate((c) => costumePack.png(c), initial);
     const originalIcon = await page.getAttribute("#orb img", "src");
     await send("/时间");
     await wait("#log .assistant");
@@ -184,24 +158,7 @@ const server = spawn("./run.sh", [], {
         ).backgroundImage.includes(document.querySelector("#orb img").src),
       ),
     );
-    await send("眼睛再大一点");
-    await page.fill("#lookText", "换冬日斗篷");
-    await page.press("#lookText", "Enter");
-    await click("#dresser .primary");
-    await applied();
-    info = await api();
-    const changed = info.costumes[info.profile.avatar];
-    assert.equal(changed.cape, "winter");
-    assert.equal(changed.eyes, 4);
-    assert.equal(changed.trim, initial.trim);
-    assert.equal(info.profile.previous, key);
-    await click("#undoLook");
-    await page.waitForFunction(
-      (url) => document.querySelector("#orb img").src === url,
-      originalIcon,
-    );
     assert.equal((await api()).profile.avatar, key);
-    assert.equal(await page.locator("#log .assistant").count(), 1);
     await page.reload();
     await wait("#actor .blink");
     assert.equal(await page.isVisible("#dresser"), false);
@@ -288,31 +245,6 @@ const server = spawn("./run.sh", [], {
     assert(changes > 1, "音频驱动嘴部开合");
     await text("停止本机朗读");
     await wait("#rail[data-state=idle]");
-    await click("#motion");
-    await page.setInputFiles("[name=picture]", {
-      name: "avatar.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(info.pictures[key], "base64"),
-    });
-    await text("上传并选中");
-    await wait(".faces button:nth-child(4) img");
-    await text("保存形象与称呼");
-    await wait("#actor .arm-left");
-    await page.waitForSelector("dialog", { state: "hidden" });
-    assert.equal(
-      await page
-        .locator("#actor image,#actor text,#actor foreignObject")
-        .count(),
-      0,
-    );
-    assert.match(
-      await page.getAttribute("#orb img", "src"),
-      /^data:image\/svg/,
-    );
-    await page.reload();
-    await wait("#actor .arm-left");
-    await click("#undoLook");
-    await wait("#actor .blink");
     await click("#voice");
     await wait("#rail[data-state=listening]");
     assert((await animations()).includes("listen"));
@@ -340,7 +272,7 @@ const server = spawn("./run.sh", [], {
     await page.mouse.up();
     await page.waitForTimeout(350);
     const pos = await page.locator("#orb").boundingBox();
-    assert(pos.x < 10 && Math.abs(pos.y - 208) < 3);
+    assert(Math.abs(pos.x - 16) < 2 && Math.abs(pos.y - 208) < 3);
     await page.reload();
     await wait("#orb");
     await page.waitForTimeout(400);
@@ -382,7 +314,7 @@ const server = spawn("./run.sh", [], {
     await click("#motion");
     await page.selectOption("[name=sceneType]", "color");
     await page.fill("[name=sceneColor]", "#123456");
-    await page.getByLabel("落雪粒子").uncheck();
+    await page.getByLabel("显示场景粒子").uncheck();
     await page.getByLabel("减弱动效（静态姿势）").check();
     await text("保存形象与称呼");
     await wait("body.still #rail");
@@ -396,25 +328,19 @@ const server = spawn("./run.sh", [], {
       "rgb(18, 52, 86)",
     );
     await click("#motion");
-    for (const [label, file] of [
-      ["导出选中头像", "avatar.png"],
-      ["导出部件配置", "costume.json"],
-    ]) {
-      const [download] = await Promise.all([
-        page.waitForEvent("download"),
-        text(label),
-      ]);
-      assert.equal(download.suggestedFilename(), file);
-      const content = fs.readFileSync(await download.path());
-      if (file.endsWith(".png"))
-        assert.equal(content.toString("base64"), info.pictures[key]);
-      else assert.deepEqual(JSON.parse(content.toString()), initial);
-    }
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      text("导出选中头像"),
+    ]);
+    assert.equal(
+      fs.readFileSync(await download.path()).toString("base64"),
+      savedPng,
+    );
     await page.selectOption("[name=sceneType]", "image");
     await page.setInputFiles("[name=scenePicture]", {
       name: "bg.png",
       mimeType: "image/png",
-      buffer: Buffer.from(info.pictures[key], "base64"),
+      buffer: Buffer.from(savedPng, "base64"),
     });
     await page.getByLabel("减弱动效（静态姿势）").uncheck();
     await page.uncheck("#identityForm input[type=checkbox]");
@@ -442,6 +368,7 @@ const server = spawn("./run.sh", [], {
       await click("#orb");
       await click("#fold");
     }
+    await page.evaluate(() => api("rhythm", { start: 0, end: 0, cap: 20 }));
     await page.evaluate(() =>
       api("jobs", { kind: "reminder", text: "试验提醒" }),
     );

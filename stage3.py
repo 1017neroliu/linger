@@ -15,7 +15,9 @@ from jobs import Job, next_due
 
 class Target(BaseModel):
     sid: int = 0
-    provider: Literal["openai", "ollama", "offline"] = "offline"
+    provider: str = Field(
+        "offline", pattern=r"^(?:offline|openai|ollama|profile:[1-9]\d*)$"
+    )
 
 
 class Plan(Target):
@@ -187,6 +189,13 @@ def routes(app, jobs):
                 "UPDATE goals SET done=1-done WHERE id=?", (ident,)
             ).rowcount:
                 raise ValueError("目标不存在")
+            g = store.rows("SELECT * FROM goals WHERE id=?", ident)[0]
+            store.notify(
+                g["sid"],
+                "目标进展",
+                g["title"],
+                "已完成" if g["done"] else "已重新打开",
+            )
             store.audit(None, f"目标 #{ident}", "切换完成状态")
         return True
 

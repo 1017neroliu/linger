@@ -32,10 +32,13 @@ const server = spawn("./run.sh", [], {
       await page.waitForTimeout(100);
     }
     await page.waitForSelector("#examples button");
+    await page.evaluate(() => api("rhythm", { start: 0, end: 0, cap: 3 }));
     assert.equal(await page.inputValue("#theme"), "geek");
     for (const id of ["ink", "armor", "geek"]) {
       await page.fill("#chat textarea", "未发送的草稿");
+      await page.click("#preferences");
       await page.selectOption("#theme", id);
+      await page.click("#close");
       assert.equal(await page.inputValue("#chat textarea"), "未发送的草稿");
       await page.reload();
       await page.waitForSelector("#examples button");
@@ -43,7 +46,7 @@ const server = spawn("./run.sh", [], {
       await page.waitForSelector(".reactor.custom img", { state: "attached" });
       assert.equal(
         await page.getAttribute(".reactor img", "src"),
-        "/linger-v11/00-floating-ball-head.png",
+        "http://127.0.0.1:18765/linger-v11/01-idle.png",
       );
       await page.setViewportSize({ width: 320, height: 568 });
       assert.ok(
@@ -90,16 +93,22 @@ const server = spawn("./run.sh", [], {
     await send("/命令 rm");
     await done();
     assert.match(await page.innerText("#log"), /已拦截/);
+    await page.click("#preferences");
+    await page.click('[data-settings-group="data"]');
     await page.click("#audit");
     await page.waitForSelector("article .row");
     assert.match(await page.innerText("article"), /demo.md/);
     await page.click("#close");
+    await page.click("#preferences");
+    await page.click('[data-settings-group="memory"]');
     await page.click("#memory");
     await page.fill("article textarea", "测试档案");
     await page.click("article .primary");
     await page.waitForSelector("dialog", { state: "hidden" });
+    await page.click("#preferences");
+    await page.click('[data-settings-group="models"]');
     await page.click("#config");
-    await page.selectOption("dialog select", "openai");
+    await page.selectOption("article select", "openai");
     await page.fill("[name=key]", "sk-synthetic-123456789");
     await page.click("article .primary");
     await page.waitForSelector("dialog", { state: "hidden" });
@@ -108,6 +117,8 @@ const server = spawn("./run.sh", [], {
     await page.click("nav button");
     await page.waitForSelector(".assistant");
     assert.match(await page.innerText("#log"), /已停止生成/);
+    await page.click("#preferences");
+    await page.click('[data-settings-group="models"]');
     await page.click("#config");
     assert.match(await page.innerText("#fingerprint"), /SHA-256/);
     assert.equal(await page.inputValue("[name=key]"), "");
@@ -115,6 +126,8 @@ const server = spawn("./run.sh", [], {
     await page.click("#new");
     await page.setViewportSize({ width: 375, height: 740 });
     await page.click("#menu");
+    await page.click("#preferences");
+    await page.click('[data-settings-group="memory"]');
     await page.click("#memory");
     assert.equal(await page.inputValue("article textarea"), "测试档案");
     await page.click("#close");
@@ -123,23 +136,32 @@ const server = spawn("./run.sh", [], {
       375,
     );
     await page.click("#menu");
+    await page.click("#preferences");
+    await page.click('[data-settings-group="memory"]');
     await page.click("#lookup");
     await page.fill("article input", "餐厅");
     await page.click("article .primary");
     await page.waitForSelector("article .row");
-    assert.match(await page.innerText("article"), /MEMORY.md/);
+    assert.match(await page.innerText("article"), /长期记忆/);
     await page.click("#close");
     await page.click("#menu");
-    await page.click("#jobs");
+    await page.click("#inbox");
+    await page.locator("#inboxView").getByText("任务中心").click();
     await page.click("article .primary");
     await page.fill("#schedule textarea", "会议准备");
     await page.selectOption("[name=plan]", "now");
     await page.click("#schedule .primary");
     await page.waitForSelector("#taskRows .row");
     await page.click("#close");
-    await page.waitForSelector(".delivery");
-    assert.match(await page.innerText(".delivery"), /会议准备/);
+    await page.waitForSelector("#orb.unread", { state: "attached" });
+    assert.equal(await page.locator("#log .delivery").count(), 0);
     await page.click("#menu");
+    await page.click("#inbox");
+    await page.getByText("会议准备", { exact: true }).first().waitFor();
+    await page.click("#inboxView .feedHead button:last-child");
+    await page.click("#menu");
+    await page.click("#preferences");
+    await page.click('[data-settings-group="connections"]');
     await page.click("#tools");
     await page.getByText("接入时间服务").click();
     await page.getByText("get_current_time", { exact: true }).click();
@@ -149,10 +171,10 @@ const server = spawn("./run.sh", [], {
     await done();
     assert.match(await page.innerText("#log"), /Asia\/Shanghai/);
     await page.click("#menu");
-    await page.click("#studio");
+    await page.click("#library");
     const tab = async (title) =>
       page.locator(".switches").getByText(title, { exact: true }).click();
-    await tab("产物");
+
     await page.fill("[name=title]", "验收清单");
     await page.fill("[name=prompt]", "第一稿");
     await page.selectOption("[name=format]", "check");
@@ -163,7 +185,7 @@ const server = spawn("./run.sh", [], {
     await page.getByText("第二稿", { exact: true }).first().waitFor();
     await page.check(".preview input");
     const download = page.waitForEvent("download");
-    await page.getByText("导出此版本").click();
+    await page.locator("dialog").getByText("导出此版本").click();
     const item = await download;
     assert.match(fs.readFileSync(await item.path(), "utf8"), /第二稿/);
     await tab("历史版本");
@@ -177,8 +199,13 @@ const server = spawn("./run.sh", [], {
     await tab("提交修改意见");
     await page.waitForSelector("textarea[name=feedback]");
     assert.equal(await page.isDisabled(".draftPane button.primary"), true);
-    await page.getByText("← 我的产物").click();
-    await tab("预算");
+    await page.getByText("返回产物").click();
+    await page.click("#close");
+    await page.click("#menu");
+    await page.click("#preferences");
+    await page.click('[data-settings-group="models"]');
+    await page.click("#budget");
+    await page.click(".controls details summary");
     const oldBudget = await page.waitForSelector("[name=daily]");
     await page.fill("[name=daily]", "1");
     await page.click(".controls .primary");
@@ -186,6 +213,9 @@ const server = spawn("./run.sh", [], {
     await page.waitForFunction(
       () => document.querySelector("[name=daily]")?.value === "1",
     );
+    await page.click("#close");
+    await page.click("#menu");
+    await page.click("#inbox");
     await tab("关系");
     await page.fill("[name=person]", "小李");
     await page.fill("[name=link]", "加入");
@@ -247,7 +277,7 @@ const server = spawn("./run.sh", [], {
     await page.waitForSelector("nav button");
     await page.locator("nav button").first().click();
     await page.waitForSelector(".assistant table");
-    await page.waitForSelector(".delivery table");
+    assert.equal(await page.locator("#log .delivery").count(), 0);
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth),
       375,
@@ -286,10 +316,11 @@ const server = spawn("./run.sh", [], {
     assert.doesNotMatch(await page.innerText(".watchNotice .added"), /第二名/);
     assert.match(await page.innerText(".watchNotice .removed"), /旧条目/);
     await page.click("#menu");
-    await page.click("#studio");
+    await page.click("#inbox");
     await tab("巡检");
     await page.selectOption("[name=source]", "host");
     await page.fill("[name=title]", "资源采样");
+    await page.click(".controls details summary");
     await page.fill("[name=start]", "0");
     await page.fill("[name=end]", "0");
     await page.click(".controls .primary");
@@ -305,16 +336,19 @@ const server = spawn("./run.sh", [], {
     );
     await page.click("#close");
     await page.click("#menu");
+    await page.click("#preferences");
+    await page.click('[data-settings-group="memory"]');
     await page.click("#memory");
     await page.fill("article textarea", "长期：学习人工智能 Agent 技术");
     await page.click("article .primary");
     await page.waitForSelector("dialog", { state: "hidden" });
     await page.click("#menu");
-    await page.click("#studio");
-    await tab("整理");
+    await page.click("#preferences");
+    await page.click('[data-settings-group="memory"]');
+    await page.click("#organize");
     await page.getByText("立即整理", { exact: true }).click();
     await page.getByText("新增 1 条，标记过期 0 条", { exact: true }).waitFor();
-    assert.match(await page.innerText("#reviewStatus"), /来源 USER.md/);
+    assert.match(await page.innerText("#reviewStatus"), /来源 用户档案/);
     await page.getByText("立即整理", { exact: true }).click();
     await page.getByText("没有新增条目", { exact: true }).waitFor();
     assert.match(await page.innerText("#reviewStatus"), /已存在 1 条/);
@@ -327,6 +361,8 @@ const server = spawn("./run.sh", [], {
     );
     await page.click("#close");
     await page.click("#menu");
+    await page.click("#preferences");
+    await page.click('[data-settings-group="connections"]');
     await page.click("#extensions");
     await page.fill(".extensions [name=name]", "周报助手");
     await page.fill(".extensions [name=phrase]", "周报");
@@ -359,7 +395,11 @@ const server = spawn("./run.sh", [], {
     await tab("Google 服务");
     await page.getByText("Google OAuth").waitFor();
     assert.equal(await page.locator(".extensions input:checked").count(), 0);
-    await tab("安全与迁移");
+    await page.click("#up");
+    await page.waitForSelector('[data-panel="connections"]:not([hidden])');
+    await page.click('[data-panel="connections"] .settingsBack');
+    await page.click('[data-settings-group="data"]');
+    await page.click("#migration");
     await page.getByText("运行安全检查").click();
     await page.waitForSelector(".extensions .controls .sheet");
     assert.ok(
@@ -394,6 +434,7 @@ const server = spawn("./run.sh", [], {
     await page.getByText("将原问题填回输入框").last().click();
     assert.equal(await page.inputValue("#chat textarea"), "学习agent 技术");
     assert.equal(requests, 1);
+    await page.click("#menu");
     await page.waitForSelector("#companion[data-state=error]");
     await page.waitForSelector("#companion[data-state=idle]");
     assert.equal(await page.innerText("#status"), "空闲");
@@ -401,24 +442,17 @@ const server = spawn("./run.sh", [], {
     await page.getByText("本机服务正常").waitFor();
     await page.fill("[name=name]", "小叶");
     await page.uncheck("#identityForm input[type=checkbox]");
-    await page.setInputFiles("[name=picture]", {
-      name: "test.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-        "base64",
-      ),
-    });
-    await page.getByText("上传并选中").click();
-    await page.waitForSelector(".faces button:nth-child(2) img");
     await page.getByText("保存形象与称呼").click();
-    await page.waitForSelector("body.still #face img");
+    await page.waitForSelector("body.still #face img", { state: "attached" });
     await page.reload();
-    await page.waitForSelector("body.still #face img");
+    await page.waitForSelector("body.still #face img", { state: "attached" });
     assert.equal(await page.textContent("#brandName"), "小叶");
     const custom = await page.getAttribute("#face img", "src");
     for (const theme of ["ink", "armor", "geek"]) {
+      await page.click("#menu");
+      await page.click("#preferences");
       await page.selectOption("#theme", theme);
+      await page.click("#close");
       assert.equal(await page.getAttribute(".reactor img", "src"), custom);
     }
     await page.click("#shortcuts");

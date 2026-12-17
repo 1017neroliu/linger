@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>灵儿 · Linger</title>
     <link rel="icon" href="/terminal.svg" />
+    <link rel="stylesheet" href="/vendor/katex.min.css" />
+    <link rel="stylesheet" href="/feed.css" />
+    <script defer src="/vendor/katex.min.js"></script>
+    <script defer src="/vendor/auto-render.min.js"></script>
     <script src="/themes.js"></script>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/armor.css" />
@@ -17,54 +21,67 @@
     <script defer src="/studio.js"></script>
     <script defer src="/watch.js"></script>
     <script defer src="/extensions.js"></script>
+    <script defer src="/legacy-portrait.js"></script>
     <script defer src="/costumes.js"></script>
     <script defer src="/desk.js"></script>
     <script defer src="/snow-portrait.js"></script>
     <script defer src="/live.js"></script>
     <script defer src="/local-voice.js"></script>
     <script defer src="/portrait.js"></script>
+    <script defer src="/portrait-images.js"></script>
     <script defer src="/chat-look.js"></script>
     <script defer src="/companion.js"></script>
+    <script defer src="/feed.js"></script>
+    <link rel="stylesheet" href="/workspace.css" />
+    <script defer src="/workspace.js"></script>
   </head>
   <body>
     <aside>
       <div class="brand">
         <img src="/terminal.svg" width="37" alt="" /><strong>LINGER</strong
         ><span id="brandName">灵儿</span
-        ><button id="hide" aria-label="关闭菜单">×</button>
+        ><button id="hide" aria-label="关闭菜单"></button>
       </div>
       <button id="new">新对话</button>
-      <button id="studio">工作台 <span>目标 · 巡检</span></button>
-      <button id="library">我的产物 <span>编辑 · 导出</span></button>
-      <h4>最近对话 <small>HISTORY</small></h4>
+      <div class="destinations" role="navigation" aria-label="主导航">
+        <button id="conversations">对话</button>
+        <button id="inbox">动态 <span id="inboxCount"></span></button>
+        <button id="ideas">点子</button>
+        <button id="library">产物</button>
+      </div>
+      <div class="sessionTools">
+        <input
+          type="search"
+          aria-label="搜索对话"
+          id="searchSessions"
+          placeholder="搜索对话"
+        /><button id="archives">已归档</button>
+      </div>
+      <button id="cleanTests" hidden>批量归档对话</button>
       <nav></nav>
       <footer>
-        <button id="personal">形象与运行状态</button>
-        <button id="extensions">扩展与安全</button>
-        <button id="jobs">任务中心</button>
-        <button id="tools">浏览器与 MCP</button>
-        <button id="lookup">检索记忆</button>
-        <button id="memory">记忆手册</button><button id="audit">操作记录</button
-        ><button id="config">模型设置</button>
+        <button id="companion" aria-label="形象与运行状态">
+          <span id="face"></span><span id="status" role="status">空闲</span>
+        </button>
+        <button id="preferences" aria-label="设置" title="设置">设置</button>
       </footer>
     </aside>
     <main>
       <header>
-        <button id="menu" aria-label="打开菜单">☰</button
-        ><select id="provider" aria-label="选择模型">
+        <button
+          id="menu"
+          aria-label="打开菜单，查看对话、动态、点子、产物与设置"
+        ></button>
+        <strong class="chatTitle"><img id="topPortrait" alt="" />对话</strong>
+        <select
+          id="provider"
+          aria-label="选择模型"
+          title="模型选择按本浏览器的会话保存；切换不会清空当前会话，历史与记忆保留"
+        >
           <option value="offline">离线指令</option>
           <option value="ollama">Ollama</option>
-          <option value="openai">OpenAI</option></select
-        ><label class="themePicker"
-          ><span>主题</span
-          ><select id="theme" aria-label="切换主题" title="切换主题">
-            <option value="geek">极客简约</option>
-            <option value="armor">暗黑机甲</option>
-            <option value="ink">中式清雅</option>
-          </select></label
-        ><button id="companion" aria-label="形象与运行状态">
-          <span id="face"></span><span id="status" role="status">空闲</span>
-        </button>
+          <option value="openai">OpenAI</option>
+        </select>
       </header>
       <section>
         <div id="intro">
@@ -85,60 +102,87 @@
         ></div>
       </section>
       <div class="bottom">
+        <div id="progress" role="status"></div>
         <div id="approval" hidden></div>
         <form id="chat">
           <textarea
             maxlength="8000"
             rows="2"
-            placeholder="输入消息，或选择快捷指令…"
+            placeholder="写下你想聊的事…"
             aria-label="消息"
             required
           ></textarea>
+          <div id="attachmentTray" hidden></div>
           <div>
-            <button id="chatLook" type="button" aria-pressed="false">定制形象</button>
+            <button id="attach" type="button" aria-label="添加附件" title="添加图片、文件或视频"></button>
+            <input id="attachInput" type="file" multiple hidden />
+            <button id="chatLook" type="button" aria-pressed="false">
+              定制形象
+            </button>
             <button id="shortcuts" type="button">快捷指令</button
             ><button id="voice" type="button">语音输入</button
             ><span class="keyHint">Enter 发送 · Shift + Enter 换行</span
-            ><button id="send" aria-label="发送">↑</button>
+            ><button id="send" aria-label="发送"></button>
           </div>
         </form>
+        <button id="contextUsage" type="button" title="查看上下文与压缩摘要">
+          上下文用量
+        </button>
         <small id="privacy"></small>
       </div>
     </main>
+    <div
+      id="inboxView"
+      role="region"
+      tabindex="-1"
+      aria-label="动态"
+      hidden
+    ></div>
+    <div id="sideDraft" role="region" aria-label="并排产物" hidden></div>
     <div id="rail" aria-label="伙伴信息栏" role="complementary" inert>
       <div class="railBody">
         <div class="railTitle">
-          <span>我的伙伴</span
-          ><button id="fold" aria-label="收起信息栏" title="收起为悬浮球">
-            ›
-          </button>
+          <span>今日面板</span
+          ><button id="fold" aria-label="收起信息栏" title="收起为悬浮球"></button>
         </div>
-        <div
-          id="scene"
-          role="button"
-          tabindex="0"
-          aria-label="和伙伴打招呼"
-          title="点我打个招呼"
-        >
-          <canvas
-            id="sparks"
-            width="280"
-            height="300"
-            aria-hidden="true"
-          ></canvas>
-          <canvas id="flakes" width="640" height="720" aria-hidden="true"></canvas>
-          <div id="actor"></div>
-          <div id="signal" aria-hidden="true"></div>
-          <div id="waves" aria-hidden="true">
-            <i></i><i></i><i></i><i></i><i></i>
+        <div class="railContent">
+          <div
+            id="scene"
+            role="button"
+            tabindex="0"
+            aria-label="和伙伴打招呼"
+            title="点我打个招呼"
+          >
+            <canvas
+              id="sparks"
+              width="280"
+              height="300"
+              aria-hidden="true"
+            ></canvas>
+            <canvas
+              id="flakes"
+              width="640"
+              height="720"
+              aria-hidden="true"
+            ></canvas>
+            <div id="actor"></div>
+            <div id="signal" aria-hidden="true"></div>
+            <div id="waves" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i>
+            </div>
+          </div>
+          <div class="railDetails">
+            <strong id="actorName"></strong>
+            <div id="activity" role="status"></div>
+            <small id="lookWarning" role="status"></small>
+            <button id="inboxHint" hidden>查看新提醒</button>
+            <div id="today"></div>
+            <button id="dress">定制形象</button
+            ><button id="motion">背景与动效</button>
+            <button id="previewPoses" hidden>预览姿态</button>
+            <button id="undoLook" hidden>回退上一版</button>
           </div>
         </div>
-        <strong id="actorName"></strong>
-        <div id="activity" role="status"></div>
-        <button id="inboxHint" hidden>查看新提醒</button>
-        <button id="dress">定制形象</button
-        ><button id="motion">背景与动效</button>
-        <button id="undoLook" hidden>回退上一版</button>
       </div>
     </div>
     <button id="orb" aria-label="展开伙伴信息栏" aria-controls="rail" hidden>
@@ -173,11 +217,14 @@
           /></label>
         </div>
         <div id="repeat" hidden>
-          <label
-            >五段 cron · 服务所在时区<input
-              name="cron"
-              value="0 9 * * 1-5" /></label
-          ><label><input type="checkbox" name="quiet" />结果不变时静默</label>
+          <p>默认工作日早上九点，可在设置的「高级」中自定义重复任务计划。</p>
+          <details>
+            <summary>高级计划</summary>
+            <label
+              >五段 cron · 服务所在时区<input name="cron" value="0 9 * * 1-5"
+            /></label>
+          </details>
+          <label><input type="checkbox" name="quiet" />结果不变时静默</label>
         </div>
         <p id="scope"></p>
         <button class="primary">确认创建</button>
@@ -185,11 +232,137 @@
     >
     <dialog>
       <div class="title">
+        <button id="up" hidden>返回</button>
         <h2></h2>
-        <button id="close" aria-label="关闭">×</button>
+        <button id="close" aria-label="关闭"></button>
       </div>
+      <div id="settingsIndex" hidden>
+        <label class="themePicker"
+          ><span>主题</span
+          ><select id="theme" aria-label="切换主题" title="切换主题">
+            <option value="geek">极客简约</option>
+            <option value="armor">暗黑机甲</option>
+            <option value="ink">中式清雅</option>
+          </select></label
+        >
+        <div class="settingsGroups">
+          <button
+            class="settingsGroup"
+            data-settings-group="appearance"
+            data-icon="appearance"
+          >
+            <span class="settingsGroupText"
+              ><strong>外观与伙伴</strong
+              ><small>主题、称呼、形象与运行状态</small></span
+            >
+          </button>
+          <button
+            class="settingsGroup"
+            data-settings-group="models"
+            data-icon="models"
+          >
+            <span class="settingsGroupText"
+              ><strong>模型与密钥</strong
+              ><small>服务地址、连接测试与用量预算</small></span
+            >
+          </button>
+          <button
+            class="settingsGroup"
+            data-settings-group="connections"
+            data-icon="connections"
+          >
+            <span class="settingsGroupText"
+              ><strong>扩展与连接</strong
+              ><small>扩展、浏览器与 MCP</small></span
+            >
+          </button>
+          <button
+            class="settingsGroup"
+            data-settings-group="memory"
+            data-icon="memory"
+          >
+            <span class="settingsGroupText"
+              ><strong>记忆</strong
+              ><small>记忆手册、检索与整理</small></span
+            >
+          </button>
+          <button
+            class="settingsGroup"
+            data-settings-group="data"
+            data-icon="data"
+          >
+            <span class="settingsGroupText"
+              ><strong>数据与安全</strong
+              ><small>数据检查、操作记录与加密备份</small></span
+            >
+          </button>
+          <button
+            class="settingsGroup"
+            data-settings-group="automation"
+            data-icon="automation"
+          >
+            <span class="settingsGroupText"
+              ><strong>自动化与运行</strong
+              ><small>重复任务、巡检与整理时间</small></span
+            >
+          </button>
+        </div>
+        <section class="settingsGroupPanel" data-panel="appearance" hidden>
+          <h3>外观与伙伴</h3>
+          <button class="settingsBack">全部设置</button>
+          <button id="personal">称呼、外观与状态</button>
+        </section>
+        <section class="settingsGroupPanel" data-panel="models" hidden>
+          <h3>模型与密钥</h3>
+          <button class="settingsBack">全部设置</button>
+          <button id="config">选择模型与管理密钥</button>
+          <button id="technical">服务地址与连接测试</button>
+          <button id="budget">用量与预算</button>
+        </section>
+        <section class="settingsGroupPanel" data-panel="connections" hidden>
+          <h3>扩展与连接</h3>
+          <button class="settingsBack">全部设置</button>
+          <button id="extensions">管理扩展与连接</button>
+          <button id="tools">浏览器与 MCP</button>
+        </section>
+        <section class="settingsGroupPanel" data-panel="memory" hidden>
+          <h3>记忆</h3>
+          <button class="settingsBack">全部设置</button>
+          <button id="memory">记忆手册</button>
+          <button id="lookup">检索记忆</button>
+          <button id="organize">整理记忆</button>
+        </section>
+        <section class="settingsGroupPanel" data-panel="data" hidden>
+          <h3>数据与安全</h3>
+          <button class="settingsBack">全部设置</button>
+          <button id="migration">数据安全检查</button>
+          <button id="audit">操作记录</button>
+          <button id="backup">加密备份与恢复</button>
+        </section>
+        <section class="settingsGroupPanel" data-panel="automation" hidden>
+          <h3>自动化与运行</h3>
+          <button class="settingsBack">全部设置</button>
+          <button id="scheduleSettings">重复任务计划</button>
+          <button id="watchSettings">巡检范围与时间</button>
+          <button id="reviewSettings">记忆整理时间</button>
+        </section>
+      </div>
+
       <article></article>
       <p role="alert" id="warning"></p>
+    </dialog>
+    <dialog
+      id="dangerConfirm"
+      role="alertdialog"
+      aria-labelledby="dangerTitle"
+      aria-describedby="dangerDetail"
+    >
+      <h2 id="dangerTitle"></h2>
+      <p id="dangerDetail"></p>
+      <div class="confirmActions">
+        <button id="dangerCancel" autofocus>取消</button
+        ><button id="dangerAccept" class="danger"></button>
+      </div>
     </dialog>
     <template id="settings"
       ><form>
@@ -200,14 +373,17 @@
           </select></label
         ><label>模型名称<input name="model" required maxlength="100" /></label>
         <div id="cloud">
+          <details>
+            <summary>高级设置 · 服务地址</summary>
+            <label
+              >Base URL（OpenAI 兼容接口）<input
+                type="url"
+                name="base_url"
+                placeholder="https://api.openai.com/v1"
+            /></label>
+          </details>
           <label
-            >Base URL（OpenAI 兼容接口）<input
-              type="url"
-              name="base_url"
-              placeholder="https://api.openai.com/v1"
-          /></label>
-          <label
-            >API Key<input
+            >服务密钥<input
               type="password"
               name="key"
               autocomplete="new-password"
@@ -219,8 +395,17 @@
           >
         </div>
         <p id="address"></p>
+        <p>
+          模型选择按本浏览器的会话保存。修改模型名称、地址或密钥会影响使用该服务的所有会话。
+        </p>
         <button class="primary">保存并切换</button>
-      </form></template
-    >
+        <p>测试使用已保存的配置，只发送「只回复 OK」，可能计费。</p>
+        <label
+          ><input type="checkbox" id="simulate" />
+          模拟断开本页模型连接（测试与对话生效，刷新恢复）</label
+        >
+        <button type="button" id="probe">测试连接</button>
+        <p role="status" id="probeResult"></p></form
+    ></template>
   </body>
 </html>

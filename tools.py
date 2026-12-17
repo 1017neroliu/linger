@@ -15,6 +15,10 @@ SPECS = {
         "用户明确要求生成可导出产物时调用。format 为 md 文档、page 纯文本网页、check 每行一项的勾选清单。body 只写正文，不写代码。",
         ["title", "format", "body"],
     ),
+    "watch": (
+        "用户明确要求定期查看指定公开网页变化时使用。title 是主题，url 是用户提供的 HTTPS 地址，when 为五段 cron。缺地址或时间先询问。",
+        ["title", "url", "when"],
+    ),
     "schedule": (
         "用户明确要求时创建定时提醒或后台分析。kind 为 reminder 或 agent，when 为带时区的 ISO 时间、五段 cron、或 now（立即）。text 为任务全文。",
         ["kind", "when", "text"],
@@ -30,8 +34,14 @@ SPECS = {
     "recall": ("从旧对话与记忆检索，引用来源回答", ["query"]),
     "time": ("查询当前时间", []),
     "read": ("读取工作区单个文本文件", ["name"]),
-    "write": ("创建或覆盖工作区文本文件", ["name", "content"]),
-    "remember": ("明确要求记住或稳定偏好时，追加到指定记忆文件", ["name", "content"]),
+    "write": (
+        "创建或修改工作区文本文件。修改仅支持整份覆盖，content 必须是完整新正文",
+        ["name", "content"],
+    ),
+    "remember": (
+        "追加记忆。用户档案和偏好选 USER.md，长期决定选 MEMORY.md，当天事件选 daily",
+        ["name", "content"],
+    ),
     "shell": ("只接受完整命令 pwd、ls、date", ["command"]),
     "search": ("Bing 网页搜索", ["query"]),
     "fetch": ("读取公网 HTTPS 网页", ["url"]),
@@ -44,7 +54,12 @@ SCHEMA = [
             description=d,
             parameters=dict(
                 type="object",
-                properties={p: {"type": "string"} for p in fields},
+                properties={
+                    p: {"type": "string", "enum": ["USER.md", "MEMORY.md", "daily"]}
+                    if k == "remember" and p == "name"
+                    else {"type": "string"}
+                    for p in fields
+                },
                 required=fields,
                 additionalProperties=False,
             ),
@@ -52,6 +67,26 @@ SCHEMA = [
     )
     for k, (d, fields) in SPECS.items()
 ]
+
+
+def memory_name(content, name=""):
+    if re.match(r"日记[：:]", content) or name.lower() in (
+        "daily",
+        "daily.md",
+        "today",
+        "日记",
+    ):
+        return now()[:10] + ".md"
+    if re.search(r"决定|决策|约定|定下", content):
+        return "MEMORY.md"
+    if re.search(
+        r"偏好|我喜欢|我更喜欢|我不喜欢|我习惯|称呼我|叫我|我偏爱|我希望以后|以后(?:请|回复|回答)|今后(?:请|回复|回答)",
+        content,
+    ):
+        return "USER.md"
+    if name.lower() in ("user", "user.md", "profile", "偏好"):
+        return "USER.md"
+    return "MEMORY.md"
 
 
 class BingRedirect(ValueError):
@@ -181,8 +216,20 @@ def validate(store, tool, args):
         raise ValueError("已拦截命令，仅允许 pwd、ls、date")
     if tool in ("write", "read"):
         file_path(store, args["name"])
-    if tool == "remember" and args["name"] not in store.notes():
-        raise ValueError("未知记忆文件")
+    if tool == "remember":
+        if not args["content"].strip():
+            raise ValueError("记忆不能为空，请输入要保存的内容")
+        if not re.fullmatch(r"[\w.-]*", args["name"]) or ".." in args["name"]:
+            raise ValueError("请使用 USER.md、MEMORY.md 或 daily，不能指定路径")
+        if (
+            re.fullmatch(r"\d{4}-\d{2}-\d{2}\.md", args["name"])
+            and args["name"] != now()[:10] + ".md"
+        ):
+            raise ValueError("日记日期已变化，请选择今天的日记")
+        if args["name"] != now()[:10] + ".md":
+            args["name"] = memory_name(args["content"], args["name"])
+        if args["name"] not in store.notes():
+            raise ValueError("请检查记忆文件日期后重试")
 
 
 async def execute(store, tool, args, report=None):
@@ -228,7 +275,13 @@ async def execute(store, tool, args, report=None):
         return await asyncio.to_thread(webpage, args["url"])
     name = args["name"]
     if tool == "remember":
-        text = store.notes()[name] + args["content"] + "\n"
+        before = store.notes()[name]
+        text = (
+            before
+            + ("\n" if before and not before.endswith("\n") else "")
+            + args["content"].strip()
+            + "\n"
+        )
         if len(text) > 12000:
             raise ValueError("记忆已满，请先整理")
         atomic(store.memory / name, text)

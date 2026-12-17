@@ -19,7 +19,9 @@ class Job(BaseModel):
     sid: int = 0
     kind: Literal["reminder", "agent"]
     text: str = Field(min_length=1, max_length=4000)
-    provider: Literal["offline", "openai", "ollama"] = "offline"
+    provider: str = Field(
+        "offline", pattern=r"^(?:offline|openai|ollama|profile:[1-9]\d*)$"
+    )
     due: float | None = None
     cron: str = Field("", max_length=80)
     quiet: bool = False
@@ -68,20 +70,38 @@ class Jobs:
             """
         CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,sid INTEGER,kind TEXT,text TEXT,provider TEXT,target TEXT,due REAL,cron TEXT,quiet INTEGER,status TEXT,result TEXT DEFAULT '',runs INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS job_parts(job INTEGER PRIMARY KEY,body TEXT NOT NULL);
-        UPDATE jobs SET status='中断' WHERE status='运行中';
+
         """
         )
 
+        self.recover()
+
+    def recover(self):
+        store = self.store
+        for j in store.rows("SELECT * FROM jobs WHERE status='运行中'"):
+            store.db.execute("UPDATE jobs SET status='中断' WHERE id=?", (j["id"],))
+            item = store.notify(
+                j["sid"],
+                "任务中断",
+                j["text"],
+                "服务中断，请检查上次执行结果后决定是否重试。",
+            )
+            store.db.execute(
+                "INSERT INTO activity_links(item,job,runs) VALUES(?,?,?)",
+                (item, j["id"], j["runs"]),
+            )
+
     def target(self, provider):
-        return str(
-            next((s for s in self.store.settings() if s["provider"] == provider), {})
-        )
+        return self.store.target(provider)
 
     def create(self, job):
         now = time.time()
         if not job.text.strip() or self.store.clean(job.text) != job.text:
             raise ValueError("任务为空或含敏感信息")
-        if job.kind == "agent" and job.provider == "offline":
+        if job.kind == "agent" and self.store.provider_kind(job.provider) in (
+            None,
+            "offline",
+        ):
             raise ValueError("后台分析需要选择模型")
         if job.cron and job.due is not None:
             raise ValueError("只能选择一种计划")
@@ -112,14 +132,16 @@ class Jobs:
         self.store.audit(sid, f"任务 #{ident}", "创建")
         return dict(id=ident, sid=sid)
 
-    def retry(self, ident, runs, resume=False):
+    def retry(self, ident, runs, resume=False, again=False):
         row = self.store.db.execute(
-            "SELECT * FROM jobs WHERE id=? AND kind='agent' AND status IN ('失败','中断') AND runs=? AND cron=''",
+            "SELECT * FROM jobs WHERE id=? AND runs=? AND (status IN ('完成','失败','中断') OR (status='等待中' AND cron!='' AND runs>0))"
+            if again
+            else "SELECT * FROM jobs WHERE id=? AND kind='agent' AND status IN ('失败','中断') AND runs=? AND cron=''",
             (ident, runs),
         ).fetchone()
         if not row or ident in self.running:
             raise ValueError("任务状态已改变，请刷新任务中心")
-        if self.target(row["provider"]) != row["target"]:
+        if row["kind"] == "agent" and self.target(row["provider"]) != row["target"]:
             raise ValueError("模型配置已变化，请重新创建任务")
         draft = self.store.db.execute(
             "SELECT draft,revision FROM writing WHERE job=?", (ident,)
@@ -133,7 +155,16 @@ class Jobs:
                 "SELECT 1 FROM writing JOIN jobs ON jobs.id=writing.job WHERE draft=? AND status IN ('等待中','运行中')",
                 (draft["draft"],),
             ).fetchone()
-            if latest != draft["revision"] or busy:
+            if (
+                again
+                and row["status"] == "完成"
+                and latest == draft["revision"] + 1
+                and not busy
+            ):
+                self.store.db.execute(
+                    "UPDATE writing SET revision=? WHERE job=?", (latest, ident)
+                )
+            elif latest != draft["revision"] or busy:
                 raise ValueError("已有新版本或生成任务，请在工作台查看最新进度")
         if resume:
             if not self.store.rows("SELECT 1 FROM job_parts WHERE job=?", ident):
@@ -240,6 +271,13 @@ class Jobs:
                         j["id"],
                     ),
                 )
+                item = self.store.notify(
+                    j["sid"],
+                    "巡检超时" if isinstance(exc, asyncio.TimeoutError) else "巡检失败",
+                    j["text"],
+                    result,
+                )
+                self.link(j, item)
                 self.store.audit(j["sid"], "巡检失败", f"#{j['id']}")
                 return
             due, status = None, "失败"
@@ -249,7 +287,10 @@ class Jobs:
         self.store.db.execute("BEGIN IMMEDIATE")
         try:
             before = (
-                self.store.db.execute("SELECT max(id) FROM messages").fetchone()[0] or 0
+                self.store.db.execute("SELECT max(id) FROM activity_items").fetchone()[
+                    0
+                ]
+                or 0
             )
             self.finish(j, result, due, status)
         except ValueError as exc:
@@ -260,15 +301,23 @@ class Jobs:
             raise
         else:
             self.store.db.commit()
+        for row in self.store.rows("SELECT id FROM activity_items WHERE id>?", before):
+            self.link(j, row["id"])
 
         if (
             self.presence
             and self.store.db.execute(
-                "SELECT 1 FROM messages WHERE id>? AND role='delivery' LIMIT 1",
+                "SELECT 1 FROM activity_items WHERE id>? LIMIT 1",
                 (before,),
             ).fetchone()
         ):
             self.presence.publish(dict(state="delivery", tool=""))
+
+    def link(self, j, item):
+        self.store.db.execute(
+            "INSERT OR REPLACE INTO activity_links(item,job,runs) VALUES(?,?,?)",
+            (item, j["id"], j["runs"] + 1),
+        )
 
     def finish(self, j, result, due, status):
         ident = j["id"]
@@ -292,10 +341,15 @@ class Jobs:
             label = {"reminder": "提醒", "curate": "记忆整理"}.get(
                 j["kind"], "后台分析 · " + j["provider"]
             )
-            self.store.add(
+            self.store.notify(
                 j["sid"],
-                "delivery",
-                f"{label} #{ident} · {datetime.now():%m-%d %H:%M} · {status if status=='失败' else '已送达'}\n{result}",
+                label
+                if status != "失败"
+                else (
+                    "执行超时" if "时限" in result or "超时" in result else "执行失败"
+                ),
+                j["text"][:65],
+                result,
             )
         self.store.audit(j["sid"], f"任务 #{ident}", status)
 

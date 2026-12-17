@@ -1,0 +1,21 @@
+{
+  "style": {"label":"画风","default":"fairy","options":{"fairy":"Q 版仙侠","flat":"简约扁平","pixel":"像素风"}},
+  "length": {"label":"发型","default":"long","options":{"long":"长发","short":"短发","twins":"双马尾","bun":"双丸子"}},
+  "hair": {"label":"发色","default":"#aec9ed","color":true},
+  "skin": {"label":"肤色","default":"pale","options":{"pale":"白皙","peach":"自然","tan":"小麦","brown":"深棕"}},
+  "eyes": {"label":"眼睛大小","default":3,"options":{"0":"小巧","1":"偏小","2":"自然","3":"明亮","4":"大眼"}},
+  "iris": {"label":"瞳色","default":"#5386cc","color":true},
+  "outfit": {"label":"服装款式","default":"robe","options":{"robe":"交领仙裙","coat":"短外套","sailor":"水手服"}},
+  "cloth": {"label":"衣服主色","default":"#94c5ed","color":true},
+  "trim": {"label":"配色与发饰","default":"#f6aeca","color":true},
+  "cape": {"label":"斗篷","default":"winter","options":{"winter":"冬日毛领","mist":"轻纱斗篷","plain":"无外搭"}},
+  "capeColor": {"label":"斗篷颜色","default":"#7698cc","color":true},
+  "accessory": {"label":"发饰","default":"flower","options":{"flower":"花簪","star":"星簪","bow":"丝带","none":"无发饰"}},
+  "extras": {"label":"配件","default":[],"multi":true,"options":{"bow":"蝴蝶结","wreath":"花环","cat":"猫耳","glasses":"眼镜","scarf":"围巾","phones":"耳机","keys":"键盘","wings":"翅膀"}},
+  "background": {"label":"背景主题","default":"moon","options":{"moon":"月夜","jade":"竹林","dawn":"晨曦","theme":"跟随界面"}},
+  "particle": {"label":"粒子","default":"snow","options":{"snow":"雪花","star":"星光","petal":"花瓣","none":"关闭"}},
+  "density": {"label":"粒子密度","default":"medium","options":{"low":"稀疏","medium":"适中","high":"浓密"}},
+  "idle": {"label":"空闲动作","default":"natural","options":{"natural":"自然待机","stand":"站立","listen":"戴耳机"}},
+  "reply": {"label":"回复动作","default":"desk","options":{"desk":"耳机 + 键盘","keys":"只敲键盘","listen":"只戴耳机"}},
+  "pace": {"label":"打字节奏","default":"normal","options":{"soft":"轻柔","normal":"正常","quick":"轻快"}}
+}

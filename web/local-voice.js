@@ -7,7 +7,7 @@ const localReader = (() => {
     current = null;
     controller.abort();
     context.close();
-    button.textContent = "本机朗读";
+    iconLabel(button, "audio", "本机朗读");
     liveActor.audio(null);
     if (playing) portrait.voice("");
   }
@@ -20,7 +20,7 @@ const localReader = (() => {
     const context = new AudioContext(),
       controller = new AbortController();
     const session = (current = { context, controller, button, playing: false });
-    button.textContent = "停止本机朗读";
+    iconLabel(button, "stop", "停止本机朗读");
     try {
       await context.resume();
       const analyser = context.createAnalyser();

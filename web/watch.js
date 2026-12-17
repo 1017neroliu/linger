@@ -88,7 +88,7 @@ function watchCard(parent, w) {
   add(
     info,
     "p",
-    `区域 ${w.selector}　计划 ${w.cron}　${w.start === w.end ? "全天" : `静默 ${w.start}–${w.end} 时`}`,
+    `${w.selector === "body" ? "检查整个页面" : "检查指定区域"}　计划 ${describeCron(w.cron)}　${w.start === w.end ? "全天" : `静默 ${w.start}–${w.end} 时`}`,
   );
   add(
     box,
@@ -157,7 +157,7 @@ function watchCard(parent, w) {
   }
 }
 
-const resourceNames = { cpu: "CPU", memory: "内存", disk: "磁盘 /" };
+const resourceNames = { cpu: "处理器", memory: "内存", disk: "磁盘 /" };
 function thresholdFields(root, values = { cpu: 85, memory: 85, disk: 90 }) {
   const fields = add(root, "fieldset", "", "thresholds");
   add(fields, "legend", "使用率告警阈值（%）");
@@ -189,7 +189,7 @@ function resourceCard(parent, w) {
   const box = card(
     parent,
     w.text,
-    `本机资源 · ${w.cron} · ${w.start === w.end ? "全天" : `静默 ${w.start}–${w.end} 时`}`,
+    `本机资源 · ${describeCron(w.cron)} · ${w.start === w.end ? "全天" : `静默 ${w.start}–${w.end} 时`}`,
   );
   box.classList.add("hostCard");
   const metrics = w.metrics ? JSON.parse(w.metrics) : null;
@@ -281,7 +281,7 @@ function weekendActions(parent, city, session) {
       renderMarkdown(output, result);
       scroll();
     } catch (err) {
-      output.textContent = err.message;
+      output.textContent = friendlyError(err.message);
     } finally {
       b.disabled = false;
     }
@@ -289,7 +289,7 @@ function weekendActions(parent, city, session) {
   action(bar, "每周五提醒我", async (e) => {
     if (
       !confirm(
-        `立即查询一次，之后每周五 17 点检查，有变化时在本会话提醒。${consent}可在「工作台 → 巡检」停止。确认开启？`,
+        `立即查询一次，之后每周五 17 点检查，有变化时在本会话提醒。${consent}可在「动态 → 巡检」停止。确认开启？`,
       )
     )
       return;

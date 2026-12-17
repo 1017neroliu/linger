@@ -132,7 +132,29 @@ const liveActor = (() => {
           (n.style.scale = `1 ${0.18 + volume * (1 + 0.5 * Math.sin(i * 3 + t / 94))}`),
       );
     }
-    if (!nodes.body) {
+    if (profile.raster) {
+      const img = actor.querySelector(".rasterActor");
+      if (img) {
+        const gaze =
+          profile.tracking && mouse && t - mouse.time < 2600
+            ? mouse
+            : { x: 0, y: 0 };
+        const shake = state === "error" ? 3 * Math.sin(t / 55) : 0,
+          bounce = state === "done" ? -9 * Math.abs(Math.sin(t / 190)) : 0;
+        const tilt =
+          state === "thinking"
+            ? -4
+            : state === "waiting"
+              ? 3
+              : work
+                ? 2 * Math.sin(t / 140)
+                : 0;
+        img.style.transform = `translate(${shake + gaze.x * 3}px,${bounce + Math.sin(t / 740) * 4 + gaze.y * 2}px) rotate(${tilt + gaze.x * 2.5}deg) scale(${1 + 0.009 * Math.sin(t / 740)})`;
+      }
+      effect(dt);
+      return;
+    }
+    if (!nodes.body && !nodes.open) {
       effect(dt);
       return;
     }
@@ -147,21 +169,23 @@ const liveActor = (() => {
       look = profile.tracking && mouse && t - mouse.time < 2600;
     if (t > nextBlink) {
       blinkAt = t;
-      nextBlink = t + rand(2100, 6100);
+      nextBlink = t + rand(2150, 3750);
     }
     const blink = Math.max(0, 1 - Math.abs(t - blinkAt - 86) / 86);
-    if (!free || focus || mood) {
+    if (
+      !free ||
+      focus ||
+      mood ||
+      (profile.pose?.idle && profile.pose.idle !== "natural")
+    ) {
       gesture = "";
-      nextIdle = t + rand(17000, 21000);
+      nextIdle = t + 2800;
       firstStretch = true;
     } else if (t >= nextIdle) {
-      gesture =
-        firstStretch || gesture === "tilt" || Math.random() < 0.45
-          ? "stretch"
-          : "tilt";
-      firstStretch = false;
+      gesture = firstStretch ? "tilt" : "stretch";
+      firstStretch = !firstStretch;
       until = t + rand(2100, 2800);
-      nextIdle = t + rand(17500, 22000);
+      nextIdle = t + (firstStretch ? 7400 : 3600);
     }
     const g = t < until ? gesture : "";
     const expression = mood || "neutral",
@@ -170,13 +194,16 @@ const liveActor = (() => {
       actor.dataset.expression = expression;
     if (actor.dataset.gesture !== movement) actor.dataset.gesture = movement;
     const glance = work && Math.sin(t / 1220) < 0.7;
-    const tx = focus
-      ? -0.72
-      : glance
-        ? 0
-        : look
-          ? mouse.x
-          : Math.sin(t * 0.0012) * 0.5;
+    const tx =
+      g === "tilt" && !look
+        ? Math.sin((until - t) * 0.003) * 0.96
+        : focus
+          ? -0.72
+          : glance
+            ? 0
+            : look
+              ? mouse.x
+              : Math.sin(t * 0.0012) * 0.5;
     let ty = focus
       ? 0.92
       : glance
@@ -188,6 +215,20 @@ const liveActor = (() => {
     if (bashful) ty = 0.55;
     const x = spring("x", tx, dt, 270, 26),
       y = spring("y", ty, dt, 270, 26);
+    if (nodes.open) {
+      refresh({
+        t,
+        x,
+        y,
+        blink,
+        gesture: g,
+        volume,
+        active: true,
+        beat: Math.max(0, 1 - (t - beat) / 240),
+      });
+      effect(dt);
+      return;
+    }
     const delight = spring("joy", happy ? 1 : 0, dt),
       shy = spring("shy", bashful ? 1 : 0, dt),
       worried = spring("care", care ? 1 : 0, dt);
@@ -288,18 +329,26 @@ const liveActor = (() => {
   }
   function sync() {
     const enabled =
-      (!!nodes.body || actor.classList.contains("snowPack")) &&
+      (profile.raster ||
+        !!nodes.body ||
+        actor.classList.contains("snowPack") ||
+        (nodes.open && profile.pose.motion.enabled)) &&
       !document.hidden &&
       !reduced.matches &&
       !document.body.classList.contains("still") &&
       rail.classList.contains("shown");
     snowPortrait.sync(enabled);
+    if (!enabled) {
+      const img = actor.querySelector(".rasterActor");
+      if (img) img.style.transform = "";
+      refresh();
+    }
     if (enabled === active) return;
     active = enabled;
     cancelAnimationFrame(raf);
     if (active) {
       last = performance.now();
-      nextIdle = last + rand(17000, 21000);
+      nextIdle = last + 2800;
       firstStretch = true;
       nextBlink = last + rand(700, 2600);
       raf = requestAnimationFrame(loop);
@@ -321,8 +370,21 @@ const liveActor = (() => {
       actor.dataset.gesture = "none";
     }
   }
+  function refresh(frame = {}) {
+    if (!nodes.layers) return;
+    designArt.paint(nodes.open.canvas, nodes.layers, profile.pose, {
+      state: rail.dataset.state,
+      particles: profile.particles,
+      backdrop: !!profile.backdrop,
+      ...frame,
+    });
+  }
   function mount(p) {
     profile = p;
+    nextIdle = performance.now() + 2600;
+    firstStretch = true;
+    until = 0;
+    gesture = "";
     const find = (sel) => actor.querySelector(sel),
       all = (sel) => actor.querySelectorAll(sel);
     nodes = {
@@ -339,6 +401,17 @@ const liveActor = (() => {
       hair: all(".locks"),
       coat: find(".hem"),
     };
+    if (designArt.is(p.pose)) {
+      const open = (nodes.open = designArt.surface(actor, p.pose));
+      open.ready
+        .then((layers) => {
+          if (open === nodes.open) {
+            nodes.layers = layers;
+            refresh();
+          }
+        })
+        .catch(() => {});
+    }
     joints.clear();
     if (!p.reactions) emotion = "";
     if (!p.tracking) mouse = null;
@@ -399,10 +472,20 @@ const liveActor = (() => {
     microphone(fn) {
       mic = fn;
     },
+    refresh,
     pulse(length) {
       const now = performance.now();
+      if (nodes.open) {
+        beat = now;
+        return;
+      }
       if (!nodes.body) return snowPortrait.pulse();
-      if (!active || now - beat < 65) return;
+      if (
+        !active ||
+        profile.pose?.reply === "listen" ||
+        now - beat < ({ soft: 130, quick: 40 }[profile.pose?.pace] || 65)
+      )
+        return;
       const span = Math.min(
         195,
         Math.max(95, ((now - beat) * 2) / Math.sqrt(length || 1)),

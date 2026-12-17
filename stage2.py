@@ -42,6 +42,10 @@ def lifecycle(jobs):
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            pending = list(getattr(app.state, "design_tasks", {}).values())
+            for work in pending:
+                work.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
             jobs.store.db.close()
             log.info("服务停止")
             for handler in log.handlers:
@@ -69,6 +73,14 @@ def routes(app, jobs):
                 row["received"] = jobs.progress[row["id"]]
         return rows
 
+    @app.post("/api/jobs/{ident}/again")
+    async def again(ident: int, request: Retry):
+        try:
+            jobs.retry(ident, request.runs, again=True)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return True
+
     @app.post("/api/jobs/{ident}/retry")
     async def retry(ident: int, request: Retry):
         try:
@@ -95,7 +107,7 @@ def routes(app, jobs):
     @app.get("/api/deliveries")
     async def deliveries(after: int):
         return db.rows(
-            "SELECT id,sid,content FROM messages WHERE role='delivery' AND id>? ORDER BY id LIMIT 50",
+            "SELECT id,sid,content FROM activity_items WHERE id>? ORDER BY id LIMIT 50",
             after,
         )
 

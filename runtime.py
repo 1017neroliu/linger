@@ -28,5 +28,5 @@ async def supervise(app, jobs, log):
             log.error("调度器中断 %s", type(exc).__name__)
         app.state.restarting = True
         await asyncio.sleep(3)
-        jobs.store.db.execute("UPDATE jobs SET status='中断' WHERE status='运行中'")
+        jobs.recover()
         log.info("重新启动调度器")

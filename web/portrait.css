@@ -91,7 +91,7 @@
   margin: 0 7px 2px 0;
   border-radius: 50%;
 }
-.railBody > button {
+.railDetails > button {
   width: 100%;
   margin-bottom: 8px;
   border: 1px solid var(--edge);
@@ -988,4 +988,368 @@ body:has(.snowPack) .reactor img,
   #chat #send {
     margin-left: auto;
   }
+}
+/* 分层试穿和应用共用同一组部件。 */
+#scene[data-background="moon"],
+.fitPair [data-background="moon"] {
+  background:
+    radial-gradient(
+      circle at 78% 14%,
+      #ffeebe 0 5%,
+      #f9db9a26 5.4%,
+      transparent 26%
+    ),
+    linear-gradient(155deg, #142442, #345789 64%, #809dc8);
+}
+#scene[data-background="jade"],
+.fitPair [data-background="jade"] {
+  background:
+    repeating-linear-gradient(100deg, transparent 0 28px, #96d2b516 29px 36px),
+    linear-gradient(135deg, #103a41, #467771);
+}
+#scene[data-background="dawn"],
+.fitPair [data-background="dawn"] {
+  background:
+    radial-gradient(circle at 25% 31%, #fff7c4 0 9%, transparent 9.5%),
+    linear-gradient(160deg, #885789, #eb927d 70%, #955478);
+}
+#actor {
+  position: relative;
+  z-index: 1;
+}
+#scene #signal,
+#scene #waves {
+  z-index: 3;
+}
+#rail[data-state="typing"] #actor:not([data-reply="keys"]) .phones,
+#rail:is([data-state="idle"], [data-state="rest"])
+  #actor[data-idle="listen"]
+  .phones,
+#actor .prop[opacity="1"],
+.fitPair :is([data-action="desk"], [data-action="listen"]) .phones,
+.fitPair :is([data-action="desk"], [data-action="keys"]) .keys {
+  opacity: 1;
+  transform: none;
+}
+#rail[data-state="typing"] #actor[data-reply="listen"] .keys {
+  opacity: 0;
+}
+#rail:is([data-state="working"], [data-state="background"]) #actor .keys {
+  opacity: 0;
+}
+.fitPair .arm {
+  transform-origin: 94px 204px;
+  transform: rotate(-12deg);
+}
+.fitPair [data-reply="yes"] .arm {
+  transform: translateY(-9px) rotate(-34deg);
+}
+#dresser .fitPair .doll {
+  width: min(100%, 155px, 19vh);
+  margin: auto;
+  overflow: hidden;
+}
+.doll.flat :is(.cheek, .lash, .pendant),
+.doll.pixel .pendant {
+  display: none;
+}
+.doll.pixel {
+  shape-rendering: crispEdges;
+  stroke-linejoin: miter;
+  stroke-width: 3px;
+}
+#dresser.chat-fitting {
+  padding: 14px 18px;
+  margin: 8px auto 12px;
+  box-shadow: 0 10px 30px #09162516;
+}
+#dresser.chat-fitting:before {
+  display: none;
+}
+#dresser.chat-fitting .styleChoices button[aria-pressed="true"],
+#dresser .lookCandidates button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+#dresser .fitService {
+  display: block;
+  font-size: 12px;
+}
+#dresser .fitNote,
+#lookWarning {
+  color: var(--accent);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.lookCandidates,
+.fitDelta,
+.lookExtras {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lookCandidates button {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--edge);
+  background: var(--paper);
+}
+.lookCandidates .doll {
+  width: min(100%, 90px, 10vh);
+  margin: auto;
+}
+.fitDelta span {
+  font-size: 12px;
+  background: var(--paper);
+  border-radius: 5px;
+  padding: 3px 6px;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.manualLook {
+  margin-top: 10px;
+  border-top: 1px solid var(--edge);
+  padding-top: 9px;
+  font-size: 13px;
+}
+.manualLook summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.lookFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.lookFields > label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.lookFields :is(select, input[type="color"]) {
+  width: 100%;
+  height: 32px;
+  padding: 3px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--paper);
+  color: inherit;
+}
+.lookExtras {
+  grid-column: 1/-1;
+  gap: 10px;
+}
+.lookExtras label {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  cursor: pointer;
+}
+.lookExtras input {
+  accent-color: var(--accent);
+}
+#progress:not(:empty) {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 3px;
+}
+#orb,
+#orb:has(img[src*="00-floating"]) img,
+#orb img,
+:root[data-theme] #face:has(img),
+:root[data-theme] .faces button:has(img) {
+  background: var(--panel);
+  border-color: var(--edge);
+}
+#orb img,
+body:has(.snowPack) #orb img,
+body:has(.snowPack) #face img,
+.faces img[src*="00-floating"] {
+  object-fit: contain;
+  object-view-box: none;
+  border-radius: 0;
+  background: transparent;
+}
+#orb img[src*="00-floating"],
+body:has(.snowPack) #orb img,
+body:has(.snowPack) #face img,
+.faces img[src*="00-floating"] {
+  object-view-box: inset(31% 16% 0% 16%);
+}
+#orb {
+  overflow: visible;
+}
+#orb span:not(:empty) {
+  background: var(--paper);
+  color: var(--accent);
+}
+#rail #actor .wing {
+  transform-origin: 83px 220px;
+  animation: drift 2.3s ease-in-out infinite alternate;
+}
+#dresser .lookButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#dresser .lookButtons .primary {
+  margin-right: auto;
+}
+#dresser .fitPair > div {
+  min-width: 0;
+}
+#profileState {
+  display: block;
+  color: var(--accent);
+  margin: 6px 0;
+}
+.designSurface {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: auto;
+}
+#orb.noMotion img {
+  animation: none;
+}
+#dresser [hidden] {
+  display: none !important;
+}
+#dresser .lookCandidates .designSurface {
+  width: min(100%, 200px, 22vh);
+}
+#dresser .lookCandidates button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 8px;
+}
+#dresser .fitPair .designSurface {
+  width: min(100%, 152px, 16vh);
+}
+.designManual {
+  margin: 0.6rem 0;
+}
+.designControls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+  padding: 10px 0;
+  max-height: 26vh;
+  overflow: auto;
+}
+.designControls label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  background: var(--paper);
+  border-radius: 8px;
+  padding: 6px;
+}
+.designControls input[type="color"] {
+  margin-left: auto;
+  width: 40px;
+  height: 28px;
+  padding: 2px;
+}
+.designControls input[type="checkbox"],
+.fitService input {
+  accent-color: var(--accent);
+  width: auto;
+}
+
+#orb {
+  z-index: 22;
+}
+#orb img {
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+#orb:has(img[src^="data:image/svg+xml"]) {
+  padding: 1px;
+}
+#actor[data-style="raster"] {
+  width: 100%;
+}
+.rasterActor {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  pointer-events: none;
+}
+#dresser .imageTabs,
+#dresser .imageStyles {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 9px 0;
+}
+#dresser .imageTabs button {
+  flex: 1;
+  border: 1px solid var(--edge);
+  padding: 10px;
+}
+#dresser button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--soft);
+  color: var(--accent);
+}
+#dresser textarea,
+#poseFiles {
+  width: 100%;
+  max-width: 100%;
+  display: block;
+  padding: 9px;
+  margin: 8px 0;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--paper);
+  color: inherit;
+}
+#dresser input[type="checkbox"] {
+  width: auto;
+}
+#dresser label {
+  font-size: 13px;
+}
+#dresser .fitNote {
+  margin: 8px 0;
+}
+.imageTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.imageTiles img {
+  display: block;
+  width: 100%;
+  max-height: 28vh;
+  object-fit: contain;
+}
+.imageTiles button,
+.imageTiles label {
+  border: 1px solid var(--edge);
+  padding: 7px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.imageTiles select {
+  display: block;
+  width: 100%;
+}
+.imageSettings button {
+  margin: 10px 6px 0 0;
+}
+.imageSettings small {
+  display: block;
 }

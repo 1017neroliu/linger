@@ -1,14 +1,19 @@
 import asyncio
+import base64
 import os
 import re
+import secrets
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl
 
+import agent
+import assistant_feed
+import json
 import identity
 import live
 import stage3
@@ -18,7 +23,7 @@ from agent import Run, dump
 from jobs import Jobs
 from presence import Presence
 from stage2 import lifecycle, routes
-from storage import Store, atomic
+from storage import Store, atomic, now as db_time
 
 BASE = Path(__file__).parent
 
@@ -30,12 +35,38 @@ class Config(BaseModel):
     key: str | None = Field(None, max_length=512)
 
 
+PROVIDER = r"^(?:offline|openai|ollama|profile:[1-9]\d*)$"
+MODEL_PROVIDER = r"^(?:openai|ollama|profile:[1-9]\d*)$"
+
+
+class Probe(BaseModel):
+    provider: str = Field(pattern=PROVIDER)
+    simulate: bool = False
+
+
 class Chat(BaseModel):
-    provider: Literal["offline", "openai", "ollama"]
-    text: str = Field(min_length=1, max_length=8000)
+    simulate: bool = False
+    provider: str = Field(pattern=PROVIDER)
+    text: str = Field(default="", max_length=8000)
     sid: int = 0
     resume: int = Field(0, ge=0)
     length: int = Field(0, ge=0)
+    attachments: list[int] = Field(default_factory=list, max_length=8)
+
+
+class Profile(BaseModel):
+    id: int | None = Field(None, ge=1)
+    name: str = Field(min_length=1, max_length=40)
+    kind: Literal["openai", "ollama"]
+    model: str = Field(pattern=r"^[\w.:/-]{1,100}$")
+    base_url: HttpUrl | None = None
+    key: str | None = Field(None, max_length=512)
+
+
+class Rating(BaseModel):
+    mid: int = Field(ge=1)
+    rating: Literal[-1, 0, 1]
+    reason: str = Field("", max_length=300)
 
 
 class Note(BaseModel):
@@ -59,6 +90,7 @@ def create_app(root=None):
     routes(app, jobs)
     stage3.routes(app, jobs)
     active = {}
+    assistant_feed.routes(app, db, active)
     stage4.routes(app, jobs, active)
     identity.routes(app, jobs, active)
     live.routes(app, db)
@@ -81,9 +113,13 @@ def create_app(root=None):
             {
                 "Cache-Control": "no-store",
                 "Referrer-Policy": "no-referrer",
-                "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
             }
         )
+        if request.url.path == "/diagram.html":
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+            )
         return response
 
     from fastapi.exceptions import RequestValidationError
@@ -95,19 +131,153 @@ def create_app(root=None):
     @app.get("/api/home")
     async def home():
         return dict(
-            sessions=db.rows("SELECT * FROM sessions ORDER BY id DESC"),
+            sessions=db.rows(
+                """SELECT s.*,coalesce(f.pinned,0) pinned,coalesce(f.archived,0) archived,
+                s.title=(SELECT substr(m.content,1,28) FROM messages m
+                         WHERE m.sid=s.id AND m.role='user' ORDER BY m.id LIMIT 1) automatic
+                FROM sessions s LEFT JOIN session_flags f ON s.id=f.sid ORDER BY pinned DESC,s.id DESC"""
+            ),
             settings=db.settings(),
+            profiles=db.profiles(),
             notes=db.notes(),
             latest=db.db.execute(
-                "SELECT coalesce(max(id),0) FROM messages WHERE role='delivery'"
+                "SELECT coalesce(max(id),0) FROM activity_items"
             ).fetchone()[0],
         )
 
     @app.get("/api/history/{sid}")
     async def history(sid: int):
-        return db.rows(
-            "SELECT id,role,content FROM messages WHERE sid=? ORDER BY id", sid
+        rows = db.rows(
+            "SELECT h.id,h.role,h.content,d.card,mm.provider AS meta_provider,mm.label AS meta_label FROM chat_history h LEFT JOIN decisions d ON d.mid=h.id LEFT JOIN message_meta mm ON mm.mid=h.id WHERE h.sid=? ORDER BY h.id",
+            sid,
         )
+        for row in rows:
+            card = row.pop("card")
+            if card:
+                row["decision"] = json.loads(card)
+            label = row.pop("meta_label")
+            provider_id = row.pop("meta_provider")
+            if label:
+                row["model"] = label
+            if provider_id:
+                row["provider"] = provider_id
+            attachments = db.attachments_for(row["id"])
+            if attachments:
+                row["attachments"] = attachments
+            feedback = db.db.execute(
+                "SELECT rating,reason FROM response_feedback WHERE mid=?",
+                (row["id"],),
+            ).fetchone()
+            if feedback:
+                row["feedback"] = dict(feedback)
+        return rows
+
+    @app.get("/api/context/{sid}")
+    async def context(sid: int):
+        return db.context_info(sid)
+
+    @app.get("/api/models")
+    async def models():
+        return db.profiles()
+
+    def valid_base(value, key):
+        url = value
+        base = str(url).rstrip("/")
+        if (
+            url.scheme != "https"
+            or url.username
+            or url.password
+            or url.query is not None
+            or url.fragment is not None
+            or db.clean(base) != base
+            or (key and key in base)
+        ):
+            raise HTTPException(400, "请填写不含凭据、查询或片段的 HTTPS 接口地址")
+        return base.removesuffix("/chat/completions").rstrip("/")
+
+    @app.post("/api/models")
+    async def save_model(m: Profile):
+        if active or jobs.running or app.state.design_tasks:
+            raise HTTPException(409, "请等待对话或生成任务结束")
+        if not m.name.strip() or db.clean(m.name) != m.name:
+            raise HTTPException(400, "模型名称格式不正确")
+        if m.kind != "openai":
+            if m.key not in (None, ""):
+                raise HTTPException(400, "模型名或密钥格式不正确")
+        elif m.key is not None and (
+            not re.fullmatch("[!-~]{10,512}", m.key) or m.key in m.model
+        ):
+            raise HTTPException(400, "模型名或密钥格式不正确")
+        if db.clean(m.model) != m.model:
+            raise HTTPException(400, "模型名或密钥格式不正确")
+        existing = (
+            db.db.execute(
+                "SELECT base_url,secret FROM model_profiles WHERE id=?", (m.id,)
+            ).fetchone()
+            if m.id
+            else None
+        )
+        if m.id and not existing:
+            raise HTTPException(404, "模型配置不存在")
+        base = "https://api.openai.com/v1"
+        if m.kind == "openai":
+            if m.base_url is not None:
+                base = valid_base(m.base_url, m.key)
+            elif existing:
+                base = existing["base_url"]
+            current = existing["base_url"] if existing else base
+            if base != current and m.key is None and existing and existing["secret"]:
+                raise HTTPException(
+                    400, "切换地址需要重新输入密钥或勾选删除，旧密钥不会自动转发"
+                )
+        ident = db.configure_profile(
+            m.name, m.kind, m.model, m.key, base if m.kind == "openai" else None, m.id
+        )
+        return dict(id=ident, profiles=db.profiles())
+
+    @app.post("/api/models/{ident}/delete")
+    async def drop_model(ident: int):
+        if active or jobs.running or app.state.design_tasks:
+            raise HTTPException(409, "请等待对话或生成任务结束")
+        try:
+            db.delete_profile(ident)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return db.profiles()
+
+    @app.post("/api/probe")
+    async def probe(p: Probe):
+        if db.provider_kind(p.provider) in (None, "offline"):
+            raise HTTPException(400, "模型配置不存在")
+        if p.simulate:
+            raise HTTPException(503, "模拟网络断开，未请求模型。关闭模拟后可重新测试")
+
+        async def check():
+            received = False
+            async for kind, value in agent.model(
+                db,
+                p.provider,
+                [dict(role="user", content="只回复 OK")],
+                False,
+                probe=True,
+            ):
+                if kind == "text" and value.strip():
+                    received = True
+            if not received:
+                raise ValueError("模型没有返回正文，请检查模型名和流式接口")
+
+        try:
+            await asyncio.wait_for(check(), 25)
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(504, "网络超时，25 秒内未完成测试") from exc
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            detail = (
+                str(exc)
+                if type(exc) is ValueError
+                else "模型响应格式异常，请检查兼容接口"
+            )
+            raise HTTPException(502, db.clean(detail)) from exc
+        return {"message": "连接成功，已收到模型正文"}
 
     @app.get("/api/audit")
     async def audit():
@@ -115,8 +285,8 @@ def create_app(root=None):
 
     @app.post("/api/config")
     async def config(c: Config):
-        if active or jobs.running:
-            raise HTTPException(409, "请等待对话结束")
+        if active or jobs.running or app.state.design_tasks:
+            raise HTTPException(409, "请等待对话或生成任务结束")
         if (
             c.key
             and (
@@ -128,20 +298,21 @@ def create_app(root=None):
             raise HTTPException(400, "模型名或密钥格式不正确")
         base = None
         if c.base_url is not None:
-            url = c.base_url
-            base = str(url).rstrip("/")
-            if (
-                c.provider != "openai"
-                or url.scheme != "https"
-                or url.username
-                or url.password
-                or url.query is not None
-                or url.fragment is not None
-                or db.clean(base) != base
-                or (c.key and c.key in base)
-            ):
-                raise HTTPException(400, "请填写不含凭据、查询或片段的 HTTPS 接口地址")
-            base = base.removesuffix("/chat/completions").rstrip("/")
+            string = str(c.base_url).rstrip("/")
+            base = valid_base(c.base_url, c.key) if c.provider == "openai" else None
+            if c.provider != "openai":
+                if (
+                    c.base_url.scheme != "https"
+                    or c.base_url.username
+                    or c.base_url.password
+                    or c.base_url.query is not None
+                    or c.base_url.fragment is not None
+                    or db.clean(string) != string
+                    or (c.key and c.key in string)
+                ):
+                    raise HTTPException(
+                        400, "请填写不含凭据、查询或片段的 HTTPS 接口地址"
+                    )
             current = db.rows("SELECT base_url FROM config WHERE provider='openai'")[0][
                 "base_url"
             ]
@@ -183,20 +354,40 @@ def create_app(root=None):
     async def chat(c: Chat):
         sid = c.sid
         text = c.text.strip()
-        if not text or db.clean(text) != text:
+        if db.provider_kind(c.provider) is None:
+            raise HTTPException(400, "模型配置不存在")
+        if c.resume and c.attachments:
+            raise HTTPException(400, "续写时不能添加新附件")
+        pending = db.rows(
+            "SELECT * FROM attachments WHERE id IN (" + ",".join("?" * len(c.attachments)) + ") ORDER BY id",
+            *c.attachments,
+        ) if c.attachments else []
+        if len(pending) != len(set(c.attachments)):
+            raise HTTPException(400, "附件不存在或已删除")
+        if any(row["sid"] not in (0, sid) for row in pending):
+            raise HTTPException(400, "附件不可用")
+        if not text and not pending:
+            raise HTTPException(400, "请输入内容或添加附件")
+        if not text and pending:
+            text = ""
+        if db.clean(text) != text or any(
+            db.clean(row["name"]) != row["name"] for row in pending
+        ):
             raise HTTPException(400, "请输入内容并移除敏感信息")
-        if c.resume and (not sid or c.provider == "offline"):
+        if c.resume and (not sid or db.provider_kind(c.provider) == "offline"):
             raise HTTPException(400, "请在原会话中选择模型后续写")
         if not sid:
+            title = text[:28] or (pending[0]["name"][:28] if pending else "附件")
             sid = db.db.execute(
-                "INSERT INTO sessions(title) VALUES(?)", (text[:28],)
+                "INSERT INTO sessions(title) VALUES(?)", (title,)
             ).lastrowid
         if not db.rows("SELECT id FROM sessions WHERE id=?", sid) or sid in active:
             raise HTTPException(409, "会话不存在或正在运行")
         run = Run(db, sid, jobs)
+        run.simulate = c.simulate
         if c.resume:
             last = db.rows(
-                "SELECT id,role,content FROM messages WHERE sid=? AND role IN ('user','assistant','partial') ORDER BY id DESC LIMIT 2",
+                "SELECT id,role,content FROM chat_history WHERE sid=? AND role IN ('user','assistant','partial') ORDER BY id DESC LIMIT 2",
                 sid,
             )
             if (
@@ -213,7 +404,13 @@ def create_app(root=None):
             run.resuming = True
             db.audit(sid, "断点续写", "用户发起")
         else:
-            db.add(sid, "user", text)
+            mid = db.add(sid, "user", text)
+            for row in pending:
+                db.db.execute("UPDATE attachments SET sid=? WHERE id=?", (sid, row["id"]))
+                db.db.execute(
+                    "INSERT OR IGNORE INTO message_attachments VALUES(?,?)",
+                    (mid, row["id"]),
+                )
         active[sid] = run
 
         async def stream():
@@ -224,10 +421,14 @@ def create_app(root=None):
                 yield dump(dict(kind="sid", value=sid)) + "\n"
                 while (event := await run.queue.get()) is not None:
                     presence.chat(run, event, run.tool_name)
+                    if event["kind"] == "notice":
+                        outcome = "declined"
                     if event["kind"] == "error":
                         outcome = "error"
                     yield dump(event) + "\n"
-                if outcome != "error":
+                if outcome == "declined":
+                    outcome = "idle"
+                elif outcome != "error":
                     outcome = "done"
             finally:
                 presence.update(run, outcome)
@@ -238,6 +439,123 @@ def create_app(root=None):
                     task.add_done_callback(lambda _: active.pop(sid, None))
 
         return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+    IMAGE_EXT = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+    VIDEO_EXT = {"mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm"}
+    TEXT_EXT = {"txt", "md", "csv", "tsv", "json", "log", "yaml", "yml"}
+
+    def sniff(ext, data):
+        if ext == "png":
+            return data.startswith(b"\x89PNG\r\n\x1a\n")
+        if ext in ("jpg", "jpeg"):
+            return data.startswith(b"\xff\xd8\xff")
+        if ext == "gif":
+            return data.startswith((b"GIF87a", b"GIF89a"))
+        if ext == "webp":
+            return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+        if ext in ("mp4", "mov"):
+            return data[4:8] == b"ftyp"
+        if ext == "webm":
+            return data.startswith(b"\x1a\x45\xdf\xa3")
+        return True
+
+    @app.post("/api/attachments")
+    async def upload(file: UploadFile = File(...), sid: int = Form(0)):
+        if sid and not db.rows("SELECT id FROM sessions WHERE id=?", sid):
+            raise HTTPException(404, "会话不存在")
+        raw = await file.read(20 * 1024 * 1024 + 1)
+        name = re.sub(r"[\x00-\x1f\x7f]", "", Path(file.filename or "").name).strip()
+        name = db.clean(name)[:120] or "附件"
+        ext = name.rsplit(".", 1)[1].lower() if "." in name else ""
+        if ext in IMAGE_EXT:
+            kind, mime, limit = "image", IMAGE_EXT[ext], 10 * 1024 * 1024
+        elif ext in VIDEO_EXT:
+            kind, mime, limit = "video", VIDEO_EXT[ext], 20 * 1024 * 1024
+        elif ext in TEXT_EXT:
+            kind, mime, limit = "text", "text/plain", 10 * 1024 * 1024
+        else:
+            kind, mime, limit = "file", "application/octet-stream", 10 * 1024 * 1024
+        if len(raw) > limit:
+            raise HTTPException(413, "附件过大，图片和文本不超过 10 MiB，视频不超过 20 MiB")
+        if kind in ("image", "video") and not sniff(ext, raw):
+            raise HTTPException(400, "附件内容与扩展名不匹配")
+        body = ""
+        if kind == "text":
+            if b"\x00" in raw:
+                raise HTTPException(400, "文本附件包含不可读内容")
+            try:
+                body = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise HTTPException(400, "文本附件需为 UTF-8 编码") from exc
+        stored = secrets.token_hex(16) + ("." + ext if kind in ("image", "video") else ".bin")
+        path = db.attachment_path(stored)
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        ident = db.db.execute(
+            "INSERT INTO attachments(sid,name,mime,size,kind,text,stored,created) VALUES(?,?,?,?,?,?,?,?)",
+            (sid, name, mime, len(raw), kind, body[:20000], stored, db_time()),
+        ).lastrowid
+        db.audit(sid or None, "上传附件", name)
+        return dict(
+            id=ident,
+            name=name,
+            mime=mime,
+            size=len(raw),
+            kind=kind,
+        )
+
+    @app.get("/api/attachments/{ident}")
+    async def attachment(ident: int):
+        row = db.db.execute("SELECT * FROM attachments WHERE id=?", (ident,)).fetchone()
+        if not row:
+            raise HTTPException(404, "附件不存在")
+        path = db.attachment_path(row["stored"])
+        if not path.is_file() or path.is_symlink():
+            raise HTTPException(404, "附件不存在")
+        inline = row["kind"] in ("image", "video")
+        return FileResponse(
+            path,
+            media_type=row["mime"],
+            filename=row["name"],
+            content_disposition_type="inline" if inline else "attachment",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.post("/api/attachments/{ident}/delete")
+    async def drop_attachment(ident: int):
+        row = db.db.execute("SELECT * FROM attachments WHERE id=?", (ident,)).fetchone()
+        if not row:
+            raise HTTPException(404, "附件不存在")
+        if db.db.execute("SELECT 1 FROM message_attachments WHERE aid=?", (ident,)).fetchone():
+            raise HTTPException(409, "附件已发送，不能删除")
+        db.db.execute("DELETE FROM attachments WHERE id=?", (ident,))
+        path = db.attachment_path(row["stored"])
+        if path.is_file() and not path.is_symlink():
+            path.unlink()
+        return True
+
+    @app.post("/api/feedback")
+    async def feedback(r: Rating):
+        row = db.db.execute(
+            "SELECT sid,role,content FROM messages WHERE id=?", (r.mid,)
+        ).fetchone()
+        if not row or row["role"] not in ("assistant", "partial"):
+            raise HTTPException(404, "回答不存在")
+        if db.clean(r.reason) != r.reason:
+            raise HTTPException(400, "请移除敏感内容")
+        if r.rating == 0:
+            db.db.execute("DELETE FROM response_feedback WHERE mid=?", (r.mid,))
+        else:
+            db.db.execute(
+                "INSERT OR REPLACE INTO response_feedback(mid,sid,rating,reason,created) VALUES(?,?,?,?,?)",
+                (r.mid, row["sid"], r.rating, r.reason, db_time()),
+            )
+        try:
+            db.save_user_feedback(r.mid, row["sid"], r.rating, r.reason, row["content"])
+        except (OSError, ValueError) as exc:
+            raise HTTPException(500, "偏好记忆写入失败，请检查记忆文件权限") from exc
+        db.audit(row["sid"], "回答反馈", "已有帮助" if r.rating == 1 else "没有帮助" if r.rating == -1 else "已取消")
+        return dict(mid=r.mid, rating=r.rating, reason=r.reason)
 
     app.mount("/", StaticFiles(directory=BASE / "web", html=True))
     return app

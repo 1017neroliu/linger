@@ -222,9 +222,10 @@ def finish_watch(store, j, result):
             store.db.execute(
                 "UPDATE watches SET baseline=? WHERE job=?", (result, j["id"])
             )
-            store.add(
+            store.notify(
                 j["sid"],
-                "delivery",
+                "巡检",
+                j["text"],
                 f"你关注的周末安排有新消息，出发前可以看看。\n\n{result}",
             )
         return
@@ -246,9 +247,10 @@ def finish_watch(store, j, result):
         return
     store.db.execute("UPDATE watches SET baseline=? WHERE job=?", (result, j["id"]))
     if not same and w["baseline"] is not None:
-        store.add(
+        store.notify(
             j["sid"],
-            "delivery",
+            "巡检",
+            j["text"],
             f"{now()} · 定时巡检发现「{j['text']}」有变化\n原值：{w['baseline']}\n新值：{result}\n来源：{w['url'] or ('未来24小时提醒' if w['selector']=='@calendar' else '本机任务中心')}",
         )
 
@@ -267,8 +269,8 @@ def save_version(store, draft, revision, body, feedback):
         "INSERT INTO versions VALUES(?,?,?,?,?)",
         (draft, version, body, feedback, now()),
     )
-    store.add(
-        row["sid"], "delivery", f"产物 #{draft} · {row['title']} · v{version}\n{body}"
+    store.notify(
+        row["sid"], "目标进展" if row["goal"] else "产物更新", row["title"], body, draft
     )
     store.audit(row["sid"], f"产物 #{draft}", f"保存 v{version}")
 

@@ -5,35 +5,106 @@ const portrait = (() => {
     box = $("#dresser"),
     scene = $("#scene"),
     small = matchMedia("(max-width: 1060px)");
-  const pack = costumePack,
-    defaultLook = pack.winterLook;
+  const pack = costumePack;
   let info,
-    draftLook,
-    staged,
     lastNotice,
     remote = "idle",
     tool = "",
     speech = "",
     disconnected = false;
   const base64 = (png) => "data:image/png;base64," + png;
-  function draw() {
-    if (!info) return;
-    const { profile: p, pictures, costumes } = info,
-      recipe = costumes[p.avatar];
-    snowPortrait.mount(!recipe, p.stage);
-    if (recipe) $("#actor").innerHTML = pack.draw(recipe);
-    liveActor.mount(p);
-    $("#actorName").textContent = p.name;
-    const src = recipe ? pack.avatar(recipe) : snowPortrait.head;
-    $("#orb img").src = src;
+  let actorImage, activeFrames;
+  function versionName(key, source = info) {
+    if (!key) return "灵儿 v1.1 · 默认形象";
+    const ids = [
+      ...new Set([
+        ...Object.keys(source.packs),
+        ...Object.keys(source.costumes).reverse(),
+        ...Object.keys(source.pictures),
+      ]),
+    ];
+    return `历史形象 ${ids.indexOf(key) + 1}`;
+  }
+  function syncMain(src) {
+    $(".reactor img").src = src;
+    $("#topPortrait").src = src;
     $("#face").replaceChildren();
     add($("#face"), "img", "").src = src;
     document.documentElement.style.setProperty(
       "--assistant-icon",
       `url("${src}")`,
     );
+  }
+  function updatePose() {
+    if (!actorImage) return;
+    const state = rail.dataset.state || "idle",
+      slot =
+        {
+          typing: "working",
+          background: "working",
+          offline: "error",
+          warming: "thinking",
+        }[state] || state;
+    const frames = activeFrames;
+    const pose = frames[slot] ? slot : "idle";
+    if (actorImage.dataset.pose !== pose) {
+      actorImage.dataset.pose = pose;
+      actorImage.src = base64(frames[pose]);
+    }
+  }
+  function draw() {
+    if (!info) return;
+    const { profile: p, pictures, costumes } = info,
+      recipe = costumes[p.avatar],
+      raster =
+        info.active_pack?.frames ||
+        (!recipe && pictures[p.avatar] ? { idle: pictures[p.avatar] } : null);
+    activeFrames = raster;
+    actorImage = null;
+    snowPortrait.mount(!recipe && !raster, p.stage);
+    const custom = designArt.is(recipe);
+    $("#orb").classList.toggle("noMotion", custom && !recipe.motion.enabled);
+    if (raster) {
+      $("#actor").replaceChildren();
+      actorImage = add($("#actor"), "img", "", "rasterActor");
+      actorImage.alt = p.name;
+      actorImage.dataset.pose = "idle";
+      actorImage.src = base64(raster.idle);
+    } else if (custom) $("#actor").replaceChildren();
+    else if (recipe) $("#actor").innerHTML = pack.draw(recipe);
+    scene.dataset.background = p.backdrop
+      ? "theme"
+      : recipe?.background || "theme";
+    const actor = $("#actor");
+    actor.dataset.style = raster
+      ? "raster"
+      : custom
+        ? "open"
+        : recipe?.style || "original";
+    actor.dataset.reply = recipe?.reply || "desk";
+    actor.dataset.idle = recipe?.idle || "natural";
+    snowPortrait.particles(
+      recipe?.particle || "snow",
+      recipe?.density || "medium",
+      p.particles && !custom,
+    );
+    liveActor.mount({
+      ...p,
+      pose: recipe,
+      raster: !!raster,
+      particles: p.particles && recipe?.particle !== "none",
+    });
+    $("#actorName").textContent = p.name;
+    const src = raster
+      ? base64(raster.idle)
+      : recipe
+        ? pack.avatar(recipe)
+        : snowPortrait.head;
+    $("#previewPoses").hidden = !raster && !!recipe;
+    $("#orb img").src = src;
+    syncMain(raster || recipe ? src : snowPortrait.mainImage());
     $(".reactor").classList.add("custom");
-    $(".reactor img").src = src;
+    $(".railContent").scrollTop = 0;
     $("#undoLook").hidden = p.previous == null;
     scene.style.backgroundColor = p.backdrop.startsWith("#") ? p.backdrop : "";
     scene.style.backgroundImage = pictures[p.backdrop]
@@ -41,7 +112,21 @@ const portrait = (() => {
       : p.backdrop
         ? "none"
         : "";
-    $("#flakes").hidden = !p.particles;
+    $("#lookWarning").textContent = raster
+      ? (Object.keys(raster).length === 1
+          ? "单图 · 状态动效模拟"
+          : "姿态图 · 缺失状态使用主图") +
+        (!p.animate ||
+        p.reduced ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "，当前已关闭动效"
+          : p.tracking
+            ? "，浮动与指针倾斜模拟"
+            : "，仅浮动，跟随已关闭") +
+        "，无独立眨眼和眼球跟随"
+      : (info.warnings || [])
+          .map((message) => message.replace(/\b[a-f0-9]{12,}\b/gi, "历史版本"))
+          .join(" · ");
   }
   function apply(v) {
     info = v;
@@ -51,233 +136,22 @@ const portrait = (() => {
     chatLook.close();
     box.hidden = true;
     box.replaceChildren();
-    staged = null;
-    draftLook = null;
   }
-  async function select(picture, stage) {
-    if (stage && info.profile.look_revision == null)
-      throw Error("服务正在升级，请稍后刷新再试");
+  async function select() {
     applyIdentity(
       await api("profile/look", {
         expected: info.profile.avatar,
         revision: info.profile.look_revision ?? 0,
-        picture,
-        stage,
       }),
     );
     dismiss();
     if (!small.matches) expand(true);
   }
   function show(first = false) {
-    if (chatLook.opened()) dismiss();
-    if (!info) return;
-    if (dialog.open) dialog.close();
-    if (small.matches) expand(false);
-    if (!box.hidden) {
-      $("#lookText")?.focus();
-      return;
-    }
-    box.hidden = false;
-    box.dataset.author = info.profile.name;
-    draftLook = info.costumes[info.profile.avatar] || defaultLook();
-    const heading = add(box, "div", "", "lookHeading");
-    add(
-      heading,
-      "strong",
-      first ? "想给我挑个新形象吗？" : "我们来试试新造型吧",
-    );
-    const mode = add(heading, "small", "组装模式 · 本机");
-    add(
-      box,
-      "p",
-      "默认形象为灵儿 v1.1。点聊天框的「定制形象」可换配色和动作，以下选项可切换到分层组装模式。",
-    );
-    const options = add(box, "div", "", "styleChoices");
-    const preview = add(box, "div", "", "candidate");
-    const note = add(
-      box,
-      "small",
-      info.pictures[info.profile.avatar] && !info.costumes[info.profile.avatar]
-        ? "旧图片已保留，当前使用灵儿 v1.1。上传参考图只为组装模式取色。"
-        : "",
-    );
-    note.role = "status";
-    const form = add(box, "form", "");
-    const field = add(form, "input", "");
-    field.id = "lookText";
-    field.placeholder = "大眼睛、白皮肤、仙气斗篷、粉蓝发饰";
-    field.maxLength = 240;
-    field.ariaLabel = "描述形象或修改细节";
-    const tryOn = add(form, "button", "预览");
-    const buttons = add(box, "div", "", "lookButtons");
-    const save = action(
-      buttons,
-      "确认应用",
-      async () => {
-        save.disabled = true;
-        try {
-          const candidate = staged;
-          const pic = {
-            png: await pack.png(candidate.costume),
-            costume: candidate.costume,
-          };
-          if (candidate === staged) await select(pic);
-        } catch (e) {
-          note.textContent = e.message;
-          save.disabled = false;
-        }
-      },
-      true,
-    );
-    save.hidden = true;
-    function display(c) {
-      staged = { costume: c };
-      preview.replaceChildren();
-      save.hidden = false;
-      save.disabled = false;
-      {
-        draftLook = c;
-        preview.innerHTML = pack.draw(c, "preview");
-        const desc = add(preview, "div", "");
-        add(desc, "strong", pack.styles[c.style]);
-        add(
-          desc,
-          "p",
-          `眼睛 ${c.eyes + 1}/5 · ${{ pale: "白皙", peach: "自然", tan: "小麦", brown: "深色" }[c.skin]}肤色`,
-        );
-        add(
-          desc,
-          "p",
-          `${c.length === "long" ? "长发" : "短发"} · ${{ winter: "冬日斗篷", mist: "仙气斗篷", plain: "轻装" }[c.cape]} · ${{ none: "无发饰", bow: "蝴蝶结", flower: "花饰", star: "星星" }[c.accessory]}`,
-        );
-        for (const [part, key] of [
-          ["发色", "hair"],
-          ["服装", "cloth"],
-          ["发饰", "trim"],
-        ]) {
-          const dot = add(desc, "i", "");
-          dot.title = part + " " + c[key];
-          dot.style.backgroundColor = c[key];
-        }
-      }
-      note.textContent =
-        "可以继续说「眼睛再大一点」「换成冬日斗篷」或「银色长发」。";
-      field.value = "";
-      tryOn.textContent = "再调整";
-      scroll();
-    }
-    for (const [id, label] of Object.entries(pack.styles))
-      action(options, label, () => {
-        mode.textContent = "组装模式 · 本机";
-        display(pack.preset(id));
-      });
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      const text = field.value.trim();
-      if (!text) return;
-      const next = pack.revise(draftLook, text);
-      if (
-        JSON.stringify(next) === JSON.stringify(draftLook) &&
-        !Object.values(pack.styles).some((v) => text.includes(v))
-      ) {
-        note.textContent =
-          "没有识别到新的变化。可以换长短发、发色、发饰、肤色、眼睛大小或斗篷，部分部件已有限值。";
-        scroll();
-        return;
-      }
-      mode.textContent = "组装模式 · 本机";
-      display(next);
-    };
-    const upload = add(box, "input", "");
-    upload.type = "file";
-    upload.accept = "image/png,image/jpeg,image/webp";
-    upload.hidden = true;
-    action(buttons, "上传参考图取色", () => upload.click());
-    upload.onchange = async () => {
-      if (upload.files.length) {
-        try {
-          const png = await resizePicture(upload.files[0]);
-          mode.textContent = "组装模式 · 参考图取色";
-          display(await pack.palette(png, draftLook));
-        } catch (e) {
-          note.textContent = e.message;
-        }
-      }
-    };
-    // 仅受信的本地插件能注册。显式选择并确认后只传当前描述。
-    if (typeof window.lingerImagePlugin?.generate === "function") {
-      const plugin = window.lingerImagePlugin;
-      const button = action(buttons, "生成参考配色", async () => {
-        const text = field.value.trim();
-        if (
-          !text ||
-          !confirm(
-            `将当前描述交给 ${plugin.name} 生成图片，可能联网并产生费用。继续吗？`,
-          )
-        )
-          return;
-        button.disabled = true;
-        try {
-          const png = await resizePicture(await plugin.generate(text));
-          if (button.isConnected) {
-            mode.textContent = "组装模式 · 插件取色";
-            display(await pack.palette(png, draftLook));
-          }
-        } catch {
-          note.textContent = "插件没有返回可用图片，请重试或选择预置风格。";
-        } finally {
-          button.disabled = false;
-        }
-      });
-    }
-    action(buttons, first ? "先用默认形象" : "取消", async () => {
-      if (first) {
-        await api("profile/skip", {});
-        info.profile.welcomed = true;
-      }
-      dismiss();
-    });
-    if (!first) field.focus();
-    scroll();
+    return chatLook.begin(first);
   }
   function command(text) {
-    if (!box.hidden && staged && !chatLook.opened()) {
-      if (/^(确认应用|确认|就这样|应用|保存形象)$/.test(text)) {
-        $("#dresser .primary").click();
-        return true;
-      }
-      if (/^(取消|不改了|算了)$/.test(text)) {
-        dismiss();
-        return true;
-      }
-      if (
-        !text.startsWith("/") &&
-        text.length < 80 &&
-        /发型|长发|短发|衣服|裙子|斗篷|发饰|眼睛|肤色|蝴蝶结|发簪/.test(text) &&
-        !/[?？]|怎么|为什么|教程/.test(text)
-      )
-        return assemble(text);
-    }
-    if (chatLook.command(text)) return true;
-    const cmd = text.match(
-      /^\/?(?:定制形象|修改形象|换形象|换头像|改形象)[：:，,\s]*(.*)$/s,
-    );
-    if (
-      !info ||
-      (!cmd &&
-        !/^(?:眼睛再?[大小](?:一?点)?|换(?:成|上)?(?:冬日|冬季|仙气|毛绒)斗篷|(?:大眼睛|白皮肤)[、，,].{1,80})[！。]?$/.test(
-          text,
-        ))
-    )
-      return false;
-    return assemble(cmd ? cmd[1] : text);
-  }
-  function assemble(text) {
-    show();
-    const field = $("#lookText");
-    field.value = text;
-    if (field.value) field.form.requestSubmit();
-    return true;
+    return chatLook.command(text);
   }
   function settings(root, p, pics) {
     add(root, "h3", "背景与动效");
@@ -290,14 +164,15 @@ const portrait = (() => {
       return b;
     };
     const reduced = check("减弱动效（静态姿势）", p.reduced),
-      particles = check("落雪粒子", p.particles);
-    const tracking = check("视线跟随指针", p.tracking),
+      particles = check("显示场景粒子", p.particles);
+    const tracking = check(
+        activeFrames || !p.avatar ? "位图跟随指针倾斜（模拟）" : "视线跟随指针",
+        p.tracking,
+      ),
       reactions = check("根据我发出的文字调整表情", p.reactions);
-    add(
-      root,
-      "p",
-      "我的头像第一项是灵儿 v1.1，按实时状态切换九种姿势。视线跟随、五官表情与语音口型仅用于分层组装形象。",
-    );
+    if (activeFrames || !p.avatar) reactions.parentElement.hidden = true;
+    if (!p.avatar) tracking.parentElement.hidden = true;
+    add(root, "p", "位图随指针轻微倾斜，无法独立驱动眼球、眼睑或口型。");
     const mode = field(
       root,
       "场景背景",
@@ -330,7 +205,8 @@ const portrait = (() => {
       image.parentElement.hidden = mode.value !== "image";
     };
     mode.onchange();
-    action(root, "用描述定制形象", () => show());
+    action(root, "定制形象", () => show());
+    if (activeFrames || !info.profile.avatar) action(root, "预览姿态", preview);
     return async () => {
       let backdrop = mode.value === "color" ? color.value : "";
       if (mode.value === "image") {
@@ -369,8 +245,13 @@ const portrait = (() => {
       (["working", "background"].includes(state) && verbs[key]) ||
       states[state];
     for (const el of [rail, orb]) el.dataset.state = state;
+    updatePose();
     snowPortrait.update();
-    $("#activity").textContent = label;
+    liveActor.refresh();
+    for (const node of document.querySelectorAll(
+      "#activity,#status,#profileState",
+    ))
+      node.textContent = label;
     const symbols = {
       waiting: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
       notifying:
@@ -401,7 +282,7 @@ const portrait = (() => {
       ];
     const icon = (path) =>
       path
-        ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`
+        ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="lineIcon" aria-hidden="true">${path}</svg>`
         : "";
     $("#signal").innerHTML = icon(
       ["working", "background", "waiting", "notifying", "thinking"].includes(
@@ -411,8 +292,12 @@ const portrait = (() => {
         : null,
     );
     $("#orb span").innerHTML = icon(
-      symbol || (orb.classList.contains("unread") ? symbols.notifying : null),
+      symbol ||
+        (orb.classList.contains("unread")
+          ? symbols.notifying
+          : '<circle cx="12" cy="12" r="5" fill="currentColor"/>'),
     );
+    orb.setAttribute("aria-label", label + " · 展开伙伴信息栏");
     if (state === "done") liveActor.celebrate();
     orb.title = label + " · 展开伙伴信息栏";
   }
@@ -488,7 +373,7 @@ const portrait = (() => {
     if (lastNotice?.sid === sid) scroll();
     else if (lastNotice?.sid && !input.value.trim())
       openSession(lastNotice.sid);
-    else $("#jobs").click();
+    else tasks();
   };
   const storage = "linger.rail.",
     spot = "linger.orb";
@@ -498,7 +383,7 @@ const portrait = (() => {
     const top = $("header").getBoundingClientRect().bottom + 6,
       bottom = $(".bottom").getBoundingClientRect().top - 60;
     orb.style.left =
-      side === "left" ? "8px" : Math.max(0, innerWidth - 60) + "px";
+      side === "left" ? "16px" : Math.max(0, innerWidth - 68) + "px";
     orb.style.top =
       Math.max(2, Math.min(bottom, top + ratio * (bottom - top))) + "px";
   }
@@ -509,6 +394,10 @@ const portrait = (() => {
     rail.classList.toggle("shown", open);
     orb.hidden = open;
     if (!open) dock();
+    else {
+      $(".railBody").scrollTop = 0;
+      $(".railContent").scrollTop = 0;
+    }
   }
   function restore() {
     const value = localStorage.getItem(storage + small.matches);
@@ -520,9 +409,75 @@ const portrait = (() => {
   };
   $("#dress").onclick = () => show();
   $("#motion").onclick = () => personal();
-  $("#undoLook").onclick = () => select();
+  $("#undoLook").onclick = async () => {
+    const previous = info.profile.previous;
+    if (previous == null) return;
+    const revision = info.profile.look_revision;
+    if (
+      !(await confirmChange(
+        "回退上一版",
+        `将从「${versionName(info.profile.avatar)}」回退到「${versionName(previous)}」。确认后立即保存，当前版本仍可从历史中选择。`,
+        "确认回退",
+      ))
+    )
+      return;
+    if (revision !== info.profile.look_revision)
+      throw Error("形象已变化，请重新确认");
+    return select();
+  };
+  function preview() {
+    const raster = activeFrames;
+    const frames = raster || snowPortrait.previewFrames();
+    const fromSettings = dialog.open;
+    modal("姿态预览", "settings/poses");
+    if (fromSettings) $("#up").onclick = () => personal();
+    const labels = {
+      ...chatLook.slots,
+      warming: "伸懒腰",
+      glance: "环顾",
+      listening: "聆听",
+    };
+    const slots = Object.keys(labels).filter((k) => frames[k]);
+    const src = (key) => (raster ? base64(frames[key]) : frames[key]);
+    const current = actorImage?.dataset.pose || snowPortrait.currentPose();
+    const image = add(panel, "img", "", "posePreview");
+    const caption = add(panel, "p", "");
+    caption.role = "status";
+    const strip = add(panel, "div", "", "poseStrip");
+    function display(index) {
+      const slot = slots[index];
+      image.src = src(slot);
+      image.alt = labels[slot];
+      caption.textContent = `正在预览 · ${image.alt}（${index + 1}/${slots.length}）`;
+      dialog.scrollTop = 0;
+      Array.from(strip.children).forEach((b, i) =>
+        b.setAttribute("aria-pressed", String(i === index)),
+      );
+    }
+    slots.forEach((slot, i) => {
+      const b = action(strip, labels[slot], () => display(i));
+      const thumb = add(b, "img", "");
+      thumb.alt = "";
+      thumb.src = src(slot);
+      if (slot === current) {
+        b.setAttribute("aria-current", "true");
+        add(b, "small", "打开时的状态");
+      }
+      b.prepend(thumb);
+    });
+    display(Math.max(0, slots.indexOf(current)));
+    dialog.scrollTop = 0;
+    add(
+      panel,
+      "p",
+      "未提供的姿态使用主图。位图只模拟浮动与倾斜，没有独立眨眼或眼球跟随。",
+    );
+  }
+  $("#previewPoses").onclick = preview;
   let drag,
     moved = false;
+  orb.querySelector("img").draggable = false;
+  orb.ondragstart = () => false;
   orb.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0) return;
     moved = false;
@@ -574,17 +529,37 @@ const portrait = (() => {
     restore();
     connect();
 
-    if (!v.profile.avatar && !v.profile.welcomed && !sid && !controller)
-      show(true);
+    if (
+      !v.profile.avatar &&
+      !v.profile.welcomed &&
+      !v.profile.look_revision &&
+      !sid &&
+      !controller
+    ) {
+      box.hidden = false;
+      const invite = add(box, "div", "", "lookHeading");
+      action(invite, "挑选伙伴形象", () => show(true));
+      action(invite, "先用默认形象", async () => {
+        await api("profile/skip", {});
+        v.profile.welcomed = true;
+        if (invite.isConnected) dismiss();
+      });
+    }
   }
   return {
     apply,
     profile: () => info?.profile,
+    versionName,
+    syncMain,
+    preview,
     select,
     start,
     settings,
     command,
-    assemble,
+    info: () => info,
+    uncover: () => {
+      if (small.matches) expand(false);
+    },
     dismiss,
     mood,
     delivery,

@@ -1,29 +1,28 @@
 const action = (parent, label, fn, primary = false) => {
   const b = add(parent, "button", label, primary ? "primary" : "");
   b.type = "button";
+  if (/^(删除|移除|清除|断开|撤销|停止巡检|拒绝|回滚)/.test(label))
+    b.classList.add("danger");
   b.onclick = fn;
   return b;
 };
-let polling = false;
+let polling = false,
+  lastSync = 0;
 async function updates() {
   if (!data || polling || controller) return;
   polling = true;
   try {
-    lastDelivery ??= data.latest;
-    const rows = await api("deliveries?after=" + lastDelivery);
-    if (controller) return;
-    if (rows.length) {
-      portrait.delivery(rows.at(-1));
+    const digest = await api("digest", {});
+    if (digest) {
+      portrait.delivery(digest);
       window.dispatchEvent(
         new CustomEvent("linger-state", { detail: "notifying" }),
       );
     }
-    for (const r of rows) {
-      if (r.sid === sid) {
-        if (!log.querySelector(`[data-mid="${r.id}"]`))
-          message("delivery", r.content).dataset.mid = r.id;
-      } else $("#jobs").textContent = "任务中心 · 有新结果";
-      lastDelivery = r.id;
+    if (digest || Date.now() - lastSync > 15000) {
+      lastSync = Date.now();
+      await chatLook.monitor();
+      await daily.sync();
     }
     if (dialog.open && $("#taskRows")) await loadJobs();
   } catch {
@@ -54,18 +53,18 @@ async function loadJobs() {
     add(
       box,
       "strong",
-      `#${j.id}　${{ reminder: "提醒", watch: "巡检", curate: "记忆整理" }[j.kind] || j.provider} · ${j.status}`,
+      `${{ reminder: "提醒", watch: "巡检", curate: "记忆整理" }[j.kind] || userTerms(j.provider)} · ${j.status}`,
     );
-    if (j.text.length > 350) {
+    if (j.kind === "agent" || j.text.length > 350) {
       const prompt = add(box, "details", "");
       add(prompt, "summary", "查看任务内容");
       renderMarkdown(add(prompt, "div", ""), j.text);
-    } else add(box, "div", j.text);
+    } else add(box, "div", j.kind === "watch" ? userTerms(j.text) : j.text);
     add(
       box,
       "p",
       `已执行 ${j.runs} 次` +
-        (j.cron ? " · " + j.cron : "") +
+        (j.cron ? " · " + describeCron(j.cron) : "") +
         (j.due && j.status === "等待中"
           ? " · 下次 " + new Date(j.due * 1000).toLocaleString()
           : ""),
@@ -96,7 +95,7 @@ async function loadJobs() {
           async () => {
             if (
               !confirm(
-                `将原任务和断点正文发送至 ${j.provider} 续写，可能再次计费。确认继续？`,
+                `将原任务和断点正文发送至 ${userTerms(j.provider)} 续写，可能再次计费。确认继续？`,
               )
             )
               return;
@@ -111,7 +110,7 @@ async function loadJobs() {
         async () => {
           if (
             !window.confirm(
-              `重新向 ${j.provider} 提交任务 #${j.id} 的原始内容，可能再次计费。确认重试？`,
+              `重新向 ${userTerms(j.provider)} 提交原任务的内容，可能再次计费。确认重试？`,
             )
           )
             return;
@@ -130,18 +129,29 @@ async function loadJobs() {
 }
 function tasks() {
   modal("任务中心");
-  $("#jobs").textContent = "任务中心";
-  action(panel, "＋ 新任务", planner, true);
+
+  action(panel, "新任务", () => planner(), true);
+  action(panel, "用自然语言安排", () => {
+    dialog.close();
+    daily.plan();
+  });
   add(panel, "div", "").id = "taskRows";
   loadJobs();
 }
-$("#jobs").onclick = tasks;
-function planner() {
-  modal("新任务");
+
+function planner(advanced = false) {
+  modal(
+    advanced ? "高级设置 · 重复任务" : "新任务",
+    advanced ? "settings/schedule" : "activity/plan",
+  );
   panel.append($("#planner").content.cloneNode(true));
   const f = $("#schedule"),
     e = f.elements;
   e.text.value = input.value;
+  $("#repeat details").hidden = !advanced;
+  $("#repeat details").open = advanced;
+  $("#repeat p").hidden = advanced;
+  if (advanced) e.plan.value = "cron";
   const d = new Date(Date.now() + 120000);
   e.due.value = new Date(d - d.getTimezoneOffset() * 60000)
     .toISOString()
@@ -155,9 +165,9 @@ function planner() {
     e.cron.disabled = $("#repeat").hidden;
     e.due.disabled = $("#once").hidden;
     const ai = e.kind.value === "agent";
-    const blocked = ai && provider.value === "offline";
+    const blocked = ai && providerKind() === "offline";
     $("#scope").textContent =
-      (sid ? "结果回到当前会话。" : "将新建结果会话。") +
+      "结果将进入收件箱。" +
       (blocked
         ? "请先在主页面切换至模型。"
         : ai
@@ -173,10 +183,24 @@ function planner() {
   change();
   f.onsubmit = async (event) => {
     event.preventDefault();
+    if (e.kind.value === "agent") {
+      const when =
+        e.plan.value === "cron"
+          ? describeCron(e.cron.value)
+          : e.plan.value === "once"
+            ? e.due.value
+            : "立即";
+      if (
+        !confirm(
+          `将以下内容交给 ${service()} 处理，每次执行可能计费。\n${when}\n${e.text.value}\n确认安排？`,
+        )
+      )
+        return;
+    }
     const btn = $("#schedule button");
     btn.disabled = true;
     try {
-      const created = await api("jobs", {
+      await api("jobs", {
         sid,
         kind: e.kind.value,
         text: e.text.value,
@@ -189,7 +213,7 @@ function planner() {
         quiet: e.plan.value === "cron" && e.quiet.checked,
       });
       await refresh();
-      if (!sid && !controller) await openSession(created.sid);
+      daily.sync();
       tasks();
     } finally {
       btn.disabled = false;
@@ -213,10 +237,30 @@ $("#lookup").onclick = () => {
     if (!rows.length) add(out, "p", "没有匹配的记忆");
     for (const r of rows) {
       const row = add(out, "div", "", "row");
-      add(row, "strong", r.source + " · " + r.date);
+      add(
+        row,
+        "strong",
+        (r.source.startsWith("会话")
+          ? "历史对话"
+          : r.source.startsWith("USER")
+            ? "用户档案"
+            : r.source.startsWith("MEMORY")
+              ? "长期记忆"
+              : "日记") +
+          " · " +
+          r.date,
+      );
       add(row, "pre", r.text);
       if (r.source.startsWith("会话"))
         action(row, "从检索中排除（保留原聊天）", async () => {
+          if (
+            !(await confirmChange(
+              "排除检索记录",
+              "原对话保留，此后检索将不再返回这条记录。",
+              "确认排除",
+            ))
+          )
+            return;
           await api("exclude", { digest: r.digest });
           row.remove();
         });
@@ -255,7 +299,9 @@ $("#tools").onclick = async () => {
     "p",
     "仅注册可信的本机服务。检测时连接并发现工具，调用前逐次确认。",
   );
-  const endpoint = add(panel, "input", "");
+  const advanced = add(panel, "details", "");
+  add(advanced, "summary", "高级设置 · 注册本机服务");
+  const endpoint = add(advanced, "input", "");
   endpoint.placeholder = "http://127.0.0.1:3001/mcp";
   endpoint.ariaLabel = "MCP 地址";
   const controls = add(panel, "div", ""),
@@ -269,7 +315,7 @@ $("#tools").onclick = async () => {
       throw e;
     }
   }
-  action(controls, "注册 HTTP", () => check(endpoint.value.trim()), true);
+  action(advanced, "注册 HTTP", () => check(endpoint.value.trim()), true);
   action(controls, "接入时间服务", () => check("stdio:time"));
   function render(rows) {
     result.replaceChildren();
@@ -278,12 +324,24 @@ $("#tools").onclick = async () => {
       add(
         row,
         "strong",
-        r.endpoint + (r.ok ? " · 上次检测正常" : " · 不可用"),
+        (r.endpoint === "stdio:time" ? "时间服务" : "本机 MCP") +
+          (r.ok
+            ? " · 在线模型可经审批调用，执行时复核连接"
+            : " · 检测失败，请重新检测"),
         r.ok ? "" : "error",
       );
       add(row, "br", "");
       action(row, "重新检测", () => check(r.endpoint));
-      action(row, "移除", () => check(r.endpoint, true));
+      action(row, "移除", async () => {
+        if (
+          await confirmChange(
+            "移除服务",
+            "相关工具将无法调用，需要重新注册后才能使用。",
+            "确认移除",
+          )
+        )
+          return check(r.endpoint, true);
+      });
       for (const [name, schema] of Object.entries(r.tools)) {
         const detail = add(row, "details", "");
         add(detail, "summary", name);

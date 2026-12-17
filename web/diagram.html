@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><title>本地流程图</title
+  ><style>
+    body {
+      margin: 0;
+      background: white;
+      color: #26314b;
+    }
+    #plot {
+      display: grid;
+      justify-items: center;
+      padding: 4px;
+      overflow-wrap: anywhere;
+    }
+    svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 620px;
+      margin: auto;
+    }
+    body * {
+      pointer-events: none;
+    }
+  </style>
+  <body>
+    <div id="plot"></div>
+    <script src="/vendor/mermaid.min.js"></script>
+    <script src="/diagram.js"></script>
+  </body>
+</html>

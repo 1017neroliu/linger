@@ -12,6 +12,14 @@ from app import create_app
 
 
 async def check(root):
+    from pathlib import Path
+    import json
+
+    db = Store(root)
+    db.db.close()
+    (Path(root) / "memory" / "character.json").write_text(
+        json.dumps({"c0000000000000001": {"style": "fairy"}})
+    )
     calls = []
 
     async def fake(store, provider, messages, allow):
@@ -51,8 +59,10 @@ async def check(root):
             await page.wait_for_selector("#examples button")
             await page.select_option("#provider", "ollama")
             await page.wait_for_selector("#actor.snowPack img.visible")
-            await page.get_by_text("Q 版仙侠", exact=True).click()
-            await page.click("#dresser .primary")
+            await page.get_by_text("先用默认形象", exact=True).click()
+            await page.click("#companion")
+            await page.click(".faces button:nth-child(2)")
+            await page.get_by_text("保存形象与称呼").click()
             await page.wait_for_selector("#rail.shown #actor .arm")
             await page.evaluate(
                 """() => {
@@ -76,6 +86,7 @@ async def check(root):
             await page.set_viewport_size(dict(width=375, height=760))
             await page.wait_for_selector("#orb[data-state=typing]")
             await page.reload()
+            await page.click("#menu")
             await page.click("#companion")
             await page.get_by_text("原问题 · 4 字").click()
             await page.wait_for_selector(".partial")
@@ -108,7 +119,7 @@ async def check(root):
             await page.get_by_text("每周五提醒我").click()
             await page.get_by_text("已开启周五提醒").wait_for()
             await page.click("#menu")
-            await page.click("#studio")
+            await page.click("#inbox")
             await page.locator(".switches").get_by_text("巡检").click()
             await page.select_option("[name=source]", "weekend")
             await page.select_option("[name=city]", "上海")

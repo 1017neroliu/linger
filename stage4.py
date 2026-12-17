@@ -21,7 +21,9 @@ class Bot(BaseModel):
 
 
 class Draft(BaseModel):
-    provider: Literal["openai", "offline", "ollama"]
+    provider: str = Field(
+        pattern=r"^(?:offline|openai|ollama|profile:[1-9]\d*)$"
+    )
 
 
 class Reply(BaseModel):

@@ -1183,3 +1183,29 @@ nav button::before {
 nav button {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'><path d='M3 4h18v13H9l-5 4v-4H3z'/></svg>");
 }
+#contextUsage {
+  display: block;
+  margin: 4px auto 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--accent);
+  background: transparent;
+}
+.contextSummary { white-space: pre-wrap; overflow-wrap: anywhere; }
+article div.auditRow {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 6px 12px;
+}
+.auditRow small {
+  grid-column: 1 / -1;
+  padding-top: 5px;
+  border-top: 1px dashed var(--edge);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.deliverySource, #log .notice {
+  display: block;
+  font-weight: 600;
+  color: var(--accent);
+}

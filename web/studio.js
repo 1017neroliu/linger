@@ -1,9 +1,13 @@
-const tabs = ["目标", "想法", "产物", "巡检", "关系", "整理", "预算"];
+const tabs = ["目标", "巡检", "关系"];
 let currentTab = "目标";
-const service = () =>
-  provider.value === "offline"
-    ? "离线模式"
-    : provider.selectedOptions[0].textContent;
+const service = () => {
+  const kind = providerKind();
+  const option = provider.selectedOptions[0];
+  if (kind === "offline") return "离线模式";
+  if (provider.value.startsWith("profile:"))
+    return option?.textContent.split(" · ")[0] || "自定义模型";
+  return option?.textContent || "模型";
+};
 const card = (root, title, detail) => {
   const row = add(root, "div", "", "sheet");
   add(row, "strong", title);
@@ -27,6 +31,15 @@ function field(root, title, name, value = "", type = "text", required = true) {
     for (const [id, label] of type) add(el, "option", label).value = id;
   else if (type !== "textarea") el.type = type;
   el.value = value;
+  if (type === "file") {
+    el.hidden = true;
+    const choose = action(label, "选择文件", () => el.click());
+    el.addEventListener("change", () => {
+      choose.textContent = el.files.length
+        ? "已选择文件 · 重新选择"
+        : "选择文件";
+    });
+  }
   return el;
 }
 function submit(f, text, fn) {
@@ -34,10 +47,12 @@ function submit(f, text, fn) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     b.disabled = true;
+    b.setAttribute("aria-busy", "true");
     try {
       await fn(Object.fromEntries(new FormData(f)));
     } finally {
       b.disabled = false;
+      b.removeAttribute("aria-busy");
     }
   };
   return b;
@@ -56,13 +71,22 @@ async function update(path, body, tab = currentTab) {
   if (view?.isConnected && dialog.open) await desk(tab);
   return result;
 }
-async function desk(tab = currentTab) {
+async function desk(tab = currentTab, technical = false) {
   currentTab = tab;
-  modal("工作台");
+  modal(
+    technical ? "高级设置 · " + tab : tab,
+    technical
+      ? tab === "巡检"
+        ? "settings/watch"
+        : "settings/review"
+      : workspace.tabRoute(tab),
+  );
   dialog.scrollTop = 0;
   const wrap = add(panel, "div", "", "studio"),
     bar = add(wrap, "div", "", "switches");
-  for (const name of tabs) action(bar, name, () => desk(name), name === tab);
+  bar.hidden = technical || !tabs.includes(tab);
+  for (const name of tabs.includes(tab) ? tabs : [])
+    action(bar, name, () => desk(name), name === tab);
   const root = add(wrap, "div", "", "studioBody");
   const state = await api("studio");
   if (!root.isConnected) return;
@@ -70,7 +94,7 @@ async function desk(tab = currentTab) {
   const left = add(root, "div", "", "controls"),
     right = add(root, "div", "", "results");
   function reload() {
-    action(right, "刷新状态", () => desk(tab));
+    action(right, "刷新状态", () => desk(tab, technical));
   }
   if (tab === "产物" && state.drafts.length) root.classList.add("libraryView");
   if (tab === "目标" || tab === "产物") {
@@ -93,7 +117,7 @@ async function desk(tab = currentTab) {
     if (!goal)
       field(f, "创建方式", "provider", "offline", [
         ["offline", "直接保存正文"],
-        ...(provider.value === "offline"
+        ...(providerKind() === "offline"
           ? []
           : [[provider.value, service() + " 生成"]]),
       ]);
@@ -106,6 +130,11 @@ async function desk(tab = currentTab) {
     );
     add(f, "p", "使用模型会发送标题及要求，可能计费。");
     const b = submit(f, goal ? "创建并推进" : "创建产物", async (v) => {
+      if (
+        (v.provider || provider.value) !== "offline" &&
+        !confirm(`将标题与要求发给 ${service()} 生成内容，可能计费。确认继续？`)
+      )
+        return;
       await update("plans", {
         ...v,
         goal,
@@ -113,7 +142,7 @@ async function desk(tab = currentTab) {
         provider: v.provider || provider.value,
       });
     });
-    if (goal && provider.value === "offline") {
+    if (goal && providerKind() === "offline") {
       b.disabled = true;
       add(f, "p", "请在对话页切换至模型后创建目标。");
     }
@@ -125,15 +154,11 @@ async function desk(tab = currentTab) {
       const box = card(
         right,
         d.title,
-        `${g ? (g.done ? "已完成" : "进行中") + " · " : ""}${d.revision ? "v" + d.revision : "尚未出稿"} · 会话 #${d.sid}`,
+        `${g ? (g.done ? "已完成" : "进行中") + " · " : ""}${d.revision ? "v" + d.revision : "尚未出稿"}`,
       );
       if (g && goal) add(box, "div", g.plan);
       for (const j of jobs.slice(0, goal ? jobs.length : 1))
-        add(
-          box,
-          "p",
-          `任务 #${j.job} · ${j.status} · ${j.feedback.slice(0, 90)}`,
-        );
+        add(box, "p", `生成进度 · ${j.status}`);
       action(
         box,
         d.revision ? "预览" : "查看或重试",
@@ -159,30 +184,6 @@ async function desk(tab = currentTab) {
           ? "还没有目标。试试为下周的分享准备一份提纲。"
           : "还没有产物。可以先保存一份清单。",
       );
-  } else if (tab === "想法") {
-    add(left, "h3", "从记忆中选一件小事");
-    add(
-      left,
-      "p",
-      `本地根据档案、长期记忆和今日日记生成。启动会把卡片中的任务发给 ${service()}，可能计费。`,
-    );
-    if (provider.value === "offline")
-      add(left, "p", "请先切换至模型，才能启动任务。");
-    for (const i of state.ideas) {
-      const box = card(right, i.text, i.source);
-      add(box, "p", i.task);
-      action(
-        box,
-        "启动任务",
-        () => update("ideas", { key: i.key, sid, provider: provider.value }),
-        true,
-      ).disabled = provider.value === "offline";
-      action(box, "七天内不再推荐", () =>
-        update("ideas", { key: i.key, reject: true }),
-      );
-    }
-    if (!state.ideas.length)
-      add(right, "p", "暂无新想法，可以在记忆手册写下感兴趣的主题。");
   } else if (tab === "巡检") {
     if (state.watches.some((w) => w.kind === "watch"))
       root.classList.add("libraryView", "watchView");
@@ -197,7 +198,10 @@ async function desk(tab = currentTab) {
       ["jobs", "灵儿任务状态"],
     ]);
     const url = field(f, "公开 HTTPS 地址", "url", "", "url");
-    const selector = field(f, "页面区域 CSS 选择器", "selector", "body");
+    const advanced = add(f, "details", "");
+    add(advanced, "summary", technical ? "检查范围与时间" : "静默时间");
+    advanced.open = technical;
+    const selector = field(advanced, "页面区域 CSS 选择器", "selector", "body");
     const city = field(f, "目的地", "city", "", []);
     city.disabled = city.parentElement.hidden = true;
     add(city, "option", "请选择城市").value = "";
@@ -218,17 +222,31 @@ async function desk(tab = currentTab) {
       help.textContent = {
         weekend:
           "开启后首次即查，有变化再通知。默认每周五 17 点。向 Open-Meteo 查询城市天气，向 Bing 搜索周末活动，不发送聊天记录，不调用模型。",
-        web: "首次非静默检查记录基线。保存即授权定时访问该网址。",
+        web: "首次非静默检查记录基线。保存即授权定时访问该网址，变化进入收件箱。",
         jobs: "仅检查灵儿的提醒与后台分析任务状态。监控 CPU 请选择「本机资源使用情况」。",
         calendar: "检查未来 24 小时的本机提醒。",
         host: "仅在计划时间采样，不持续监控，不调用模型。",
       }[source.value];
-      for (const el of [url, selector])
-        el.disabled = el.parentElement.hidden = source.value !== "web";
+      for (const el of [url, selector]) {
+        el.disabled = source.value !== "web";
+        el.parentElement.hidden =
+          el.disabled || (!technical && el === selector);
+      }
     };
     source.onchange();
-    field(f, "五段 cron · 本机时间", "cron", "0 8,12,18 * * *");
-    const pair = add(f, "div", "", "pair");
+    field(
+      advanced,
+      "五段 cron · 本机时间",
+      "cron",
+      "0 8,12,18 * * *",
+    ).parentElement.hidden = !technical;
+    if (!technical)
+      add(
+        f,
+        "p",
+        "常规巡检每天 8、12、18 点执行。自定义范围与时间请前往设置中的「高级」。",
+      );
+    const pair = add(advanced, "div", "", "pair");
     for (const [title, key, n] of [
       ["静默起始小时", "start", 22],
       ["结束小时", "end", 7],
@@ -237,11 +255,15 @@ async function desk(tab = currentTab) {
       el.min = 0;
       el.max = 23;
     }
-    add(f, "p", "静默起止小时相同则全天检查。");
+    add(advanced, "p", "静默起止小时相同则全天检查。");
+    action(left, "用自然语言安排", () => {
+      dialog.close();
+      daily.plan();
+    });
     submit(f, "开启巡检", ({ source, cpu, memory, disk, ...v }) =>
       update("watches", {
         ...v,
-        sid,
+        sid: source === "web" ? 0 : sid,
         calendar: source === "calendar",
         resources: source === "host" ? { cpu, memory, disk } : null,
       }),
@@ -257,7 +279,7 @@ async function desk(tab = currentTab) {
         const box = card(
           right,
           w.text,
-          `${city} · ${w.cron} · ${w.status} · ${w.checked ? "最近查询 " + new Date(w.checked).toLocaleString() : "等待首次查询"}`,
+          `${city} · ${describeCron(w.cron)} · ${w.status} · ${w.checked ? "最近查询 " + new Date(w.checked).toLocaleString() : "等待首次查询"}`,
         );
         if (w.baseline) renderMarkdown(add(box, "div", ""), w.baseline);
         if (w.result?.startsWith("检查失败")) add(box, "p", w.result, "error");
@@ -273,7 +295,7 @@ async function desk(tab = currentTab) {
       const box = card(
         right,
         w.text,
-        `${w.url || (w.selector === "@calendar" ? "未来 24 小时提醒" : "本机任务")} · ${w.cron} · 静默 ${w.start}–${w.end} 时`,
+        `${w.url || (w.selector === "@calendar" ? "未来 24 小时提醒" : "本机任务")} · ${describeCron(w.cron)} · 静默 ${w.start}–${w.end} 时`,
       );
       if (w.selector !== "@calendar") {
         add(box, "p", "当前仅跟踪灵儿任务，不采集系统资源。");
@@ -301,14 +323,23 @@ async function desk(tab = currentTab) {
     submit(f, "保存关系", (v) => update("relations", v));
     for (const r of state.relations) {
       const box = card(right, `${r.person}　→　${r.other}`, r.link);
-      action(box, "移除", () => update(`relations/${r.id}/remove`, {}));
+      action(box, "移除", async () => {
+        if (
+          await confirmChange(
+            "移除关系",
+            `移除「${r.person}」与「${r.other}」的关系记录？移除后无法撤销，需要重新添加。`,
+            "确认移除",
+          )
+        )
+          return update(`relations/${r.id}/remove`, {});
+      });
     }
   } else if (tab === "整理") {
     add(left, "h3", "整理长期记忆");
     add(
       left,
       "p",
-      "手动整理会从用户档案（USER.md）和日记中提取以「记住：」「偏好：」「决定：」「长期：」「待办：」开头的独立行，追加至 MEMORY.md，保留原文。",
+      "手动整理会从用户档案和日记中提取以「记住：」「偏好：」「决定：」「长期：」「待办：」开头的独立行，追加至长期记忆，保留原文。",
     );
     const run = action(
       left,
@@ -338,16 +369,24 @@ async function desk(tab = currentTab) {
             result.matched
               ? `识别 ${result.matched} 条` +
                   (skipped.length ? " · " + skipped.join(" · ") : "")
-              : "没有找到标记行。请在用户档案或日记中另起一行填写，例如「长期：学习人工智能 Agent 技术」。直接写入 MEMORY.md 的内容无需整理。",
+              : "没有找到标记行。请在用户档案或日记中另起一行填写，例如「长期：学习人工智能 Agent 技术」。直接写入长期记忆 的内容无需整理。",
           );
           if (result.added.length) {
             const list = add(target, "ul", "");
-            for (const line of result.added) add(list, "li", line.slice(2));
+            for (const line of result.added)
+              add(
+                list,
+                "li",
+                line
+                  .slice(2)
+                  .replace(/USER\.md/g, "用户档案")
+                  .replace(/MEMORY\.md/g, "长期记忆"),
+              );
           }
           target.scrollIntoView({ block: "nearest" });
         } catch (e) {
           if (status.isConnected) {
-            status.textContent = e.message;
+            status.textContent = friendlyError(e.message);
             status.classList.add("error");
           } else warn(e);
         } finally {
@@ -364,22 +403,38 @@ async function desk(tab = currentTab) {
     add(left, "p", "定期整理仅扫描日记。可用【截至 2027-01-01】标明有效期。");
     const w = state.watches.find((x) => x.kind === "curate");
     if (w) {
-      add(left, "p", "定期整理 · " + w.cron);
+      add(left, "p", "定期整理 · " + describeCron(w.cron));
       action(left, "停止定期整理", () => update(`jobs/${w.id}/cancel`, {}));
     } else {
       const f = add(left, "form", "");
-      field(f, "定期整理 · 五段 cron", "cron", "0 23 * * *");
+      const extra = add(f, "details", "");
+      extra.hidden = !technical;
+      extra.open = technical;
+      if (!technical) add(f, "p", "默认每天 23 点整理，可在高级设置中调整。");
+      add(extra, "summary", "高级设置 · 默认每天 23 点");
+      field(extra, "定期整理 · 五段 cron", "cron", "0 23 * * *");
       submit(f, "启用定期整理", (v) => update("reviews", v));
     }
     action(right, "查看记忆手册", () => $("#memory").onclick());
     for (const r of state.reviews) {
       const box = card(right, r.stamp, r.undone ? "已回滚" : "已整理");
       if (!r.undone)
-        action(box, "回滚此次整理", () => update(`reviews/${r.id}/undo`, {}));
+        action(box, "回滚此次整理", async () => {
+          if (
+            await confirmChange(
+              "回滚此次整理",
+              "这次添加的长期记忆将被撤回，原始记录保留。",
+              "确认回滚",
+            )
+          )
+            return update(`reviews/${r.id}/undo`, {});
+        });
     }
   } else {
     add(left, "h3", "请求前检查预算");
     const f = add(left, "form", "");
+    const pricing = add(f, "details", "");
+    add(pricing, "summary", "高级设置 · 用量与单价");
     for (const [k, label] of Object.entries({
       daily: "每日 tokens",
       task: "每轮对话或单次任务 tokens",
@@ -387,7 +442,13 @@ async function desk(tab = currentTab) {
       money: "每日预估金额上限（元）",
       per_task: "每轮或单次任务金额上限（元）",
     })) {
-      const el = field(f, label, k, state.usage.limits[k], "number");
+      const el = field(
+        ["daily", "task", "rate"].includes(k) ? pricing : f,
+        label,
+        k,
+        state.usage.limits[k],
+        "number",
+      );
       el.min = 0;
       if (["rate", "money", "per_task"].includes(k)) el.step = "any";
     }
@@ -401,13 +462,14 @@ async function desk(tab = currentTab) {
     for (const day of state.usage.days)
       card(
         right,
-        day.day + ` · ${day.tokens} tokens`,
+        day.day,
         `${day.calls} 次请求 · ${day.estimated} 次估算 · ¥${day.cost.toFixed(5)}`,
       );
-    add(right, "h3", "今日任务与对话");
+    const usage = add(right, "details", "");
+    add(usage, "summary", "高级 · 今日用量明细");
     for (const t of state.usage.tasks)
       card(
-        right,
+        usage,
         t.scope,
         `${t.model} · ${t.tokens} tokens · ¥${t.cost.toFixed(5)}`,
       );
@@ -432,7 +494,7 @@ async function showDraft(id, tab = "预览", rev) {
   if (!d) throw Error("找不到产物");
   const latest = versions[0];
   let selected = versions.find((v) => v.revision === rev) || latest;
-  modal(d.title);
+  modal(d.title, `library/${id}`);
   dialog.scrollTop = 0;
   const root = add(panel, "div", "", "studio draftReader"),
     toolbar = add(root, "div", "", "draftBar"),
@@ -461,7 +523,7 @@ async function showDraft(id, tab = "预览", rev) {
   const pending = state.progress.some(
     (j) => j.draft === id && ["等待中", "运行中"].includes(j.status),
   );
-  const blocked = provider.value === "offline" || pending;
+  const blocked = providerKind() === "offline" || pending;
   add(
     feedbackForm,
     "p",
@@ -477,21 +539,27 @@ async function showDraft(id, tab = "预览", rev) {
         "有未保存的正文，请先在「编辑正文」中另存为新版本，再提交修改意见。",
       );
     }
-    const job = await api("drafts/" + id, {
+    if (
+      !confirm(`将最新正文和修改要求发送给 ${service()}，可能计费。确认继续？`)
+    )
+      return;
+    await api("drafts/" + id, {
       ...v,
       revision: latest?.revision || 0,
       provider: provider.value,
     });
     await desk("产物");
-    $("#warning").textContent =
-      `已提交任务 #${job.id}，生成结果将回到关联会话。`;
+    $("#warning").textContent = "已提交，生成结果将进入收件箱。";
   }).disabled = blocked;
   function display(name) {
+    workspace.mark(
+      `library/${id}/${draftTabs.indexOf(name)}/${selected?.revision || 0}`,
+    );
     toolbar.replaceChildren();
     pane.replaceChildren();
     dialog.scrollTop = 0;
     const top = add(toolbar, "div", "", "readerTop");
-    action(top, "← 我的产物", () => desk("产物"));
+    action(top, "返回产物", () => desk("产物"));
     jump(top, d.sid);
     if (selected) {
       add(
@@ -499,9 +567,10 @@ async function showDraft(id, tab = "预览", rev) {
         "strong",
         `v${selected.revision} / ${latest.revision} · ${d.format === "md" ? "Markdown" : "HTML"}`,
       );
+      action(top, "并排查看", () => sideBySide(d, body.value));
       action(top, "导出此版本", () => exportDraft(id, selected.revision), true);
       const row = add(toolbar, "div", "", "switches");
-      for (const label of ["预览", "编辑正文", "历史版本", "提交修改意见"])
+      for (const label of draftTabs)
         action(row, label, () => display(label), name === label);
     }
     if (!latest || name === "提交修改意见") {
@@ -518,10 +587,14 @@ async function showDraft(id, tab = "预览", rev) {
         action(
           box,
           "预览此版",
-          () => {
+          async () => {
             if (
               body.value !== selected.body &&
-              !confirm("切换版本将放弃未保存的正文，继续吗？")
+              !(await confirmChange(
+                "切换版本",
+                "切换版本将放弃未保存的正文。",
+                "放弃并切换",
+              ))
             )
               return;
             selected = v;
@@ -553,10 +626,10 @@ async function showDraft(id, tab = "预览", rev) {
             true,
           );
         }
-      } else renderMarkdown(add(preview, "div", ""), body.value);
+      } else renderArtifact(add(preview, "div", ""), body.value);
     }
   }
   display(tab);
 }
-$("#studio").onclick = () => desk();
+
 $("#library").onclick = () => desk("产物");

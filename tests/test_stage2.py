@@ -83,7 +83,7 @@ def test_background_cancel_and_quiet(tmp_path, monkeypatch):
             store.db.execute("UPDATE jobs SET due=0")
             queue.tick()
             await asyncio.gather(*queue.running.values())
-        assert len(store.rows("SELECT * FROM messages WHERE role='delivery'")) == 1
+        assert len(store.rows("SELECT * FROM activity_items")) == 1
         await queue.cancel(cron["id"])
         started = asyncio.Event()
         stopped = asyncio.Event()
@@ -110,7 +110,7 @@ def test_background_cancel_and_quiet(tmp_path, monkeypatch):
         assert all(
             r["status"] == "已取消" for r in store.rows("SELECT status FROM jobs")
         )
-        assert len(store.rows("SELECT * FROM messages WHERE role='delivery'")) == 1
+        assert len(store.rows("SELECT * FROM activity_items")) == 1
 
         async def success(*args):
             yield "text", "后台已完成"
@@ -121,9 +121,7 @@ def test_background_cancel_and_quiet(tmp_path, monkeypatch):
         await asyncio.gather(*queue.running.values())
         assert (
             "后台已完成"
-            in store.rows("SELECT * FROM messages WHERE sid=?", cron["sid"])[-1][
-                "content"
-            ]
+            in store.rows("SELECT * FROM activity_items WHERE sid=?", cron["sid"])[-1]["content"]
         )
 
     asyncio.run(scenario())
@@ -171,12 +169,15 @@ def test_chat_schedule_approval_and_restart(tmp_path, monkeypatch):
 
     async def fake(store, provider, messages, allow):
         if allow:
-            yield "call", dict(
-                id="t1",
-                function=dict(
-                    name="schedule",
-                    arguments=json.dumps(
-                        dict(kind="reminder", when="now", text="茶歇")
+            yield (
+                "call",
+                dict(
+                    id="t1",
+                    function=dict(
+                        name="schedule",
+                        arguments=json.dumps(
+                            dict(kind="reminder", when="now", text="茶歇")
+                        ),
                     ),
                 ),
             )
@@ -207,7 +208,7 @@ def test_chat_schedule_approval_and_restart(tmp_path, monkeypatch):
         queue.tick()
         await asyncio.gather(*queue.running.values())
         queue.tick()
-        rows = restored.rows("SELECT * FROM messages WHERE role='delivery'")
+        rows = restored.rows("SELECT * FROM activity_items")
         assert len(rows) == 1 and "茶歇" in rows[0]["content"] and rows[0]["sid"] == 1
 
     asyncio.run(scenario())

@@ -100,6 +100,7 @@ def candidate(store, now):
         if re.search("下周|下个月|明年", text):
             status = "曾有未来计划，执行时间及结果待确认"
         hint = dict(
+            source=f"会话 #{sid} · 消息 #{r['id']}",
             topic=topic,
             label=label,
             city=city,
@@ -116,7 +117,7 @@ def candidate(store, now):
             )
         )
     # 用户在现有记忆中明确写下的跟进事项不限于预设兴趣类别。
-    for body in store.notes().values():
+    for name, body in store.notes().items():
         for line in body.splitlines():
             m = re.fullmatch(r"[-* ]*跟进[：:]\s*(.{2,100})", line.strip())
             if not m or expired(line) or re.search(PRIVATE + "|" + STOP, line):
@@ -129,6 +130,7 @@ def candidate(store, now):
                 (
                     3,
                     dict(
+                        source=name,
                         topic=key,
                         label=label,
                         city=None,

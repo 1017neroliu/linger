@@ -4,11 +4,156 @@ const provider = $("#provider"),
   log = $("#log"),
   dialog = $("dialog"),
   panel = $("article");
-let lastDelivery,
+let simulate = false,
   sid = 0,
   data,
   controller,
   draft;
+const pendingFiles = [];
+const attachmentUrls = new Map();
+function providerKind(value = provider.value) {
+  if (value === "offline") return "offline";
+  if (value === "ollama") return "ollama";
+  if (value === "openai") return "openai";
+  const name = value.startsWith("profile:") ? value.slice(8) : "";
+  const row =
+    (data?.profiles || []).find((p) => String(p.id) === name) ||
+    [...provider.options].find((o) => o.value === value)?.dataset;
+  return row?.kind || "offline";
+}
+function serviceName(value = provider.value) {
+  if (value === "offline") return "离线模式";
+  const option = provider.querySelector(
+    `option[value="${CSS.escape(value)}"]`,
+  );
+  return option?.textContent || "模型";
+}
+function providerSource(value = provider.value) {
+  return value === "offline" ? "离线回答" : serviceName(value);
+}
+function switchNotice(value) {
+  if (value === "offline")
+    return "已切换至离线指令 · 不调用模型，历史与记忆保留在本机";
+  return `已切换至 ${serviceName(value)} · 上下文与记忆继续保留，下一轮将发送给新模型`;
+}
+const LOST_SOURCE = "原模型配置已删除或失效，已切换为离线指令 · 历史与记忆保留在本机";
+function markSources() {
+  const items = [...log.querySelectorAll(".assistant[data-source]")];
+  const sources = new Set(items.map((el) => el.dataset.source).filter(Boolean));
+  for (const el of items) {
+    const old = el.querySelector(":scope > .modelSource");
+    if (sources.size < 2) {
+      old?.remove();
+      continue;
+    }
+    const text = `由 ${el.dataset.source} 生成`;
+    if (old) {
+      old.textContent = text;
+      continue;
+    }
+    const small = add(el, "small", text, "modelSource");
+    if (el.firstElementChild) el.insertBefore(small, el.firstElementChild);
+  }
+}
+function userMessage(text, attachments = [], feedback = null) {
+  const wrap = add(log, "div", "", "userRow");
+  wrap.dataset.name = $("#brandName").textContent;
+  const row = add(wrap, "div", "", "user");
+  const bubble = add(row, "span", text, "userText");
+  const actions = add(wrap, "div", "", "userActions");
+  action(actions, "复制", (e) => copyText(text, e.currentTarget));
+  const copy = actions.firstChild;
+  copy.prepend(lineIcon("copy"));
+  if (attachments.length) renderAttachments(wrap, attachments, true);
+  if (feedback) {
+    const box = add(wrap, "div", "", "feedbackResult");
+    box.textContent =
+      feedback.rating === 1
+        ? "已反馈：有帮助"
+        : feedback.reason
+          ? `已反馈：没帮助 · ${feedback.reason}`
+          : "已反馈：没帮助";
+  }
+  scroll();
+  return wrap;
+}
+function renderAttachments(host, rows, beforeActions = false) {
+  if (!rows?.length) return;
+  const tray = add(host, "div", "", "attachments");
+  if (beforeActions) host.insertBefore(tray, host.querySelector(".userActions"));
+  for (const a of rows) {
+    const item = add(tray, "div", "", "attachment " + a.kind);
+    if (a.kind === "image") {
+      const img = add(item, "img", "");
+      img.alt = a.name;
+      const src = attachmentUrls.get(a.id);
+      if (src) img.src = src;
+      else
+        fetch("/api/attachments/" + a.id, { headers: { "X-Linger": "1" } })
+          .then((r) => (r.ok ? r.blob() : Promise.reject()))
+          .then((blob) => {
+            const url = URL.createObjectURL(blob);
+            attachmentUrls.set(a.id, url);
+            img.src = url;
+          })
+          .catch(() => {
+            item.replaceChildren(lineIcon("paperclip"), a.name);
+          });
+    } else if (a.kind === "video") {
+      const video = add(item, "video", "");
+      video.controls = true;
+      video.preload = "metadata";
+      fetch("/api/attachments/" + a.id, { headers: { "X-Linger": "1" } })
+        .then((r) => (r.ok ? r.blob() : Promise.reject()))
+        .then((blob) => {
+          const url = URL.createObjectURL(blob);
+          attachmentUrls.set(a.id, url);
+          video.src = url;
+        })
+        .catch(() => {});
+    } else {
+      item.prepend(lineIcon("paperclip"));
+    }
+    const label = add(item, "span", a.name);
+    label.title = a.name;
+    const size = a.size >= 1048576
+      ? (a.size / 1048576).toFixed(1) + " MB"
+      : a.size >= 1024
+        ? Math.ceil(a.size / 1024) + " KB"
+        : a.size + " B";
+    add(item, "small", size);
+    if (!beforeActions) {
+      const remove = add(item, "button", "", "attachmentRemove");
+      remove.type = "button";
+      remove.ariaLabel = "移除附件 " + a.name;
+      remove.append(lineIcon("close"));
+      remove.onclick = async () => {
+        const index = pendingFiles.findIndex((x) => x.id === a.id);
+        if (index >= 0) pendingFiles.splice(index, 1);
+        if (host.id === "attachmentTray") renderTray();
+        else item.remove();
+        syncRequired();
+        if (index >= 0) {
+          try {
+            await api("attachments/" + a.id + "/delete", {});
+          } catch (err) {
+            warn(err);
+          }
+        }
+      };
+    }
+  }
+}
+function syncRequired() {
+  input.required = !controller && !pendingFiles.length;
+}
+function renderTray() {
+  const tray = $("#attachmentTray");
+  tray.replaceChildren();
+  tray.hidden = !pendingFiles.length;
+  if (pendingFiles.length) renderAttachments(tray, pendingFiles);
+}
+
 function add(parent, tag, text, cls = "") {
   const el = document.createElement(tag);
   el.textContent = text;
@@ -16,25 +161,24 @@ function add(parent, tag, text, cls = "") {
   parent.append(el);
   return el;
 }
-async function api(path, body, stream = false) {
+async function api(path, body, stream = false, signal) {
   const res = await fetch("/api/" + path, {
     method: body ? "POST" : "GET",
     headers: { "X-Linger": "1", "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    signal: stream ? controller.signal : undefined,
+    signal: stream ? controller.signal : signal,
   });
   if (!res.ok)
-    throw Error(
-      (await res.json().catch(() => ({}))).detail ||
-        "请求失败，请检查输入与服务",
-    );
+    throw Error(friendlyError((await res.json().catch(() => ({}))).detail));
   return stream ? res : res.json();
 }
 function warn(e) {
-  if (dialog.open) $("#warning").textContent = e.message;
+  const notice = friendlyError(e?.message);
+  if (dialog.open) $("#warning").textContent = notice;
+  else if (!$("#inboxView").hidden) add($("#inboxView"), "p", notice, "error");
   else {
     $("#intro").hidden = true;
-    message("error", e.message);
+    message("error", notice);
   }
 }
 window.onunhandledrejection = (e) => warn(e.reason);
@@ -44,13 +188,20 @@ function scroll() {
 function message(role, text) {
   const el = add(log, "div", "", role);
   el.dataset.name = $("#brandName").textContent;
+  if (role === "delivery")
+    add(
+      el,
+      "small",
+      /定时巡检发现/.test(text) ? "后台投递 · 定时巡检" : "后台投递 · 任务中心",
+      "deliverySource",
+    );
   if (role === "delivery" && watchMessage(el, text)) {
     scroll();
     return el;
   }
   if (role === "partial") {
     el.classList.add("assistant");
-    renderMarkdown(add(el, "div", ""), text);
+    renderArtifact(add(el, "div", ""), text);
     replyActions(el, text, sid);
   } else if (role === "assistant" || role === "delivery") {
     const artifact =
@@ -58,7 +209,8 @@ function message(role, text) {
     if (artifact) {
       const id = Number(artifact[1]),
         rev = Number(artifact[2]);
-      add(el, "strong", artifact[0].trim());
+      el.classList.add("artifactCard");
+      add(el, "strong", artifact[0].trim().replace(/^产物 #\d+/, "产物"));
       const bar = add(el, "div", "", "replyActions");
       action(bar, "预览", () => showDraft(id, "预览", rev), true);
       action(bar, "编辑正文", () => showDraft(id, "编辑正文", rev));
@@ -68,17 +220,58 @@ function message(role, text) {
       text = text.slice(artifact[0].length);
     }
     const content = add(el, "div", "", "markdown");
-    renderMarkdown(content, text);
+    renderArtifact(content, text);
     if (!artifact && text) replyActions(el, text, sid);
   } else {
-    el.textContent = text;
+    if (role === "tool" && !/已压缩/.test(text)) {
+      const detail = add(el, "details", "");
+      const state = text.match(/已拦截|失败|拒绝|超时|禁止/)?.[0];
+      const topic = /网页|浏览|搜索/.test(text)
+        ? "网页查询"
+        : /记忆|召回/.test(text)
+          ? "记忆处理"
+          : /文件|写入/.test(text)
+            ? "文件操作"
+            : /巡检|提醒/.test(text)
+              ? "任务安排"
+              : "辅助操作";
+      add(
+        detail,
+        "summary",
+        topic +
+          (state
+            ? " · " + state
+            : /完成|成功/.test(text)
+              ? "已完成"
+              : " · 查看进展"),
+      );
+      add(detail, "div", readableStep(text));
+    } else el.textContent = role === "error" ? friendlyError(text) : text;
     if (
-      role === "error" &&
-      /超时|执行时限|提前断开|未收到模型服务数据/.test(text)
+      ["error", "notice"].includes(role) &&
+      /超时|执行时限|提前断开|未收到模型服务数据|网络|鉴权|限流|HTTP|记忆未保存|未知记忆文件/.test(
+        text,
+      )
     ) {
       const original = log.querySelectorAll(".user");
-      const question = original[original.length - 1]?.textContent;
-      if (question)
+      const question = original[original.length - 1]?.querySelector(".userText")?.textContent ??
+        original[original.length - 1]?.textContent;
+      if (question && /确认超时/.test(text))
+        action(el, "继续生成（重新请求确认）", () => {
+          if (controller) return warn(Error("请等待当前对话结束"));
+          if (input.value.trim())
+            return warn(Error("请先发送或清空输入框中的草稿"));
+          if (
+            !confirm(
+              `将重新发送原问题给${service()}。模型请求可能计费，写入等操作需重新确认。继续吗？`,
+            )
+          ) {
+            $("#progress").textContent = "已取消重试";
+            return;
+          }
+          return sendChat(question);
+        });
+      else if (question)
         action(el, "将原问题填回输入框", () => {
           if (
             controller ||
@@ -93,10 +286,11 @@ function message(role, text) {
   scroll();
   return el;
 }
-function streamReply() {
+function streamReply(source = "") {
   const el = message("assistant", ""),
     content = el.firstChild,
     session = sid;
+  if (source) el.dataset.source = source;
   let text = "",
     timer;
   function paint() {
@@ -108,86 +302,226 @@ function streamReply() {
     if (bottom) scroll();
   }
   return {
+    el,
+    setMid(value) {
+      if (value) el.dataset.mid = value;
+    },
     append(value) {
       text += value;
       if (!timer) timer = setTimeout(paint, 90);
     },
+    preamble() {
+      clearTimeout(timer);
+      el.className = "tool";
+      el.replaceChildren();
+      const details = add(el, "details", "");
+      add(details, "summary", "正在准备下一步");
+      add(details, "div", readableStep(text));
+    },
     finish(incomplete = false) {
       if (incomplete) el.classList.add("partial");
       clearTimeout(timer);
-      paint();
+      renderArtifact(content, text);
+      scroll();
       replyActions(el, text, session);
+      markSources();
     },
   };
 }
-function mode() {
-  const simple = provider.value === "offline";
+function mode(announce = true) {
+  const savedKey = `linger.provider.${sid}`;
+  const previous = localStorage.getItem(savedKey);
+  const kind = providerKind();
+  const simple = kind === "offline";
   $("#hint").textContent = simple
     ? "离线模式 · 选择快捷操作，或切换模型开始对话"
     : "今天，想一起完成什么？";
   $("#privacy").textContent = {
     offline: "离线指令 · 输入 /帮助 查看用法，联网工具另行确认",
-    openai: `历史、记忆、跟进线索与工具结果将发往 ${data?.settings.find((x) => x.provider === "openai")?.base_url || "云端"}`,
-    ollama: "Ollama · 使用本机 11434 端口的模型服务",
-  }[provider.value];
-  $("#examples").replaceChildren();
-  for (const [label, a, b] of [
-    ["查看时间", "/时间", "现在几点了？"],
-    ["记住偏好", "/记住 推荐餐厅先报价格", "请记住，以后推荐餐厅先报价格。"],
-    [
-      "写一份清单",
-      "/写入 清单.md 散步、阅读、整理桌面",
-      "帮我写一份周末清单，保存为 清单.md",
-    ],
-  ]) {
-    add($("#examples"), "button", label).onclick = () => {
-      input.value = simple ? a : b;
-      input.focus();
-    };
+    openai: "历史、记忆与工具结果将发往所选云端模型",
+    ollama: "Ollama · 使用本机模型服务",
+  }[kind];
+  daily.render();
+  if (simulate && !simple)
+    $("#privacy").textContent = "模拟网络断开中 · 在模型设置关闭模拟后重试";
+  const current = provider.value;
+  localStorage.setItem(savedKey, current);
+  if (
+    announce &&
+    previous &&
+    previous !== current &&
+    log.childElementCount &&
+    !controller
+  ) {
+    const invalid = ![...provider.options].some((o) => o.value === previous);
+    message("notice", invalid ? LOST_SOURCE : switchNotice(current));
   }
-  localStorage.provider = provider.value;
 }
 provider.onchange = mode;
+async function showContext() {
+  const id = sid;
+  const info = await api("context/" + id);
+  if (sid !== id) return;
+  $("#contextUsage").textContent =
+    `上下文 ${info.used} / ${info.limit} 字 · ${info.summary ? "已压缩，查看摘要" : "未压缩"}`;
+}
+$("#contextUsage").onclick = async () => {
+  const id = sid,
+    info = await api("context/" + id);
+  if (sid !== id) return;
+  modal("上下文与压缩摘要");
+  add(
+    panel,
+    "p",
+    `会话共 ${info.total} 字，摘要和近期正文保留 ${info.used} 字。上限 ${info.limit} 字。按用户和助手正文计，不含系统提示、记忆和工具。`,
+  );
+  add(panel, "p", "优先保留决定和待办。这里只展示简短摘录，原文仍在会话中。");
+  add(panel, "div", info.summary || "尚未触发压缩", "contextSummary");
+};
 function list() {
   $("nav").replaceChildren();
   for (const s of data.sessions) {
-    const btn = add($("nav"), "button", s.title, s.id === sid ? "current" : "");
+    if (
+      !!s.archived !== archiveMode ||
+      (!foundSessions.has(s.id) &&
+        !sessionLabel(s)
+          .toLowerCase()
+          .includes($("#searchSessions").value.trim().toLowerCase()) &&
+        !s.title
+          .toLowerCase()
+          .includes($("#searchSessions").value.trim().toLowerCase()))
+    )
+      continue;
+    const wrap = add($("nav"), "div", "", "sessionItem");
+    const btn = add(
+      wrap,
+      "button",
+      (s.pinned ? "置顶 · " : "") + sessionLabel(s),
+      s.id === sid ? "current" : "",
+    );
+    const more = action(wrap, "", () => optionsFor(s));
+    more.append(lineIcon("more"));
+    more.ariaLabel = "管理 " + sessionLabel(s);
+    more.disabled = !!controller;
     btn.disabled = !!controller;
     btn.onclick = () => openSession(s.id);
+    if (controller) more.title = btn.title = "请等待当前回答结束";
   }
+  if (!$("nav").childElementCount) {
+    add(
+      $("nav"),
+      "p",
+      $("#searchSessions").value.trim()
+        ? "没有匹配的对话，换个关键词试试"
+        : archiveMode
+          ? "还没有归档对话"
+          : "开始聊天后，对话会保存在这里。",
+      "emptyState",
+    ).prepend(lineIcon($("#searchSessions").value.trim() ? "search" : "conversations"));
+  }
+  if (!sid || data.sessions[0]?.id === sid) $("nav").scrollTop = 0;
+  else $("nav .current")?.scrollIntoView({ block: "nearest" });
 }
 async function refresh() {
   data = await api("home");
-  lastDelivery ??= data.latest;
+  $("#cleanTests").hidden = !data.sessions.some((s) => !s.archived);
+  daily.sync();
   list();
-  for (const c of data.settings)
-    provider.querySelector(`[value=${c.provider}]`).textContent =
-      (c.provider === "openai" ? "OpenAI" : "Ollama") + " · " + c.model;
+  const current = provider.value || "offline";
+  const entries = [
+    ["offline", "离线指令", "offline"],
+    ["ollama", `Ollama · ${data.settings.find((c) => c.provider === "ollama")?.model || ""}`.trim(), "ollama"],
+    ["openai", `OpenAI · ${data.settings.find((c) => c.provider === "openai")?.model || ""}`.trim(), "openai"],
+    ...(data.profiles || []).map((p) => [
+      `profile:${p.id}`,
+      `${p.name} · ${p.model}`,
+      p.kind,
+    ]),
+  ];
+  provider.replaceChildren();
+  for (const [value, label, kind] of entries) {
+    const option = add(provider, "option", label);
+    option.value = value;
+    option.dataset.kind = kind;
+  }
+  const fallback = entries.some(([v]) => v === current) ? current : "offline";
+  provider.value = fallback;
+  if (fallback !== current) mode();
 }
 async function openSession(id) {
   if (controller) return;
-  portrait.dismiss();
+  daily.close();
+  if (id || sid) portrait.dismiss();
+  if (!id) {
+    archiveMode = false;
+    $("#archives").textContent = "已归档";
+    $("#searchSessions").value = "";
+    foundSessions.clear();
+  }
   liveActor.reset();
   localReader.stop();
   if (reading) readAloud("", reading);
   sid = id;
+  localStorage.setItem("linger.last", String(id));
+  const saved =
+    localStorage.getItem(`linger.provider.${id}`) ?? localStorage.provider;
+  const validSaved = !!saved && [...provider.options].some((o) => o.value === saved);
+  const dropped = !!saved && !validSaved;
+  provider.value = validSaved ? saved : "offline";
+  mode(false);
+  showContext();
   $("#hide").click();
   log.replaceChildren();
   input.value = "";
+  pendingFiles.length = 0;
+  renderTray();
+  for (const url of attachmentUrls.values()) URL.revokeObjectURL(url);
+  attachmentUrls.clear();
+  syncRequired();
   $("#intro").hidden = !!sid;
   list();
   if (id) {
     const rows = await api("history/" + id);
     if (id === sid && !controller) {
+      $("#intro").hidden = rows.length > 0;
       const last = rows
         .filter((m) => ["user", "assistant", "partial"].includes(m.role))
         .at(-1);
       for (const m of rows) {
-        const el = message(m.role, m.content);
+        const legacy =
+          m.role === "error" &&
+          /^(未知记忆文件|已拒绝或确认超时，未执行|已拦截命令.*)。已保留/.test(
+            m.content,
+          );
+        const el = m.decision
+          ? decisionCard(m.decision, m === last)
+          : legacy
+            ? message(
+                "notice",
+                m.content.split("。已保留")[0] +
+                  " · 旧版操作未执行，可重新发送原问题",
+              )
+            : m.role === "user"
+              ? userMessage(m.content, m.attachments || [], m.feedback || null)
+              : message(m.role, m.content);
         el.dataset.mid = m.id;
+        const src =
+          m.role === "assistant" || m.role === "partial"
+            ? m.provider === "offline"
+              ? "离线回答"
+              : m.model || ""
+            : "";
+        if (src) el.dataset.source = src;
+        if (m.role !== "user" && !m.decision && m.feedback)
+          setFeedback(el, m.feedback);
         if (m === last && m.role === "partial") attachResume(el, m);
       }
+      markSources();
     }
+  }
+  if (dropped) {
+    $("#intro").hidden = true;
+    message("notice", LOST_SOURCE);
   }
 }
 $("#menu").onclick = () => $("aside").classList.add("open");
@@ -201,7 +535,7 @@ function approval(v) {
   const verb = {
     write: v.overwrite ? "覆盖已有文件（旧内容将丢失）" : "创建文件",
     remember: "追加记忆",
-    artifact: "保存产物到本次会话与工作台",
+    artifact: "保存到本次对话和产物库",
     shell: "运行命令",
     fetch: "访问网页",
     search: "向 Bing 发送查询",
@@ -209,7 +543,8 @@ function approval(v) {
     browse: /^https:\/\/www\.bing\.com\//i.test(v.args.url)
       ? "打开 Bing（可能跳转 cn.bing.com）并执行同站 GET 操作"
       : "打开网页并执行同站 GET 操作",
-    recall: "读取历史及记忆 · 模型模式会发送检索结果",
+    recall: "向云端发送额外的历史或归档检索结果",
+    watch: "开启网页巡检 · 将定期访问以下地址，有变化时进入收件箱",
     schedule:
       v.args.kind === "agent"
         ? "后台分析 · 每次运行均向当前模型发送任务内容，可能计费"
@@ -219,7 +554,60 @@ function approval(v) {
   const shown = { ...v.args };
   for (const k of ["arguments", "steps"])
     if (shown[k]) shown[k] = JSON.parse(shown[k]);
-  add(box, "pre", JSON.stringify(shown, null, 2));
+  for (const [k, value] of Object.entries(shown)) {
+    const label =
+      {
+        text: "内容",
+        name: "名称",
+        title: "主题",
+        content: "写入内容",
+        body: "正文",
+        url: "网页",
+        command: "命令",
+        query: "查询",
+        endpoint: "目标服务",
+        arguments: "参数",
+        steps: "操作",
+        when: "执行时间",
+        format: "格式",
+        kind: "类型",
+      }[k] || k;
+    if (k === "when" && value.split(" ").length === 5) {
+      const schedule = describeCron(value);
+      add(box, "p", "重复执行 · " + schedule);
+      if (schedule === "自定义重复计划") add(box, "pre", value);
+      continue;
+    }
+    const field = add(box, "div", "", "approvalDetail");
+    add(field, "small", { selector: "检查区域", path: "目标文件" }[k] || label);
+    if (["selector", "steps", "arguments", "path"].includes(k)) {
+      const extra = add(field, "details", "");
+      add(
+        extra,
+        "summary",
+        k === "selector"
+          ? value === "body"
+            ? "整个页面"
+            : "指定区域"
+          : "核对完整内容",
+      );
+      add(
+        extra,
+        "pre",
+        typeof value === "object" ? JSON.stringify(value, null, 2) : value,
+      );
+      continue;
+    }
+    add(
+      field,
+      "pre",
+      typeof value === "object"
+        ? JSON.stringify(value, null, 2)
+        : k === "name" && v.tool === "remember"
+          ? { "USER.md": "用户档案", "MEMORY.md": "长期记忆" }[value] || value
+          : value,
+    );
+  }
   for (const accept of [false, true])
     add(
       box,
@@ -237,15 +625,58 @@ function busy(on) {
     provider.disabled =
     $("#config").disabled =
       on;
-  $("#send").textContent = on ? "■" : "↑";
+  for (const el of [$("#chatLook"), $("#new"), provider, $("#config")])
+    el.title = on ? "请等待当前回答结束，或停止生成" : "";
+  $("#send").replaceChildren(lineIcon(on ? "stop" : "send"));
   $("#send").ariaLabel = on ? "停止生成" : "发送";
-  input.required = !on;
+  input.required = !on && !pendingFiles.length;
+  $("#attach").disabled = on;
+  $("#attach").title = on ? "请等待当前回答结束" : "添加图片、文件或视频";
   list();
 }
 input.onkeydown = (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    if (!controller) $("#chat").requestSubmit();
+    if (!controller && (input.value.trim() || pendingFiles.length))
+      $("#chat").requestSubmit();
+  }
+};
+input.oninput = syncRequired;
+$("#attach").onclick = () => $("#attachInput").click();
+$("#attachInput").onchange = async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  if (pendingFiles.length + files.length > 8) {
+    warn(Error("每条消息最多添加 8 个附件"));
+  }
+  const button = $("#attach");
+  button.disabled = true;
+  button.ariaBusy = "true";
+  try {
+    for (const file of files) {
+      if (pendingFiles.length >= 8) break;
+      const form = new FormData();
+      form.append("file", file);
+      form.append("sid", String(sid || 0));
+      const res = await fetch("/api/attachments", {
+        method: "POST",
+        headers: { "X-Linger": "1" },
+        body: form,
+      });
+      if (!res.ok)
+        throw Error(
+          friendlyError((await res.json().catch(() => ({}))).detail),
+        );
+      pendingFiles.push(await res.json());
+    }
+  } catch (err) {
+    warn(err);
+  } finally {
+    button.disabled = false;
+    button.ariaBusy = "false";
+    renderTray();
+    syncRequired();
   }
 };
 $("#chat").onsubmit = async (e) => {
@@ -265,8 +696,8 @@ function attachResume(el, m) {
     el,
     "继续生成",
     () => {
-      if (controller) return;
-      if (provider.value === "offline") {
+      if (controller) return warn(Error("正在生成，请等待当前回复结束"));
+      if (providerKind() === "offline") {
         warn(Error("请先选择用于续写的模型"));
         return;
       }
@@ -276,16 +707,29 @@ function attachResume(el, m) {
         )
       )
         return sendChat("续写", m);
+      $("#progress").textContent = "已取消续写";
     },
     true,
   );
 }
 async function sendChat(text, resume = null) {
-  if (!text || controller) return;
+  if ((!text && !pendingFiles.length) || controller) return;
+  if (resume && !text) return;
   portrait.dismiss();
-  let failed = false,
+  let declined = false,
+    failed = false,
     accepted = false;
+  for (const item of log.querySelectorAll(".decisionCard .ideaActions")) {
+    item.inert = true;
+    for (const el of item.querySelectorAll("button,input")) {
+      el.disabled = true;
+      el.title = "这轮选择已结束";
+    }
+    if (item.nextElementSibling)
+      item.nextElementSibling.textContent = "这轮选择已结束";
+  }
   if (!resume) liveActor.message(text);
+  const sentAttachments = resume ? [] : [...pendingFiles];
   controller = new AbortController();
   busy(true);
   window.dispatchEvent(new CustomEvent("linger-state", { detail: "warming" }));
@@ -296,16 +740,24 @@ async function sendChat(text, resume = null) {
     phase = "连接中";
   function progress() {
     const seconds = Math.floor((performance.now() - started) / 1000);
-    $("#status").textContent =
+    const progressBox = $("#progress");
+    progressBox.replaceChildren();
+    add(
+      progressBox,
+      "span",
       phase === "思考中" || phase === "连接中"
         ? `${received ? "已接收 " + received + " 字" : "等待回复"} · ${seconds} 秒`
-        : phase;
+        : phase,
+    );
+    add(progressBox, "progress", "").ariaLabel = "任务进行中";
+    action(progressBox, "取消任务", () => controller?.abort());
   }
   progress();
   const timer = setInterval(progress, 1000);
   let reply,
     buf = "",
     finished = false;
+  const answerSource = providerSource(provider.value);
   try {
     const res = await api(
       "chat",
@@ -313,8 +765,10 @@ async function sendChat(text, resume = null) {
         sid,
         text,
         provider: provider.value,
+        simulate,
         resume: resume?.id,
         length: resume ? Array.from(resume.content).length : 0,
+        attachments: sentAttachments.map((a) => a.id),
       },
       true,
     );
@@ -328,12 +782,25 @@ async function sendChat(text, resume = null) {
         const { kind, value: v } = JSON.parse(line);
         if (kind === "sid") {
           sid = v;
+          localStorage.setItem("linger.last", String(sid));
+          localStorage.setItem(`linger.provider.${sid}`, provider.value);
+          if (!data.sessions.some((s) => s.id === sid)) {
+            data.sessions.unshift({
+              id: sid,
+              title: Array.from(text).slice(0, 28).join(""),
+              automatic: true,
+            });
+            list();
+          }
           accepted = true;
           if (!resume) {
             log
               .querySelectorAll(".partial .primary")
               .forEach((b) => b.remove());
-            message("user", text);
+            userMessage(text, sentAttachments);
+            pendingFiles.length = 0;
+            renderTray();
+            syncRequired();
           }
         } else if (kind === "state") {
           phase = v;
@@ -349,20 +816,30 @@ async function sendChat(text, resume = null) {
             );
           progress();
           finished = v === "空闲";
+        } else if (kind === "preamble") {
+          reply?.preamble();
+          reply = null;
         } else if (kind === "weekend") {
           reply?.finish();
           reply = null;
           weekendActions(log, v, sid);
           scroll();
+        } else if (kind === "decision") {
+          reply?.finish();
+          reply = null;
+          decisionCard(v);
+        } else if (kind === "mid") {
+          reply?.setMid(v);
         } else if (kind === "approval") approval(v);
         else if (kind === "close") approval(null);
         else if (kind === "text") {
           received += v.length;
           portrait.pulse(v.length);
-          reply ??= streamReply();
+          reply ??= streamReply(answerSource);
           reply.append(v);
         } else {
           if (kind === "error") failed = true;
+          if (kind === "notice") declined = true;
           reply?.finish(kind === "error");
           reply = null;
           message(kind, v);
@@ -379,12 +856,14 @@ async function sendChat(text, resume = null) {
     controller = null;
     approval(null);
     busy(false);
-    $("#status").textContent = "空闲";
+    $("#progress").textContent = "";
     window.dispatchEvent(
-      new CustomEvent("linger-state", { detail: failed ? "error" : "done" }),
+      new CustomEvent("linger-state", {
+        detail: declined ? "idle" : failed ? "error" : "done",
+      }),
     );
     const session = sid;
-    await refresh();
+    await Promise.all([refresh(), showContext()]);
     if (accepted && (resume || failed) && sid === session && !controller) {
       const rows = await api("history/" + sid);
       if (sid !== session || controller) return;
@@ -399,34 +878,61 @@ async function sendChat(text, resume = null) {
     }
   }
 }
-function modal(title) {
+function modal(title, page) {
+  workspace.prepare(title, page);
   $("#hide").click();
   $("dialog .title h2").textContent = title;
   panel.replaceChildren();
   $("#warning").textContent = "";
   dialog.showModal();
 }
-$("#close").onclick = () => dialog.close();
-dialog.onclose = () => panel.replaceChildren();
+$("#close").onclick = () => {
+  dialog.close();
+  workspace.closed();
+};
+dialog.onclose = () => {
+  if (!dialog.open) {
+    panel.replaceChildren();
+    workspace.closed();
+  }
+};
 $("#audit").onclick = async () => {
   modal("操作记录");
+  const marker = add(panel, "p", "正在读取操作记录…");
   const rows = await api("audit");
+  if (!marker.isConnected) return;
+  marker.remove();
   if (!rows.length) add(panel, "p", "暂无操作记录");
   for (const r of rows) {
-    const el = add(panel, "div", r.action + " · " + r.result, "row");
-    add(el, "small", r.time + (r.sid ? "　会话 #" + r.sid : ""));
+    const el = add(panel, "div", "", "row auditRow");
+    add(el, "strong", readableStep(r.action));
+    add(el, "span", readableStep(r.result));
+    add(
+      el,
+      "small",
+      r.time +
+        (r.sid
+          ? " · " +
+            (data.sessions.find((s) => s.id === r.sid)?.title || "关联对话")
+          : ""),
+    );
   }
 };
 $("#memory").onclick = () => openNotes();
 async function openNotes(name = "USER.md") {
-  const notes = await api("notes");
   modal("记忆手册");
   const select = add(panel, "select", "");
+  const notes = await api("notes");
+  if (!select.isConnected) return;
   select.ariaLabel = "记忆文件";
   for (const key of Object.keys(notes)) {
     const label =
       { "USER.md": "用户档案", "MEMORY.md": "长期记忆" }[key] || "日记";
-    add(select, "option", label + " · " + key).value = key;
+    add(
+      select,
+      "option",
+      label === "日记" ? label + " · " + key.slice(0, 10) : label,
+    ).value = key;
   }
   select.value = name;
   const hint = add(panel, "p", "");
@@ -438,7 +944,7 @@ async function openNotes(name = "USER.md") {
       select.value === "MEMORY.md"
         ? "这里已是长期记忆，直接保存即可，无需再次整理。"
         : (select.value === "USER.md"
-            ? "点击工作台的「立即整理」可提取本档案中的标记行。"
+            ? "在设置的「整理记忆」中点击「立即整理」可提取本档案中的标记行。"
             : "手动或定期整理会提取本日记中的标记行。") +
           "每条单独一行，例如「长期：学习人工智能 Agent 技术」。";
     draft = notes[select.value];
@@ -452,21 +958,76 @@ async function openNotes(name = "USER.md") {
       original: draft,
     });
     dialog.close();
+    daily.sync();
   };
 }
-$("#config").onclick = () => {
-  modal("模型设置");
+$("#config").onclick = () => openModels(false);
+function openModels(advanced) {
+  modal(
+    advanced ? "服务地址与连接测试" : "模型与密钥",
+    advanced ? "settings/technical" : "settings/models",
+  );
   panel.append($("#settings").content.cloneNode(true));
+  action(panel, "生图设置 · Cloudflare / Muse", () =>
+    chatLook.settings(advanced ? "technical" : "models"),
+  );
   const f = $("article form"),
     p = f.elements.provider;
   p.value = provider.value === "openai" ? "openai" : "ollama";
+  const probe = $("#probe"),
+    report = $("#probeResult"),
+    toggle = $("#simulate");
+  toggle.parentElement.hidden = !advanced && !simulate;
+  const forget = f.elements.forget;
+  const warning = add(
+    f,
+    "p",
+    "删除后，所有使用此服务的对话都需要重新填写密钥才能调用。保存前还会再次确认。",
+    "keyWarning",
+  );
+  warning.role = "alert";
+  warning.hidden = true;
+  forget.parentElement.after(warning);
+  forget.onchange = () => {
+    warning.hidden = !forget.checked;
+  };
+  toggle.checked = simulate;
+  toggle.onchange = () => {
+    simulate = toggle.checked;
+    mode();
+    report.textContent = simulate
+      ? "已模拟断开，未修改配置"
+      : "已关闭模拟，可测试连接或重试对话";
+  };
+  probe.onclick = async () => {
+    probe.disabled = p.disabled = toggle.disabled = true;
+    report.textContent = "正在测试已保存的配置…";
+    try {
+      report.textContent = (
+        await api("probe", { provider: p.value, simulate })
+      ).message;
+    } catch (e) {
+      report.textContent = friendlyError(e.message);
+    } finally {
+      probe.disabled = p.disabled = toggle.disabled = false;
+    }
+  };
   p.onchange = () => {
+    report.textContent = "";
     const c = data.settings.find((x) => x.provider === p.value);
     f.elements.model.value = c.model;
     f.elements.base_url.value = c.base_url || "";
     f.elements.base_url.required = p.value === "openai";
+    const address = f.elements.base_url.closest("details");
+    address.hidden = !advanced;
+    address.open = advanced;
+    if (!advanced && !c.base_url && p.value === "openai") {
+      address.hidden = false;
+      address.open = true;
+    }
     f.elements.key.value = "";
     f.elements.forget.checked = false;
+    warning.hidden = true;
     $("#cloud").hidden = p.value !== "openai";
     $("#fingerprint").textContent = c.fingerprint
       ? "已保存 ••••　SHA-256 " + c.fingerprint
@@ -474,11 +1035,23 @@ $("#config").onclick = () => {
     $("#address").textContent =
       p.value === "ollama"
         ? "本机需运行 Ollama，模型须支持工具调用。"
-        : "请填写可信服务商提供的地址（通常含 /v1）。切换地址需重新输入密钥。";
+        : "可在高级设置更改服务地址。切换地址需重新输入密钥。";
   };
   p.onchange();
   f.onsubmit = async (e) => {
     e.preventDefault();
+    if (
+      f.elements.forget.checked &&
+      !(await confirmChange(
+        "删除已保存的模型密钥",
+        "删除已保存的模型密钥？所有使用此服务的对话将无法继续调用，需重新填写密钥。此操作无法撤销。",
+        "确认删除",
+      ))
+    ) {
+      f.elements.forget.checked = false;
+      warning.hidden = true;
+      return;
+    }
     const key = f.elements.forget.checked ? "" : f.elements.key.value || null;
     data.settings = await api("config", {
       provider: p.value,
@@ -492,10 +1065,160 @@ $("#config").onclick = () => {
     dialog.close();
     await refresh();
   };
-};
-refresh().then(() => {
-  provider.value = ["ollama", "openai"].includes(localStorage.provider)
-    ? localStorage.provider
-    : "offline";
-  mode();
+  profileManager(panel);
+}
+function profileManager(panel) {
+  const section = add(panel, "section", "", "modelManager");
+  add(section, "h3", "多模型配置");
+  add(
+    section,
+    "p",
+    "可添加多个 OpenAI 兼容接口或本机 Ollama 模型，在对话顶部随时切换。切换模型不会清空当前会话，历史与记忆继续保留；图片识别仅 OpenAI 兼容模型且仅最新一条消息。密钥仅保存在本机加密存储中。",
+  );
+  const form = add(section, "form", "", "profileForm");
+  const name = field(form, "配置名称", "profileName", "", "text");
+  name.maxLength = 40;
+  field(form, "服务类型", "profileKind", "openai", [
+    ["openai", "OpenAI 兼容"],
+    ["ollama", "本机 Ollama"],
+  ]);
+  const model = field(form, "模型名称", "profileModel", "", "text");
+  model.maxLength = 100;
+  const base = field(
+    form,
+    "Base URL",
+    "profileBase",
+    "https://api.openai.com/v1",
+    "url",
+    false,
+  );
+  const key = field(form, "服务密钥", "profileKey", "", "password", false);
+  key.autocomplete = "new-password";
+  key.placeholder = "留空保留原密钥";
+  const report = add(form, "p", "", "profileReport");
+  report.role = "status";
+  let editing = null;
+  const actions = add(form, "div", "", "profileActions");
+  const submitBtn = action(actions, "添加模型", () => form.requestSubmit(), false);
+  submitBtn.type = "submit";
+  submitBtn.classList.remove("primary");
+  const reset = action(actions, "重置", () => fill(null));
+  reset.hidden = true;
+  function fill(profile) {
+    editing = profile ? profile.id : null;
+    form.elements.profileName.value = profile?.name || "";
+    form.elements.profileKind.value = profile?.kind || "openai";
+    form.elements.profileModel.value = profile?.model || "";
+    form.elements.profileBase.value =
+      profile?.kind === "ollama"
+        ? ""
+        : profile?.base_url || "https://api.openai.com/v1";
+    form.elements.profileKey.value = "";
+    form.elements.profileKey.placeholder = profile?.kind === "ollama"
+      ? "本机模型无需密钥"
+      : profile?.has_key
+        ? "留空保留原密钥"
+        : "请输入服务密钥";
+    syncKind();
+    submitBtn.textContent = editing ? "保存修改" : "添加模型";
+    reset.hidden = !editing;
+    report.textContent = "";
+  }
+  function syncKind() {
+    const kind = form.elements.profileKind.value;
+    form.elements.profileBase.required = kind === "openai";
+    form.elements.profileBase.closest("label").hidden = kind !== "openai";
+    form.elements.profileKey.closest("label").hidden = kind !== "openai";
+  }
+  form.elements.profileKind.onchange = syncKind;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const kind = form.elements.profileKind.value;
+    const body = {
+      id: editing || undefined,
+      name: form.elements.profileName.value.trim(),
+      kind,
+      model: form.elements.profileModel.value.trim(),
+      base_url:
+        kind === "openai" ? form.elements.profileBase.value.trim() : undefined,
+      key:
+        kind === "openai" && form.elements.profileKey.value
+          ? form.elements.profileKey.value
+          : kind === "openai"
+            ? null
+            : "",
+    };
+    submitBtn.disabled = true;
+    try {
+      const result = await api("models", body);
+      data.profiles = result.profiles;
+      await refresh();
+      fill(null);
+      draw();
+      report.textContent = "已保存";
+    } catch (err) {
+      report.textContent = friendlyError(err.message);
+    } finally {
+      submitBtn.disabled = false;
+    }
+  };
+  const list = add(section, "div", "", "profileList");
+  function draw() {
+    list.replaceChildren();
+    if (!data.profiles?.length) {
+      add(list, "p", "尚未添加自定义模型", "emptyState");
+      return;
+    }
+    for (const profile of data.profiles) {
+      const card = add(list, "div", "", "profileCard");
+      const head = add(card, "div", "", "profileHead");
+      add(head, "strong", profile.name);
+      add(card, "small", `${profile.kind === "openai" ? "OpenAI 兼容" : "本机 Ollama"} · ${profile.model}`);
+      if (profile.kind === "openai")
+        add(
+          card,
+          "small",
+          profile.base_url +
+            (profile.fingerprint ? ` · 密钥 SHA-256 ${profile.fingerprint}` : " · 未保存密钥"),
+        );
+      const bar = add(card, "div", "", "ideaActions");
+      const inUse = provider.value === `profile:${profile.id}`;
+      action(bar, inUse ? "正在使用" : "切换使用", () => {
+        provider.value = `profile:${profile.id}`;
+        mode();
+        dialog.close();
+      }).disabled = inUse;
+      action(bar, "编辑", () => {
+        fill(profile);
+        form.elements.profileName.focus();
+      });
+      const remove = action(bar, "删除", async () => {
+        if (!confirm(`删除模型配置「${profile.name}」？正在使用该配置的对话将需要重新选择模型。`))
+          return;
+        const inUse = provider.value === `profile:${profile.id}`;
+        try {
+          data.profiles = await api(`models/${profile.id}/delete`, {});
+          await refresh();
+          if (editing === profile.id) fill(null);
+          draw();
+          if (inUse)
+            report.textContent =
+              "该配置正在使用，已切换为离线模式，请重新选择模型";
+        } catch (err) {
+          report.textContent = friendlyError(err.message);
+        }
+      });
+      remove.classList.add("danger");
+    }
+  }
+  fill(null);
+  draw();
+}
+window.addEventListener("DOMContentLoaded", async () => {
+  await refresh();
+  const id = Number(localStorage.getItem("linger.last"));
+  await openSession(
+    data.sessions.some((s) => s.id === id && !s.archived) ? id : 0,
+  );
+  workspace.start();
 });

@@ -7,11 +7,21 @@ const grants = {
   send: "Gmail · 发送邮件",
 };
 async function extensions(tab = "技能", notice = "", draftSkill = null) {
-  modal("扩展与安全");
+  const separate = ["数据安全检查", "加密备份与恢复"].includes(tab);
+  modal(
+    separate ? tab : "扩展与连接",
+    {
+      加密备份与恢复: "settings/backup",
+      数据安全检查: "settings/migration",
+      私聊渠道: "settings/channels",
+      "Google 服务": "settings/google",
+    }[tab] || "settings/extensions",
+  );
   dialog.scrollTop = 0;
   const wrap = add(panel, "div", "", "studio extensions"),
     bar = add(wrap, "div", "", "switches");
-  for (const label of ["技能", "私聊渠道", "Google 服务", "安全与迁移"])
+  bar.hidden = separate;
+  for (const label of ["技能", "私聊渠道", "Google 服务"])
     action(bar, label, () => extensions(label), label === tab);
   if (notice)
     add(wrap, "div", notice, "reviewReport").setAttribute("role", "status");
@@ -136,13 +146,13 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
       const box = card(
         left,
         providers[key],
-        paired ? "已配对 · " + paired.peer : linked ? "等待配对" : "未连接",
+        paired ? "已配对 · 手动同步后可拟稿" : linked ? "等待配对" : "未连接",
       );
       if (!linked) {
         const form = add(box, "form", "");
         field(
           form,
-          key === "telegram" ? "BotFather 机器人令牌" : "Bot User OAuth Token",
+          key === "telegram" ? "BotFather 机器人令牌" : "机器人访问密钥",
           "token",
           "",
           "password",
@@ -160,8 +170,14 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
         });
       } else jump(box, paired.sid);
       action(box, "同步私聊", () => save(base + "sync", {}), true);
-      action(box, "断开", () => {
-        if (confirm("清除本机机器人授权与配对？已收消息仍保留。"))
+      action(box, "断开", async () => {
+        if (
+          await confirmChange(
+            "断开机器人连接",
+            "清除本机机器人授权与配对，已收消息仍保留。",
+            "确认断开",
+          )
+        )
           return save(base + "config", { token: "" }, "已断开");
       });
     }
@@ -213,7 +229,7 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
       "使用桌面应用的 OAuth 客户端。仅勾选需要的权限。重新授权会替换本机连接。",
     );
     const f = add(left, "form", "");
-    field(f, "客户端 ID", "client");
+    field(f, "应用编号", "client");
     field(f, "客户端密钥", "secret", "", "password").autocomplete =
       "new-password";
     for (const [k, title] of Object.entries(grants)) {
@@ -229,17 +245,28 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
       if (!scopes.length) throw Error("请选择权限");
       const link = await api("google/start", { ...v, scopes });
       f.elements.secret.value = "";
-      const a = add(f, "a", "前往 Google 确认授权 ↗");
+      const a = add(f, "a", "前往 Google 确认授权");
       a.href = link;
       a.target = "_blank";
       a.rel = "noreferrer";
     });
     action(left, "刷新连接状态", () => extensions(tab));
     if (state.scopes.length)
-      action(left, "断开本机授权", () => {
-        if (confirm("清除本机授权？如需撤销云端授权，请在 Google 账号中操作。"))
+      action(left, "断开本机授权", async () => {
+        if (
+          await confirmChange(
+            "断开本机授权",
+            "本机授权将被清除。如需撤销云端授权，请在 Google 账号中操作。",
+            "确认断开",
+          )
+        )
           return save("google/disconnect", {}, "已断开");
       });
+    add(
+      right,
+      "p",
+      "仅支持在此页手动查询或确认发送，当前没有向对话模型开放 Google 工具。",
+    );
     add(right, "h3", state.scopes.length ? "已授权服务" : "尚未连接");
     add(
       right,
@@ -290,6 +317,13 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
       },
       true,
     );
+    if (tab === "数据安全检查") {
+      right.remove();
+      root.classList.add("singleColumn");
+      return;
+    }
+    left.remove();
+    root.classList.add("singleColumn");
     add(right, "h3", "加密备份与恢复");
     add(
       right,

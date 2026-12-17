@@ -56,7 +56,11 @@ class Reservation:
             (run,),
         ).fetchone()
         per_task = limits["per_task"]
-        self.rate = limits["rate"] / 1_000_000 if provider == "openai" else 0
+        self.rate = (
+            limits["rate"] / 1_000_000
+            if store.provider_kind(provider) == "openai"
+            else 0
+        )
         self.tokens = (
             len(json.dumps(body, ensure_ascii=False).encode()) + body["max_tokens"]
         )

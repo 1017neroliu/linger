@@ -1,0 +1,362 @@
+#inbox,
+#library,
+#studio {
+  text-align: left;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+#inboxCount:not(:empty) {
+  background: var(--accent);
+  color: var(--on-primary, #082330);
+  border-radius: 16px;
+  padding: 0 9px;
+  font-size: 13px;
+}
+.sessionTools,
+.sessionItem,
+.feedHead,
+.ideaActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sessionTools {
+  margin: 12px 0 6px;
+}
+.sessionTools input {
+  min-width: 0;
+  flex: 1;
+  background: var(--paper);
+  border-radius: 8px;
+  padding: 7px;
+  font-size: 13px;
+}
+.sessionTools button,
+#cleanTests {
+  font-size: 12px;
+  padding: 6px;
+  color: var(--muted);
+}
+.sessionItem button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.sessionItem button + button {
+  width: 30px;
+  padding: 5px;
+  text-align: center;
+}
+body aside {
+  overflow: auto;
+}
+body nav {
+  min-height: 90px;
+}
+body .brand {
+  padding-bottom: 14px;
+}
+body #intro {
+  width: min(100%, 780px);
+  padding: 14px 0;
+  text-align: left;
+}
+body #intro h1 {
+  font-size: clamp(23px, 2.25vw, 36px);
+  margin-top: 18px;
+}
+body #intro .reactor {
+  display: none !important;
+}
+body #examples {
+  display: block;
+  margin: 20px 0 0;
+  text-align: left;
+}
+body #examples .feedHead button,
+body #examples .ideaActions button,
+#today button,
+.entry button,
+.feedHead button,
+.ideaActions button {
+  font-size: 13px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.feedHead {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.feedHead strong {
+  margin-right: auto;
+}
+.ideaStream {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+.idea,
+.entry,
+.decisionCard {
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--panel);
+  padding: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.idea {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.idea strong {
+  font-size: 16px;
+}
+.idea p,
+.entry p,
+#today p {
+  margin: 0 0 5px;
+}
+.idea summary,
+.feedHead button,
+.entryTitle,
+#today > button {
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+}
+.idea small,
+.idea summary,
+.entry small,
+.decisionCard small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.idea small:first-child {
+  color: var(--accent);
+}
+.ideaActions {
+  margin-top: auto;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ideaActions button,
+.decisionCard label {
+  background: var(--paper);
+  border: 1px solid var(--edge);
+}
+body #examples .ideaActions .primary,
+.ideaActions .primary {
+  background: var(--accent);
+  color: var(--on-primary, #001926);
+}
+#today {
+  text-align: left;
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+  margin: 12px 0;
+}
+#today > button {
+  display: block;
+  width: 100%;
+  padding: 6px 0;
+}
+#today p,
+#today strong {
+  font-size: 13px;
+}
+#today .compact {
+  padding: 10px;
+  background: var(--paper);
+  margin-top: 10px;
+}
+#today .ideaActions button {
+  font-size: 12px;
+  padding: 5px;
+}
+#inboxView,
+#sideDraft {
+  width: min(460px, 40vw);
+  padding: 18px;
+  overflow: auto;
+  background: var(--panel);
+  border-left: 1px solid var(--edge);
+  overflow-wrap: anywhere;
+}
+#inboxView {
+  position: fixed;
+  right: 0;
+  top: 0;
+  height: 100dvh;
+  z-index: 60;
+  box-shadow: -12px 0 40px #0003;
+}
+#inboxView .feedHead,
+#sideDraft .feedHead {
+  position: sticky;
+  top: -18px;
+  padding: 14px 0;
+  background: var(--panel);
+  z-index: 2;
+}
+.entry {
+  margin: 8px 0;
+}
+.entry.unread {
+  border-left: 3px solid var(--accent);
+}
+.entry button.entryTitle {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-weight: 600;
+  padding-left: 0;
+  font-size: 15px;
+}
+.entryTitle:disabled {
+  opacity: 1;
+  cursor: auto;
+}
+.entryBody {
+  max-height: 52vh;
+  overflow: auto;
+}
+.diagram {
+  border: none;
+  width: 100%;
+  height: 320px;
+}
+.katex-display {
+  overflow: auto;
+}
+body:has(#sideDraft:not([hidden])) #rail {
+  display: none;
+}
+body:has(#sideDraft:not([hidden])) #orb {
+  display: none;
+}
+#progress progress {
+  width: 64px;
+  margin: 0 10px;
+  accent-color: var(--accent);
+}
+#progress button {
+  padding: 3px 6px;
+  color: var(--accent);
+}
+.approvalDetail {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.approvalDetail small {
+  min-width: 70px;
+}
+.impact {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.decisionCard .ideaActions {
+  margin: 12px 0;
+}
+.decisionCard label {
+  border-radius: 9px;
+  padding: 5px 9px;
+}
+.decisionCard .ideaActions[inert] {
+  opacity: 0.55;
+}
+.decisionCard input {
+  accent-color: var(--accent);
+}
+@media (max-width: 940px) {
+  #inboxView {
+    width: min(100vw, 460px);
+  }
+  #sideDraft {
+    position: fixed;
+    inset: 0 0 auto;
+    width: 100%;
+    height: 44dvh;
+    z-index: 40;
+  }
+  body:has(#sideDraft:not([hidden])) main {
+    margin-top: 44dvh;
+  }
+}
+body #examples {
+  width: 100%;
+  max-width: 100%;
+}
+body #examples button:before {
+  display: none !important;
+}
+.sourceList {
+  margin: 18px 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--edge);
+  text-align: left;
+}
+.lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--edge);
+  padding: 11px 0;
+}
+.lead small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.lead span {
+  min-width: 120px;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+body #examples .lead button {
+  font-size: 12px;
+  padding: 4px 8px;
+  background: transparent;
+}
+#intro .ideaActions button,
+#today .ideaActions button {
+  min-width: 0;
+  width: auto;
+}
+.decisionCard [inert] + small {
+  display: none;
+}
+#approval .approvalDetail pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-width: 0;
+}
+.archiveChoices,
+.dailyText {
+  max-height: 32vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.archiveChoices label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px;
+}
+.archiveChoices input[type="checkbox"] {
+  width: auto;
+}
+.dailyText {
+  padding: 12px;
+  background: var(--paper);
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.dailyText p {
+  margin: 5px 0;
+}

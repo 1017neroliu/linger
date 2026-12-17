@@ -160,6 +160,15 @@ const photoRig = (() => {
       draw();
     };
     async function commit(value) {
+      if (
+        !value &&
+        !(await confirmChange(
+          "恢复自动定位",
+          "已保存的手动标记将被清除，需重新标记。",
+          "确认重置",
+        ))
+      )
+        return;
       await api("rig/" + id, value || { reset: true });
       dialog.close();
       applyIdentity(await api("profile"));

@@ -41,4 +41,4 @@ def test_ranks_and_upgrade(tmp_path):
     assert store.rows("SELECT baseline FROM watches")[0]["baseline"] == text
     finish_watch(store, job, text.replace("第一条", "新条目"))
     assert store.rows("SELECT previous FROM watch_layout")[0]["previous"] == text
-    assert len(store.rows("SELECT * FROM messages")) == 1
+    assert len(store.rows("SELECT * FROM activity_items")) == 1

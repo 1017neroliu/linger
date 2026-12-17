@@ -99,7 +99,10 @@ def test_goal_ideas_and_versions(tmp_path, monkeypatch):
         await wait(edit["id"])
         assert [v["body"] for v in await get(path)] == ["第二版", "第一步交付"]
         assert (await c.get(path + "/export/2")).text == "第二版"
-        assert "第二版" in (await get("history/" + str(plan["sid"])))[-1]["content"]
+        assert "第二版" in (await get("deliveries?after=0"))[-1]["content"]
+        assert all(
+            m["role"] != "delivery" for m in await get("history/" + str(plan["sid"]))
+        )
         assert (
             await c.post(path, json={"revision": 1, "body": "覆盖"})
         ).status_code == 400
@@ -244,11 +247,16 @@ def test_artifact_approval_and_expiry(tmp_path, monkeypatch):
     async def fake(store, provider, messages, allow):
         assert "早餐" not in messages[0]["content"]
         if allow:
-            yield "call", dict(
-                id="artifact",
-                function=dict(
-                    name="artifact",
-                    arguments=json.dumps(dict(title="标题", body="正文", format="md")),
+            yield (
+                "call",
+                dict(
+                    id="artifact",
+                    function=dict(
+                        name="artifact",
+                        arguments=json.dumps(
+                            dict(title="标题", body="正文", format="md")
+                        ),
+                    ),
                 ),
             )
         else:

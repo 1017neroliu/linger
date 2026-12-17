@@ -51,20 +51,27 @@ def test_look_restore(tmp_path):
         await post("profile", name="小叶", address="朋友", tone="轻松", followups=False)
         await post("profile/skip")
         assert (await get("profile"))["profile"]["welcomed"]
-        first = (await post("profile/look", expected="", picture=picture()))["profile"][
+        pic = picture()
+        costume = pic.pop("costume")
+        first = (await post("profile/look", expected="", picture=pic))["profile"][
             "avatar"
         ]
         assert (
-            await c.post("profile/look", json=dict(expected="", picture=picture()))
+            await c.post("profile/look", json=dict(expected="", picture=pic))
         ).status_code == 409
+        import json
+
+        (src / "workspace" / "avatars" / (first + ".json")).write_text(
+            json.dumps(costume)
+        )
         invalid = picture()
         invalid["costume"]["cloth"] = "invalid"
         assert (
             await c.post("profile/look", json=dict(expected=first, picture=invalid))
         ).status_code == 422
-        second = (await post("profile/look", expected=first, picture=picture()))[
-            "profile"
-        ]["avatar"]
+        second = (await post("profile/look", expected=first, picture=pic))["profile"][
+            "avatar"
+        ]
         result = await post("profile/look", expected=second)
         p = result["profile"]
         assert (
@@ -135,24 +142,17 @@ def test_websocket_presence(tmp_path):
             )
 
 
-def test_stage_preferences(tmp_path):
+def test_reject_retired_writes(tmp_path):
     async def check(c, get, post, wait):
-        p = (await get("profile"))["profile"]
-        assert p["stage"]["reply"] == "desk"
-        edit = dict(
-            expected="",
-            revision=0,
-            stage=dict(idle="stand", color="jade", pace="soft", reply="keys"),
-        )
-        assert (
-            await c.post("profile/look", json={**edit, "stage": {"color": "bad"}})
-        ).status_code == 422
-        updated = (await post("profile/look", **edit))["profile"]
-        assert updated["stage"] == edit["stage"]
-        assert updated["previous"] == "" and updated["look_revision"] == 1
-        assert (await c.post("profile/look", json=edit)).status_code == 409
-        restored = (await post("profile/look", expected="", revision=1))["profile"]
-        assert restored["stage"] == p["stage"] and restored["look_revision"] == 2
-        assert not (await get("profile"))["pictures"]
+        for obsolete in [
+            {"stage": {"color": "jade"}},
+            {"character": {"version": "svg-1"}},
+        ]:
+            assert (
+                await c.post(
+                    "profile/look", json=dict(expected="", revision=0, **obsolete)
+                )
+            ).status_code == 422
+        assert (await get("profile"))["profile"]["avatar"] == ""
 
     asyncio.run(scenario(tmp_path, check))

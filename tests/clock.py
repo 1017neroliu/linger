@@ -17,7 +17,7 @@ async def check(root):
     task = asyncio.create_task(jobs.serve())
     while time.time() - start < 124:
         await asyncio.sleep(0.5)
-        for r in store.rows("SELECT id,content FROM messages WHERE role='delivery'"):
+        for r in store.rows("SELECT id,content FROM activity_items"):
             print(round(time.time() - start, 2), r["content"], flush=True)
             store.db.execute("UPDATE messages SET role='seen' WHERE id=?", (r["id"],))
     await jobs.cancel(cron["id"])

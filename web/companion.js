@@ -21,8 +21,8 @@ function setMood(state, tool = "") {
   clearTimeout(resetTimer);
   clearTimeout(idleTimer);
   button.dataset.state = state;
-  if (!controller) $("#status").textContent = states[state];
-  button.title = states[state] + " · 设置形象与查看运行状态";
+
+  button.title = $("#activity").textContent + " · 设置形象与查看运行状态";
   if (["error", "done", "notifying"].includes(state))
     resetTimer = setTimeout(
       () => portrait.settle(),
@@ -48,7 +48,7 @@ function applyIdentity(info) {
   $("#brandName").textContent = p.name;
   document.title = p.name + " · Linger";
   $("h1").textContent =
-    `你好${p.address ? "，" + p.address : ""}，我是${p.name}`;
+    `${new Date().getHours() < 12 ? "早上好" : new Date().getHours() < 18 ? "下午好" : "晚上好"}${p.address ? "，" + p.address : ""}，我是${p.name}`;
   document.body.classList.toggle("still", !p.animate || p.reduced);
   $(".reactor").classList.toggle("custom", !!p.avatar);
   window.dispatchEvent(new Event("linger-avatar"));
@@ -95,8 +95,11 @@ async function personal(selected) {
   const root = add(panel, "div", "", "studio studioBody personal"),
     left = add(root, "div", ""),
     right = add(root, "div", "");
-  const { profile: p, pictures, costumes } = await api("profile");
+  const latest = await api("profile");
+  const { profile: p, pictures, costumes } = latest;
   if (!root.isConnected) return;
+  if (p.look_revision !== portrait.profile()?.look_revision)
+    applyIdentity(latest);
   add(left, "h3", "称呼与语气");
   const form = add(left, "form", "");
   field(form, "助手名字", "name", p.name).maxLength = 20;
@@ -117,83 +120,90 @@ async function personal(selected) {
     "p",
     "在本机从近 21 天的对话提取一个兴趣、城市和日期，模型模式会发送这些线索与当天相关的周末巡检结果。每天最多一次，不自动联网查询。也可以在记忆手册中写「跟进：我的第一场摄影展」。",
   );
+  action(left, "生图设置 · Cloudflare / Muse", () => chatLook.settings("profile"));
   const preferences = portrait.settings(right, p, pictures);
   let current = selected ?? p.avatar;
-  add(left, "h3", "我的头像");
+  add(left, "h3", "我的头像 · 历史版本");
+  add(left, "small", "首项为 v1.1，其余为素材包和历史形象。选中后保存生效。");
   const choices = add(left, "div", "", "faces");
-  for (const key of ["", ...Object.keys(pictures)]) {
+  for (const key of new Set([
+    "",
+    ...Object.keys(latest.packs),
+    ...Object.keys(costumes).reverse(),
+    ...Object.keys(pictures),
+  ])) {
     const b = action(choices, "", () => {
       current = key;
+      removalState();
       for (const el of choices.children)
         el.setAttribute("aria-pressed", el === b);
     });
-    b.ariaLabel = key ? "切换头像 " + key : "灵儿 v1.1 · 默认形象";
+    b.title = b.ariaLabel =
+      portrait.versionName(key, latest) +
+      (key === p.avatar ? " · 正在使用" : "");
     b.setAttribute("aria-pressed", key === current);
+    add(b, "small", key ? b.title : "默认形象");
     if (!key || costumes[key])
       add(b, "img", "").src = key
         ? costumePack.avatar(costumes[key])
-        : snowPortrait.head;
-    if (!key) b.title = b.ariaLabel;
-    else if (!costumes[key]) {
-      b.textContent = "原图";
-      b.title = "历史原图或背景 · 仅供导出，显示默认角色";
-    }
+        : !p.avatar
+          ? snowPortrait.mainImage()
+          : "/linger-v11/01-idle.png";
+    if (latest.packs[key] || (!costumes[key] && pictures[key]))
+      add(b, "img", "").src =
+        "data:image/png;base64," + (latest.packs[key] || pictures[key]);
   }
-  const upload = field(
-    left,
-    "上传参考图 · 仅取配色",
-    "picture",
-    "",
-    "file",
-    false,
-  );
-  upload.accept = "image/png,image/jpeg,image/webp";
-  action(left, "上传并选中", async () => {
-    if (!upload.files.length) throw Error("请先选择图片");
-    const costume = await costumePack.palette(
-      await resizePicture(upload.files[0]),
-      costumes[current] || costumePack.winterLook(),
-    );
-    const png = await costumePack.png(costume);
-    const key = await api("pictures", { png, costume });
-    costumes[key] = costume;
-    pictures[key] = png;
-    const b = action(choices, "", () => {
-      current = key;
-      for (const el of choices.children)
-        el.setAttribute("aria-pressed", el === b);
-    });
-    b.ariaLabel = "切换头像 " + key;
-    add(b, "img", "").src = costumePack.avatar(costume);
-    b.click();
-    upload.value = "";
-  });
-  action(left, "导出选中头像", () => {
+  action(left, "导出选中头像", async () => {
     if (!current) throw Error("请选择已上传的头像");
+    const png =
+      (latest.packs[current]
+        ? (await api("character/pack/" + current)).frames.idle
+        : null) ||
+      pictures[current] ||
+      (await costumePack.png(costumes[current]));
     downloadFile(
-      new Blob(
-        [Uint8Array.from(atob(pictures[current]), (x) => x.charCodeAt(0))],
-        { type: "image/png" },
-      ),
+      new Blob([Uint8Array.from(atob(png), (x) => x.charCodeAt(0))], {
+        type: "image/png",
+      }),
       "avatar.png",
     );
   });
-  if (Object.keys(costumes).length)
-    action(left, "导出部件配置", () => {
-      if (!costumes[current]) throw Error("请选择组装模式制作的头像");
-      downloadFile(
-        new Blob([JSON.stringify(costumes[current], null, 2)], {
-          type: "application/json",
-        }),
-        "costume.json",
-      );
+  const remove = action(left, "移除头像", async () => {
+    const active = current === p.avatar;
+    const label = portrait.versionName(current, latest);
+    if (
+      !(await confirmChange(
+        "移除头像",
+        `永久移除「${label}」及其姿态图，移除后不可恢复。${active ? "当前正在使用此形象，将同时切换到默认形象。" : ""}`,
+        "确认移除",
+      ))
+    )
+      return;
+    await api(`pictures/${current}/delete`, {
+      revision: p.look_revision,
+      use_default: active,
     });
-  action(left, "移除头像", async () => {
-    if (current && confirm("删除所选头像？")) {
-      await api(`pictures/${current}/delete`, {});
-      await personal();
+    applyIdentity(await api("profile"));
+    portrait.dismiss();
+    await personal();
+    const feedback = $(".removeFeedback");
+    if (feedback) {
+      feedback.textContent = `已移除「${label}」。${active ? "已恢复默认形象。" : ""}`;
+      feedback.scrollIntoView({ block: "nearest" });
     }
   });
+  const feedback = add(left, "p", "", "removeFeedback");
+  feedback.role = "status";
+  function removalState() {
+    remove.disabled = !current || current === p.backdrop;
+    feedback.textContent = !current
+      ? "默认形象不能移除，请先选择一个历史版本。"
+      : current === p.backdrop
+        ? "此图正在用作背景，请先更换背景并保存。"
+        : "";
+    remove.title = feedback.textContent;
+  }
+  removalState();
   const save = submit(form, "保存形象与称呼", async (v) => {
     const payload = {
       ...p,
@@ -212,6 +222,7 @@ async function personal(selected) {
   form.id = "identityForm";
   left.append(save);
   add(right, "h3", "运行状态");
+  add(right, "strong", $("#activity").textContent).id = "profileState";
   const health = add(right, "div", "");
   async function check() {
     try {
@@ -233,7 +244,7 @@ async function personal(selected) {
     }
   }
   action(right, "刷新状态", check);
-  action(right, "打开任务中心", () => $("#jobs").click());
+  action(right, "打开任务中心", tasks);
   add(right, "p", "以下会话有未完成正文。打开最近一次中断的会话可继续生成。");
   await check();
   for (const r of await api("checkpoints"))
@@ -316,7 +327,7 @@ $("#voice").onclick = () => {
       });
     } catch {
       release();
-      if (recorder === r) $("#activity").textContent = "正在听 · 音量不可用";
+      if (recorder === r) $("#progress").textContent = "麦克风音量不可用";
     }
   };
   r.onresult = (e) => {
@@ -328,12 +339,14 @@ $("#voice").onclick = () => {
   r.onend = () => {
     release();
     recorder = null;
+    if ($("#progress").textContent === "麦克风音量不可用")
+      $("#progress").textContent = "";
     portrait.voice("");
-    $("#voice").textContent = "语音输入";
+    iconLabel($("#voice"), "voice", "语音输入");
   };
   r.start();
   recorder = r;
-  $("#voice").textContent = "停止录音";
+  iconLabel($("#voice"), "stop", "停止录音");
 };
 let reading;
 function readAloud(text, button) {
@@ -347,7 +360,7 @@ function readAloud(text, button) {
   reading = null;
   speechSynthesis.cancel();
   if (last) portrait.voice("");
-  if (last) last.textContent = "朗读";
+  if (last) iconLabel(last, "play", "朗读");
   if (button === last) return;
   const voice = speechSynthesis
     .getVoices()
@@ -358,7 +371,7 @@ function readAloud(text, button) {
   )
     return;
   reading = button;
-  button.textContent = "停止朗读";
+  iconLabel(button, "stop", "停止朗读");
   const parts = Array.from(text);
   let index = 0;
   function next() {
@@ -366,7 +379,7 @@ function readAloud(text, button) {
     if (index >= parts.length) {
       reading = null;
       portrait.voice("");
-      button.textContent = "朗读";
+      iconLabel(button, "play", "朗读");
       return;
     }
     const u = new SpeechSynthesisUtterance(
@@ -389,7 +402,7 @@ function readAloud(text, button) {
       if (reading === button) {
         reading = null;
         portrait.voice("");
-        button.textContent = "朗读";
+        iconLabel(button, "play", "朗读");
         warn(Error("朗读失败，请检查中文语音包"));
       }
     };

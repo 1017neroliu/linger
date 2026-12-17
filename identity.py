@@ -1,14 +1,22 @@
 """本地人格、头像及运行健康信息。"""
 
 import base64
+import character
+import legacy_portrait
+import json
 from typing import Literal
 import re
 import secrets
 import shutil
 import time
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from storage import atomic
+
+
+class RemovePicture(BaseModel):
+    revision: int | None = None
+    use_default: bool = False
 
 
 class StageLook(BaseModel):
@@ -39,6 +47,14 @@ class Profile(BaseModel):
 
 
 class Costume(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    @model_validator(mode="after")
+    def validate_parts(self):
+        if character.normalize(self.model_dump())[1]:
+            raise ValueError("形象参数不匹配")
+        return self
+
     style: Literal["fairy", "flat", "pixel"]
     eyes: int = Field(ge=0, le=4)
     skin: Literal["pale", "peach", "tan", "brown"]
@@ -47,18 +63,22 @@ class Costume(BaseModel):
     trim: str = Field(pattern=r"^#[0-9a-f]{6}$")
     cloth: str = Field(pattern=r"^#[0-9a-f]{6}$")
     accessory: Literal["bow", "flower", "none", "star"]
-    length: Literal["short", "long"]
+    length: Literal["short", "long", "bun", "twins"]
 
 
 class Picture(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     png: str = Field(max_length=400000)
-    costume: Costume | None = None
 
 
 class LookChange(BaseModel):
     expected: str = Field(max_length=50)
     revision: int | None = Field(None, ge=0)
-    stage: StageLook | None = None
+    model_config = ConfigDict(extra="forbid")
+    task: str = ""
+    index: int = Field(default=0, ge=0, le=3)
+    poses: bool = False
+    upload: dict[str, str] | None = None
     picture: Picture | None = None  # 未提供新造型时回退
 
 
@@ -125,6 +145,7 @@ def offline_hello(phrase, hint):
 
 def routes(app, jobs, active):
     store = jobs.store
+    character.routes(app, store, jobs.presence)
     start = time.monotonic()
     folder = store.workspace / "avatars"
 
@@ -151,7 +172,31 @@ def routes(app, jobs, active):
                     costumes[key] = Costume.model_validate_json(file.read_text())
                 except ValueError:
                     pass  # 配件记录不可读时仍可使用已保存的图片
-        return dict(profile=read_profile(store), pictures=pics, costumes=costumes)
+        p = read_profile(store)
+        warnings = []
+        for key, value in character.versions(store).items():
+            if value.get("version") == "svg-1":
+                try:
+                    costumes[key] = legacy_portrait.validate(value)
+                except ValueError:
+                    warnings.append("已跳过无效设计文档 " + key)
+                continue
+            costumes[key], issues = character.normalize(value)
+            if key == p.avatar:
+                warnings.extend(issues)
+        return dict(
+            profile=p,
+            pictures=pics,
+            costumes=costumes,
+            packs={
+                r["id"]: r["icon"]
+                for r in store.rows(
+                    "SELECT id,icon FROM portrait_sets ORDER BY rowid DESC"
+                )
+            },
+            active_pack=character.pack(store, p.avatar),
+            warnings=warnings,
+        )
 
     @app.post("/api/profile/skip")
     async def skip():
@@ -168,6 +213,8 @@ def routes(app, jobs, active):
         if not {"look_revision", "stage"}.intersection(p.model_fields_set):
             p.look_revision = old.look_revision
             p.stage = old.stage
+        if p.stage != old.stage and p.stage != old.previous_stage:
+            raise HTTPException(400, "历史参数仅供回退")
         if p.look_revision != old.look_revision:
             raise HTTPException(409, "形象已变化，请刷新后重试")
         changed = (p.avatar, p.stage) != (old.avatar, old.stage)
@@ -179,7 +226,12 @@ def routes(app, jobs, active):
         pics = pictures()
         if (
             not p.name.strip()
-            or (p.avatar and p.avatar not in pics)
+            or (
+                p.avatar
+                and p.avatar not in pics
+                and p.avatar not in character.versions(store)
+                and not character.pack(store, p.avatar)
+            )
             or (len(p.backdrop) == 16 and p.backdrop not in pics)
             or store.clean(raw) != raw
         ):
@@ -202,8 +254,6 @@ def routes(app, jobs, active):
             raise HTTPException(400, "需要 256 像素方形 PNG")
         folder.mkdir(exist_ok=True, mode=0o700)
         key = secrets.token_hex(8)
-        if pic.costume:
-            atomic(folder / (key + ".json"), pic.costume.model_dump_json())
         atomic(folder / (key + ".b64"), pic.png)
         store.audit(None, "头像", "上传")
         return key
@@ -217,11 +267,79 @@ def routes(app, jobs, active):
             p.look_revision,
         ):
             raise HTTPException(409, "形象已在其他页面更改，请刷新后再试")
-        if change.stage is not None:
-            if change.picture or change.revision is None:
-                raise HTTPException(400, "请指定单个造型和当前版本")
-            p.avatar = ""
-            p.stage = change.stage
+        warnings = []
+        if (
+            sum(
+                [
+                    bool(change.task),
+                    change.upload is not None,
+                    bool(change.picture),
+                ]
+            )
+            > 1
+        ):
+            raise HTTPException(400, "请只应用一个版本")
+        if change.task or change.upload is not None:
+            if change.revision is None:
+                raise HTTPException(409, "请刷新后重试")
+            if change.task:
+                rows = store.rows(
+                    "SELECT result,base FROM design_tasks WHERE id=? AND status='done'",
+                    change.task,
+                )
+                if not rows or json.loads(rows[0]["base"]).get("kind") != "candidates":
+                    raise HTTPException(409, "候选已失效")
+                result = json.loads(rows[0]["result"])
+                if change.index >= len(result["candidates"]):
+                    raise HTTPException(400, "候选不存在")
+                service = json.loads(rows[0]["base"]).get("provider", "cloudflare")
+                if change.poses and service != store.image_service:
+                    raise HTTPException(409, "生图服务已切换，请切回原服务再生成姿态")
+                if change.poses and (
+                    app.state.design_tasks or not store.image_configured
+                ):
+                    raise HTTPException(409, "请检查生图设置或等待当前任务完成")
+                image = result["candidates"][change.index]
+                p.avatar = character.insert_pack(
+                    store,
+                    {"idle": image["png"]},
+                    image["icon"],
+                    result["profile"],
+                    image["reference"],
+                )
+            else:
+                frames = change.upload.copy()
+                if not {
+                    "idle",
+                    "reference",
+                    "icon",
+                } <= frames.keys() or frames.keys() - {
+                    "idle",
+                    "reference",
+                    "icon",
+                    "thinking",
+                    "working",
+                    "waiting",
+                    "error",
+                    "done",
+                }:
+                    raise HTTPException(400, "请分配主图和有效状态槽")
+                for slot, value in frames.items():
+                    size = {"reference": 480, "icon": 160}.get(slot, 768)
+                    try:
+                        if len(value) > 4000000:
+                            raise ValueError
+                        raw = base64.b64decode(value, validate=True)
+                        if not raw.startswith(
+                            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                            + size.to_bytes(4, "big") * 2
+                        ):
+                            raise ValueError
+                    except ValueError:
+                        raise HTTPException(400, "素材格式无效，请重新上传") from None
+                icon = frames.pop("icon")
+                ref = frames.pop("reference")
+                p.avatar = character.insert_pack(store, frames, icon, {}, ref)
         elif change.picture:
             p.avatar = await upload(change.picture)
         elif p.previous is not None:
@@ -231,17 +349,46 @@ def routes(app, jobs, active):
             raise HTTPException(409, "没有可回退的形象")
         p.welcomed = True
         await save(p)
-        return await profile()
+        result = await profile()
+        if change.task and change.poses:
+            result["pose_task"] = app.state.enqueue_images(
+                dict(
+                    kind="poses", avatar=p.avatar, text="生成状态姿态", provider=service
+                )
+            )
+        result["warnings"].extend(warnings)
+        return result
 
     @app.post("/api/pictures/{key}/delete")
-    async def remove(key: str):
+    async def remove(key: str, change: RemovePicture):
         p = read_profile(store)
-        if key not in pictures() or key in (p.avatar, p.backdrop):
-            raise HTTPException(409, "请先切换并保存其他头像或背景")
+        if change.revision is not None and change.revision != p.look_revision:
+            raise HTTPException(409, "形象已变化，请重新选择要移除的版本")
+        history = character.versions(store)
+        is_pack = bool(character.pack(store, key))
+        if not is_pack and key not in pictures() and key not in history:
+            raise HTTPException(404, "此版本已移除，请刷新形象列表")
+        if key == p.backdrop:
+            raise HTTPException(409, "这张图片正在用作背景，请先更换背景并保存")
+        if key == p.avatar:
+            if not change.use_default or change.revision is None:
+                raise HTTPException(409, "请先切换并保存其他头像或确认恢复默认形象")
+            p.avatar = ""
+            p.stage = StageLook()
+            p.look_revision += 1
         if key == p.previous:
             p.previous = None
             p.previous_stage = None
-            atomic(store.memory / "identity.json", p.model_dump_json())
+        atomic(store.memory / "identity.json", p.model_dump_json())
+        if is_pack:
+            store.db.execute("DELETE FROM portrait_sets WHERE id=?", (key,))
+            store.audit(None, "素材版本", "删除")
+            return True
+        if key in history:
+            del history[key]
+            character.persist(store, history)
+            store.audit(None, "形象版本", "删除")
+            return True
         (folder / (key + ".b64")).unlink()
         (folder / (key + ".json")).unlink(missing_ok=True)
         (folder / (key + ".points")).unlink(missing_ok=True)
@@ -251,7 +398,7 @@ def routes(app, jobs, active):
     @app.get("/api/checkpoints")
     async def checkpoints():
         return store.rows(
-            "SELECT m.sid,s.title,length(m.content) AS size FROM messages m JOIN sessions s ON m.sid=s.id WHERE role='partial' AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.sid=m.sid AND n.id>m.id AND n.role IN ('user','partial','assistant')) ORDER BY m.id DESC LIMIT 30"
+            "SELECT m.sid,s.title,length(m.content) AS size FROM checkpoints m JOIN sessions s ON m.sid=s.id ORDER BY m.id DESC LIMIT 30"
         )
 
     @app.get("/api/health")
@@ -265,11 +412,9 @@ def routes(app, jobs, active):
             uptime=int(time.monotonic() - start),
             free=shutil.disk_usage(store.root).free,
             active=len(active),
-            jobs=len(jobs.running),
+            jobs=len(jobs.running) + len(app.state.design_tasks),
             interrupted=store.db.execute(
                 "SELECT count(*) FROM jobs WHERE status='中断'"
             ).fetchone()[0],
-            partial=store.db.execute(
-                "SELECT count(*) FROM messages WHERE role='partial'"
-            ).fetchone()[0],
+            partial=store.db.execute("SELECT count(*) FROM checkpoints").fetchone()[0],
         )

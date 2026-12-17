@@ -20,7 +20,7 @@ const snowPortrait = (() => {
   const mapping = {
     warming: 2,
     thinking: 4,
-    working: 4,
+    working: 5,
     background: 4,
     typing: 5,
     listening: 6,
@@ -52,17 +52,41 @@ const snowPortrait = (() => {
     keyboard,
     current,
     motion = false,
-    idle = false,
-    nextLook,
-    nextStretch,
-    end = 0,
     version = 0;
+  function mainImage() {
+    return layers[0]?.toDataURL?.() || frames[0].src;
+  }
+  const previewSlots = {
+    idle: 0,
+    warming: 1,
+    glance: 2,
+    thinking: 3,
+    working: 4,
+    listening: 5,
+    waiting: 6,
+    error: 7,
+    done: 8,
+  };
+  function previewFrames() {
+    return Object.fromEntries(
+      Object.entries(previewSlots).map(([slot, i]) => [
+        slot,
+        layers[i]?.toDataURL?.() || frames[i].src,
+      ]),
+    );
+  }
+  function currentPose() {
+    return (
+      Object.keys(previewSlots).find(
+        (k) => layers[previewSlots[k]] === current,
+      ) || "idle"
+    );
+  }
   function icon() {
     return avatar.naturalWidth && style.color !== "original"
       ? deskArt.tinted(avatar, style.color, true).toDataURL()
       : head;
   }
-  const glance = () => 6000 + Math.random() * 4000;
   function show(id) {
     const img = layers[id - 1];
     if (!img || current === img) return;
@@ -74,29 +98,15 @@ const snowPortrait = (() => {
   }
   function update() {
     if (!actor.classList.contains("snowPack")) return;
-    const state = rail.dataset.state,
-      free = motion && state === "idle" && style.idle === "natural";
-    if (free && idle && current) return;
-    idle = free;
-    if (free) {
-      const now = performance.now();
-      nextLook = now + glance();
-      nextStretch = now + 25000;
-      end = 0;
-    }
-    let id = mapping[state] || 1;
-    if (
-      (id === 1 && style.idle === "listen") ||
-      (id === 5 && style.reply === "listen")
-    )
-      id = 6;
+    // 空闲期间始终展示主图，只有状态变化才切换姿态。
+    let id = mapping[rail.dataset.state] || 1;
+    if (id === 5 && style.reply === "listen") id = 6;
     show(id);
   }
-  function build(config, preview) {
+  function build(config) {
     const images = frames.map((img, i) => {
-      if (preview && ![0, 4, 5].includes(i)) return null;
       const layer = deskArt.tinted(img, config.color);
-      if (layer === img && preview) return img.cloneNode();
+      // 合成使用预解码的原始图像，cloneNode 的像素不一定就绪。
       return layer;
     });
     const desk = deskArt.desk(
@@ -111,16 +121,11 @@ const snowPortrait = (() => {
     });
     return { images, desk };
   }
-  async function preview(config) {
-    await ready;
-    return build(config, true);
-  }
   async function mount(enabled, config) {
     const token = ++version;
     actor.classList.toggle("snowPack", enabled);
     keyboard = null;
     current = null;
-    idle = false;
     layers = [];
     delete actor.dataset.pose;
     if (!enabled) return;
@@ -145,15 +150,20 @@ const snowPortrait = (() => {
     update();
     if (style.color !== "original") {
       const url = icon();
-      for (const sel of ["#face img", "#orb img", ".reactor img"])
-        $(sel).src = url;
-      document.documentElement.style.setProperty(
-        "--assistant-icon",
-        `url("${url}")`,
-      );
+      $("#orb img").src = url;
+      portrait.syncMain(mainImage());
     }
   }
-  const snow = Array.from({ length: 45 }, () => ({
+  let kind = "snow",
+    count = 45;
+  function particles(type, density, enabled) {
+    kind = type;
+    count = { low: 14, medium: 45, high: 96 }[density] || 45;
+    ctx.clearRect(0, 0, 640, 720);
+    canvas.hidden = !enabled || type === "none";
+    canvas.dataset.count = canvas.hidden ? 0 : count;
+  }
+  const snow = Array.from({ length: 96 }, () => ({
     x: Math.random() * 320,
     y: Math.random() * 360,
     r: 0.6 + Math.random() * 1.65,
@@ -164,36 +174,35 @@ const snowPortrait = (() => {
   }
   function tick(t, dt) {
     if (current === keyboard?.output) keyboard?.paint(t, true);
-    if (idle) {
-      if (t >= nextStretch) {
-        show(2);
-        end = t + 2500;
-        nextStretch = t + 25000;
-        nextLook = end + glance();
-      } else if (end && t >= end) {
-        show(1);
-        end = 0;
-      } else if (!end && t >= nextLook && nextStretch - t > 2400) {
-        show(3);
-        end = t + 2000;
-        nextLook = t + glance();
-      }
-    }
     if (canvas.hidden || ["offline", "error"].includes(rail.dataset.state))
       return;
     ctx.clearRect(0, 0, 640, 720);
-    ctx.fillStyle = "#fff";
-    for (const f of snow) {
+    ctx.fillStyle = { snow: "#fff", star: "#ffe5a2", petal: "#ffadc5" }[kind];
+    for (let i = 0; i < count; i++) {
+      const f = snow[i];
       f.y = (f.y + f.v * dt) % 360;
       ctx.globalAlpha = 0.38 + 0.16 * f.r;
       ctx.beginPath();
-      ctx.arc(
-        2 * f.x + 10 * Math.sin(t / 1700 + f.x),
-        2 * f.y,
-        2 * f.r,
-        0,
-        Math.PI * 2,
-      );
+      const x = 2 * f.x + 12 * Math.sin(t / 1400 + f.x),
+        y = 2 * f.y;
+      if (kind === "star") {
+        for (let n = 0; n < 8; n++) {
+          const r = f.r * (n % 2 ? 1 : 4);
+          ctx.lineTo(
+            x + r * Math.cos((n * Math.PI) / 4),
+            y + r * Math.sin((n * Math.PI) / 4),
+          );
+        }
+      } else
+        ctx.ellipse(
+          x,
+          y,
+          2 * f.r,
+          (kind === "petal" ? 5 : 2) * f.r,
+          t / 800 + f.x,
+          0,
+          Math.PI * 2,
+        );
       ctx.fill();
     }
   }
@@ -202,5 +211,18 @@ const snowPortrait = (() => {
     if (!active) keyboard?.paint(0, false);
     update();
   }
-  return { defaults, preview, icon, head, mount, update, tick, sync, pulse };
+  return {
+    particles,
+    mainImage,
+    previewFrames,
+    currentPose,
+    defaults,
+    icon,
+    head,
+    mount,
+    update,
+    tick,
+    sync,
+    pulse,
+  };
 })();
