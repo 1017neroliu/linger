@@ -169,8 +169,11 @@ async function api(path, body, stream = false, signal) {
     body: JSON.stringify(body),
     signal: stream ? controller.signal : signal,
   });
-  if (!res.ok)
-    throw Error(friendlyError((await res.json().catch(() => ({}))).detail));
+  if (!res.ok) {
+    const error = Error(friendlyError((await res.json().catch(() => ({}))).detail));
+    error.status = res.status;
+    throw error;
+  }
   return stream ? res : res.json();
 }
 function warn(e) {

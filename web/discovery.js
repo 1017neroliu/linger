@@ -2,7 +2,72 @@
 const discovery = (() => {
   let state = null,
     version = 0,
-    running = false;
+    loadError = "",
+    running = false,
+    polling,
+    runError = "";
+  const modes = {
+    mixed: "兴趣与热点",
+    personal: "仅个人兴趣",
+    news: "仅公开资讯",
+  };
+  function watchProgress() {
+    clearTimeout(polling);
+    if (!state?.progress?.running && !running) return;
+    polling = setTimeout(async () => {
+      try {
+        const progress = await api("discovery/progress");
+        if (!progress.running && !running) return await load();
+        if (state) {
+          state.progress = progress;
+          redraw();
+        }
+      } catch {
+        runError = "暂时无法更新进度，任务可能仍在运行。";
+        redraw();
+      }
+      watchProgress();
+    }, 1000);
+  }
+  function progressLine(host, progress) {
+    const box = add(host, "div", "", "researchProgress");
+    const heading = add(
+      box,
+      "strong",
+      [progress.phase || "准备推荐", progress.source]
+        .filter(Boolean)
+        .join(" · "),
+    );
+    heading.role = "status";
+    add(box, "progress", "").ariaLabel = "正在收集推荐";
+    const elapsed = Math.max(
+      0,
+      Math.floor(Date.now() / 1000 - (progress.started || Date.now() / 1000)),
+    );
+    add(
+      box,
+      "small",
+      [
+        progress.round ? `第 ${progress.round} 轮` : "",
+        `检索 ${progress.searches || 0} 次`,
+        `已读取 ${progress.pages || 0}/${progress.attempted || 0} 页`,
+        `${elapsed} 秒`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+    action(box, "停止生成", async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        await api("discovery/stop", {});
+        await load();
+      } finally {
+        button.disabled = false;
+      }
+    }).disabled = !progress.running || !!progress.stopping;
+    add(box, "small", "关闭面板后继续运行，回到动态或点子可查看进度。");
+  }
   const stamp = (t) => {
     if (!t) return "";
     const d = new Date(t);
@@ -17,12 +82,28 @@ const discovery = (() => {
   };
   async function load() {
     const id = ++version;
-    const value = await api("discovery");
+    let value,
+      error = "";
+    try {
+      value = await api("discovery");
+    } catch (e) {
+      // 推荐是附加内容，读取失败时不能向会话或收件箱追加错误消息。
+      error =
+        e.status === 404
+          ? "当前后台缺少联网推荐接口，请重启灵儿服务后刷新页面。"
+          : "暂时无法读取联网推荐，请稍后重试。";
+    }
     if (id === version) {
       state = value;
+      loadError = error;
       redraw();
+      watchProgress();
     }
     return value;
+  }
+  function unavailable(host, message, retry) {
+    add(host, "p", message, "discoveryHint").role = "status";
+    action(host, "重试加载", retry);
   }
   function statusLine(host, controls = true) {
     if (!state) return;
@@ -35,7 +116,9 @@ const discovery = (() => {
     }
     const info = add(host, "p", "", "discoveryStatus");
     info.textContent =
-      (state.enabled ? "联网推荐已开启" : "联网推荐已暂停") +
+      (state.enabled
+        ? modes[state.content_mode] || "仅个人兴趣"
+        : "联网推荐已暂停") +
       (state.last_run_at
         ? ` · 上次 ${stamp(state.last_run_at)}`
         : " · 尚未生成") +
@@ -43,91 +126,145 @@ const discovery = (() => {
     add(
       host,
       "small",
-      `今日搜索 ${state.usage.searches}/${state.daily_searches} 次 · ${state.usage.cost == null ? "费用以服务商账单为准" : `预估搜索费 ${state.usage.cost} 元`} · 每日上限 ${state.daily_cards} 张卡片`,
+      `今日检索 ${state.usage.searches}/${state.daily_searches} 次 · ${state.usage.cost == null ? "费用以服务商账单为准" : `预估搜索费 ${state.usage.cost} 元`} · 每日上限 ${state.daily_cards} 张卡片`,
       "discoveryHint",
     );
+    if (runError) add(host, "p", runError, "discoveryHint");
+    if (running || state.progress?.running) {
+      progressLine(host, state.progress || {});
+      return;
+    }
     if (state.last_status && state.last_status !== "完成")
       add(host, "small", state.last_status, "discoveryHint");
     if (controls && state.enabled) {
-      const run = action(host, running ? "正在刷新…" : "立即刷新", async () => {
+      async function refreshRecommendations(rescan = false) {
         if (
           running ||
           !(await askPermission(
-            "刷新联网推荐",
-            "会将新增的历史发言与记忆交给推荐设置中的模型处理，向搜索服务发送主题词，本地活动还会带上确认城市。云端模型与搜索可能计费。",
+            rescan ? "重新分析近期对话" : "刷新联网推荐",
+            rescan
+              ? "将重新向所选推荐模型发送最多 80 条经过筛选的近期发言，提取后用主题词联网搜索。云端模型和第三方搜索可能计费。不会重读清空画像之前的发言。"
+              : state.content_mode === "news"
+                ? "仅访问公开订阅和原文，不读取聊天或调用模型。"
+                : `使用${state.provider_label}。将新增的历史发言与记忆交给推荐设置中的模型处理，搜索只发送主题词和本地活动的确认城市。${state.content_mode === "mixed" ? "同时读取公开订阅。" : ""}云端模型与第三方搜索可能计费。`,
           ))
         )
           return;
         running = true;
+        runError = "";
+        state.progress = {};
         redraw();
+        watchProgress();
         try {
-          await api("discovery/run", {});
+          await api(rescan ? "discovery/run?rescan=true" : "discovery/run", {});
         } catch (err) {
-          warn(err);
+          runError = friendlyError(err.message);
         } finally {
           running = false;
           await load();
         }
-      });
+      }
+      action(host, "立即刷新", () => refreshRecommendations());
+      if (
+        state.content_mode !== "news" &&
+        !state.interests.length &&
+        state.last_run_at
+      )
+        action(host, "重新分析近期对话", () => refreshRecommendations(true));
       action(host, "推荐设置", () => settings());
-      run.disabled = running;
     } else action(host, "推荐设置", settings);
   }
-  function card(parent, c, opts = {}) {
+  async function showCover(host, id) {
+    try {
+      const response = await fetch(`/api/discovery/cards/${id}/cover`, {
+        headers: { "X-Linger": "1" },
+      });
+      if (!response.ok || !host.isConnected) return;
+      const blob = await response.blob();
+      if (!host.isConnected || blob.type !== "image/jpeg") return;
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.alt = "";
+      img.className = "storyCover";
+      img.src = url;
+      try {
+        await img.decode();
+        if (host.isConnected) host.append(img);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      /* 缺图或解码失败时保留纯文字排版。 */
+    }
+  }
+  function card(parent, c) {
     const box = add(parent, "div", "", "discoveryCard");
-    add(
-      box,
-      "small",
-      (c.kind === "dynamic" ? "动态" : "点子") +
-        " · " +
-        (opts.reasonLabel || "推荐理由"),
-      "discoveryMeta",
-    );
-    add(box, "strong", c.title);
-    add(box, "p", c.summary);
-    add(
-      box,
-      "p",
-      "为什么推荐：" +
-        c.reason +
-        (c.reason_quote ? `（依据：「${c.reason_quote}」）` : ""),
-      "discoveryReason",
-    );
+    const head = add(box, "div", "", "storyByline");
+    add(head, "strong", c.topic || (c.kind === "idea" ? "点子" : "动态"));
+    const site = new URL(c.url).hostname.replace(/^www\./, "");
+    add(head, "span", c.public_news ? c.provider : site);
+    if (c.official) add(head, "span", "官方");
+    if (c.published) add(head, "time", c.published).dateTime = c.published;
+    const story = add(box, "div", "", "storyBody");
+    const copy = add(story, "div", "", "storyCopy");
+    const link = add(copy, "a", c.title, "storyTitle");
+    link.href = c.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = "打开原文 · " + site;
+    link.onclick = () =>
+      api(`discovery/cards/${c.id}/open`, {}).catch(() => {});
+    if (c.has_image) void showCover(story, c.id);
+    if (c.topic === "实时热搜") {
+      const ranking = add(copy, "div", "", "storyRanking");
+      for (const row of c.summary.split(/\s+·\s+(?=第\d+名)/)) {
+        const line = add(ranking, "div", "");
+        const match = row.match(/^第(\d+)名\s+(.+)/);
+        if (match) add(line, "b", match[1]);
+        add(line, "span", match ? match[2] : row);
+      }
+    } else if (c.summary && c.summary !== c.title) {
+      add(copy, "p", c.summary, "storySummary");
+    }
     const meta = [];
     if (c.location) meta.push("地点：" + c.location);
     if (c.ticket_date) meta.push("开票日期：" + c.ticket_date);
-    if (c.starts_at || c.ends_at)
+    if (c.topic === "节气出行" && c.ends_at)
+      meta.push("节气日期：" + c.ends_at);
+    else if (c.starts_at || c.ends_at)
       meta.push(
         "活动时间：" + [c.starts_at, c.ends_at].filter(Boolean).join(" 至 "),
       );
     if (c.free) meta.push("价格：免费");
     else if (c.price) meta.push("价格：" + c.price);
-    if (c.published) meta.push("发布日期：" + c.published);
+
     if (meta.length) add(box, "p", meta.join(" · "), "discoveryMeta");
-    const src = add(box, "p", "", "discoverySource");
-    const link = add(src, "a", c.source_title || c.url);
-    link.href = c.url;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.onclick = () =>
-      api(`discovery/cards/${c.id}/open`, {}).catch(() => {});
-    if (c.official) add(src, "small", "官方来源");
+    const foot = add(box, "div", "", "storyFoot");
+    const src = add(foot, "details", "", "discoverySource");
     add(
       src,
-      "small",
-      " · " +
-        (c.sources?.length > 1
-          ? `合并 ${c.sources.length} 个来源`
-          : state?.provider_label || c.provider),
+      "summary",
+      "推荐依据" +
+        (c.sources?.length > 1 ? ` · ${c.sources.length} 个来源` : ""),
     );
-    for (const extra of c.sources || []) {
-      if (extra.url === c.url) continue;
-      const a = add(box, "a", extra.title || extra.url);
+    add(src, "p", c.reason, "discoveryReason");
+    if (c.reason_quote && c.reason_quote !== c.topic)
+      add(src, "blockquote", c.reason_quote);
+    const extraLinks = c.sources?.length
+      ? c.sources
+      : [{ title: c.source_title, url: c.url }];
+    for (const extra of extraLinks) {
+      const a = add(src, "a", extra.title || extra.url);
       a.href = extra.url;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       a.onclick = link.onclick;
     }
+    const source = add(foot, "a", "阅读原文 ↗", "storyOriginal");
+    source.href = link.href;
+    source.target = "_blank";
+    source.rel = link.rel;
+    source.onclick = link.onclick;
     const bar = add(box, "div", "", "ideaActions");
     async function act(name) {
       await api(`discovery/cards/${c.id}/${name}`, {});
@@ -160,6 +297,10 @@ const discovery = (() => {
       action(bar, "设提醒", () => remind(c));
     }
     action(bar, c.saved ? "取消收藏" : "收藏", () => act("save"));
+    if (c.public_news) {
+      action(bar, "忽略这条", () => act("ignore"));
+      return box;
+    }
     action(bar, "忽略", () => act("ignore")).title = "七天内不再推荐同类主题";
     action(bar, "不感兴趣", () => act("not_interested")).title =
       "降权该主题并暂停同类推荐";
@@ -187,10 +328,24 @@ const discovery = (() => {
     });
   }
   function draw(host) {
-    if (!state || !host.isConnected) return;
+    if (!host.isConnected) return;
+    if (loadError) {
+      if (host._signature === loadError) return;
+      host._signature = loadError;
+      host.replaceChildren();
+      unavailable(host, loadError, load);
+      return;
+    }
+    if (!state) return;
     const kind = host.dataset.discovery;
     const signature = JSON.stringify([
       running,
+      runError,
+      state.progress,
+      state.content_mode,
+      state.interests.map((i) => [i.topic, i.status, i.manual]),
+      state.provider,
+      running || state.progress?.running ? Math.floor(Date.now() / 1000) : 0,
       state.cards,
       state.usage,
       state.last_status,
@@ -202,6 +357,9 @@ const discovery = (() => {
       state.daily_searches,
     ]);
     if (host._signature === signature) return;
+    const oldList = host.querySelector(".recommendationList");
+    const expanded = oldList?.classList.contains("expanded");
+    const scrollTop = oldList?.scrollTop || 0;
     host._signature = signature;
     host.replaceChildren();
     const home = kind === "home";
@@ -216,13 +374,77 @@ const discovery = (() => {
           : "联网推荐 · 动态",
     );
     statusLine(block, !home);
-    if (!state.configured || !state.enabled) return;
+    if (
+      !state.configured ||
+      !state.enabled ||
+      running ||
+      state.progress?.running
+    )
+      return;
+    if (state.content_mode === "news" && kind === "idea") {
+      add(
+        block,
+        "p",
+        "当前只收集公开资讯，请在动态查看。切换到兴趣与热点可生成联网点子。",
+        "discoveryHint",
+      );
+      return;
+    }
+    if (!home) {
+      const tags = add(block, "div", "", "interestTags");
+      action(tags, "＋ 兴趣标签", () => editTags());
+      for (const it of state.interests
+        .filter(
+          (i) =>
+            i.status === "active" &&
+            (state.content_mode !== "news" || i.manual),
+        )
+        .slice(0, 6))
+        add(tags, "span", it.topic).title = it.manual
+          ? "手动关注"
+          : "从日常对话或记忆提取";
+    }
     const cards = home
-      ? state.cards.slice(0, 3)
+      ? state.cards
       : state.cards.filter((c) => c.kind === kind);
-    if (!cards.length)
-      add(block, "p", "暂无符合条件的联网推荐。", "emptyState");
-    for (const c of cards) card(block, c);
+    if (!cards.length) {
+      if (state.content_mode === "personal" && !state.interests.length) {
+        add(
+          block,
+          "p",
+          "还没有可用于检索的个人兴趣。可直接关注一个主题，或在推荐设置中选择「兴趣与热点」。",
+          "emptyState",
+        );
+        action(block, "关注主题", followTopic);
+      } else if (!state.cards.length) {
+        add(block, "p", "暂无符合条件的联网推荐。", "emptyState");
+      } else {
+        action(
+          block,
+          kind === "idea" ? "去动态查看推荐" : "去点子查看推荐",
+          kind === "idea" ? daily.inbox : daily.ideas,
+        );
+      }
+    }
+    if (!cards.length) return;
+    const toolbar = add(block, "div", "", "recommendationToolbar");
+    add(toolbar, "strong", `共 ${cards.length} 条`);
+    const list = add(block, "div", "", "recommendationList");
+    list.setAttribute("role", "region");
+    list.setAttribute("aria-label", "联网推荐列表");
+    for (const c of cards) card(list, c);
+    if (home && cards.length > 1) {
+      list.tabIndex = 0;
+      const toggle = action(toolbar, "展开全部", () => {
+        const expanded = list.classList.toggle("expanded");
+        toggle.ariaExpanded = String(expanded);
+        toggle.textContent = expanded ? "收起列表" : "展开全部";
+        if (!expanded) list.scrollTop = 0;
+      });
+      toggle.ariaExpanded = "false";
+      if (expanded) toggle.click();
+      list.scrollTop = scrollTop;
+    }
   }
   function redraw() {
     for (const host of document.querySelectorAll("[data-discovery]"))
@@ -231,7 +453,119 @@ const discovery = (() => {
   function render(host, kind) {
     host.dataset.discovery = kind;
     draw(host);
-    load().catch(warn);
+    void load();
+  }
+  async function editTags() {
+    modal("兴趣标签");
+    const root = add(panel, "div", "", "tagEditor");
+    const snapshot = await load();
+    if (!snapshot || !root.isConnected) return;
+    const form = add(root, "form", "");
+    add(
+      form,
+      "p",
+      "标签可选。直接写下想持续关注的话题，多个标签用逗号、顿号或换行分隔。每个标签 2 至 20 字。",
+    );
+    const input = field(form, "添加关注", "tags", "", "textarea");
+    input.placeholder = "例如：观鸟、爵士乐、木工入门";
+    input.rows = 2;
+    add(
+      form,
+      "small",
+      snapshot.content_mode === "news"
+        ? "仅公开资讯模式只在本机匹配标签，不搜索关键词。"
+        : "保存时不联网。下次刷新时，标签可用于检索，日常对话中提取的兴趣也会参与推荐。",
+    );
+    const report = add(form, "p", "");
+    report.role = "status";
+    submit(form, "保存标签", async ({ tags }) => {
+      const values = [
+        ...new Set(
+          tags
+            .split(/[,，、;；\n]+/)
+            .map((v) => v.trim())
+            .filter(Boolean),
+        ),
+      ];
+      if (!values.length || values.length > 12) {
+        report.textContent = "每次请填写 1 至 12 个标签。";
+        return;
+      }
+      const data = await api("discovery/tags", { tags: values });
+      input.value = "";
+      report.textContent = "标签已保存，下次检索时生效。";
+      paint(data);
+      await load();
+    });
+    const list = add(root, "div", "");
+    function paint(data) {
+      list.replaceChildren();
+      for (const [manual, label] of [
+        [true, "持续关注"],
+        [false, "从对话与记忆提取"],
+      ]) {
+        add(list, "h3", label);
+        const group = add(list, "div", "", "interestTags");
+        for (const it of data.interests.filter(
+          (i) => Boolean(i.manual) === manual,
+        )) {
+          const chip = add(group, "span", it.topic);
+          if (it.status !== "active")
+            chip.append(
+              ` · ${{ pending: "待确认", paused: "已暂停", inactive: "不活跃" }[it.status]}`,
+            );
+          if (manual)
+            action(chip, "×", async () => {
+              if (
+                !(await confirmChange(
+                  "删除兴趣标签",
+                  `移除「${it.topic}」及关联推荐卡片，保留原始对话。`,
+                  "确认移除",
+                ))
+              )
+                return;
+              paint(
+                await api(`discovery/interests/${it.id}`, { action: "delete" }),
+              );
+              await load();
+            }).ariaLabel = `移除 ${it.topic}`;
+        }
+        if (!group.childElementCount)
+          add(
+            group,
+            "small",
+            manual ? "尚未添加标签" : "暂时没有自动提取的兴趣",
+          );
+      }
+    }
+    paint(snapshot);
+    action(root, "管理依据与暂停状态", settings);
+    input.focus();
+  }
+  function followTopic() {
+    modal("关注主题");
+    const form = add(panel, "form", "");
+    const topic = field(form, "公开主题词", "topic");
+    topic.placeholder = "例如 Python、摄影、天文观测";
+    topic.maxLength = 20;
+    topic.minLength = 2;
+    field(form, "主题类型", "kind", "domain", [
+      ["domain", "兴趣领域"],
+      ["entity", "产品或公开实体"],
+      ["activity", "本地活动"],
+      ["place", "本地地点"],
+    ]);
+    add(
+      form,
+      "p",
+      "这里只保存关注主题，不会立即联网。下次检索会将主题词发给搜索服务，本地活动还需要在推荐设置中确认城市。",
+    );
+    submit(form, "确认关注", async (values) => {
+      await api("discovery/interests", values);
+      if (form.isConnected) dialog.close();
+      await load();
+    });
+    topic.focus();
   }
   async function settings() {
     modal("联网推荐与兴趣画像", "settings/discovery");
@@ -239,6 +573,8 @@ const discovery = (() => {
     const state = await load();
     if (!wait.isConnected || !dialog.open) return;
     wait.remove();
+    if (!state)
+      return unavailable(panel, loadError || "联网推荐加载失败。", settings);
     add(panel, "h3", "搜索服务与定时");
     if (!state.configured) add(panel, "p", state.message, "discoveryOff");
     const f = add(panel, "form", "");
@@ -246,13 +582,19 @@ const discovery = (() => {
     enabled.type = "checkbox";
     enabled.name = "enabled";
     enabled.checked = state.enabled;
+    const mode = field(
+      f,
+      "推荐内容",
+      "content_mode",
+      state.content_mode,
+      Object.entries(modes),
+    );
     const provider = field(
       f,
-      "搜索服务",
+      "兴趣搜索方式",
       "provider",
-      state.provider,
+      state.provider || "auto",
       [
-        ["", "未选择（未开启联网推荐）"],
         ...Object.entries(state.providers).map(([k, v]) => [
           k,
           `${v.label} · ${v.free}`,
@@ -307,7 +649,7 @@ const discovery = (() => {
     cardsCap.max = 30;
     const searchCap = field(
       f,
-      "每日搜索次数上限",
+      "每日检索上限（含订阅请求）",
       "daily_searches",
       state.daily_searches,
       "number",
@@ -316,7 +658,7 @@ const discovery = (() => {
     searchCap.max = 100;
     const city = field(
       f,
-      "常住城市（仅在你确认后填写，本地活动用）",
+      "确认城市（用于本地新闻和活动）",
       "city",
       state.city || "",
       "text",
@@ -330,33 +672,69 @@ const discovery = (() => {
       !models.some(([id]) => id === state.model_provider)
     )
       models.unshift(["", "原模型已删除，请重新选择"]);
-    field(
+    const model = field(
       f,
       "生成用模型",
       "model_provider",
       state.model_provider || "ollama",
       models,
     );
-    provider.onchange = () => {
-      key.value = "";
-      key.disabled = !state.providers[provider.value]?.needs_key;
+    const scope = add(f, "p", "", "discoveryHint");
+    function explain() {
+      const news = mode.value === "news";
+      const selected = state.providers[provider.value];
+      for (const el of [model, provider]) el.closest("label").hidden = news;
+      model.required = !news;
+      key.disabled = !selected?.needs_key;
+      key.closest("label").hidden = news || key.disabled;
       key.placeholder =
         provider.value === state.provider && state.has_key
           ? "已保存，留空保留"
           : "请填写该服务的密钥";
-      base.disabled = provider.value !== "searxng";
+      base.disabled = !selected?.needs_base;
+      base.closest("label").hidden = news || base.disabled;
+      const summary = [];
+      if (mode.value !== "personal")
+        summary.push(
+          "按关注标签、近期热度、时效与确认城市筛选公开资讯。文章配图会从原文或其图片站点读取并缓存到本机。",
+        );
+      if (news)
+        summary.push(
+          "不读取聊天和记忆，不调用模型或搜索 API。保留原有兴趣搜索设置。",
+        );
+      else {
+        summary.push(
+          provider.value === "auto"
+            ? "自动模式用 DuckDuckGo 网页搜索和 Bing 浏览器检索，最多三轮，无需搜索密钥。"
+            : "兴趣检索只使用指定服务，每个主题一次。第三方服务可能收费。",
+        );
+        summary.push(
+          "开启后每天将新增聊天与记忆交给所选模型，云端模型按用量计费。搜索只发送主题词与本地活动的确认城市。",
+        );
+      }
+      summary.push(
+        "每次检索或读取一个订阅源计一次，失败也计入每日上限。原文阅读单独统计。",
+      );
+      scope.textContent = summary.join("");
+    }
+    provider.onchange = () => {
+      key.value = "";
+      explain();
     };
-    provider.onchange();
-    add(
-      f,
-      "p",
-      "开启后每天自动将新增历史发言和记忆交给所选模型处理，云端模型可能计费。搜索只发送主题词和本地活动所需的确认城市。免费方案（DuckDuckGo、自建 SearXNG）可能受访问限制或质量较低；Tavily/Brave 提供免费额度但超出后按服务商官网计费。费用显示为预估，不代表实际账单。",
-      "discoveryHint",
-    );
+    mode.onchange = () => {
+      if (mode.value === "news") {
+        provider.value = state.provider || "auto";
+        base.value = state.searxng_url || "";
+        key.value = "";
+      }
+      explain();
+    };
+    explain();
     submit(f, "保存设置", async (v) => {
       const body = {
         enabled: f.elements.enabled.checked,
         provider: v.provider,
+        content_mode: v.content_mode,
         key: v.key || "",
         searxng_url: v.searxng_url || "",
         schedule_hour: Number(v.schedule_hour),
@@ -367,15 +745,18 @@ const discovery = (() => {
         model_provider: v.model_provider || "",
       };
       await api("discovery/config", body);
+      runError = "";
       if (f.isConnected) dialog.close();
       await load();
     });
 
     add(panel, "h3", "兴趣画像（仅存本地）");
+    action(panel, "管理兴趣标签", editTags);
+    action(panel, "关注主题", followTopic);
     add(
       panel,
       "p",
-      `今日搜索 ${state.usage.searches}/${state.daily_searches} 次 · 今日卡片上限 ${state.daily_cards}`,
+      `今日检索 ${state.usage.searches}/${state.daily_searches} 次 · 今日卡片上限 ${state.daily_cards}`,
       "discoveryHint",
     );
     if (state.queries.length)
