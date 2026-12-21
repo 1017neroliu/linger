@@ -33,7 +33,7 @@ const daily = (() => {
       provider.value,
       new Date().toDateString(),
     ]);
-    if (signature === previous) return;
+    if (signature === previous) return discovery.load();
     previous = signature;
     render();
   }
@@ -44,6 +44,7 @@ const daily = (() => {
     const top = add(drawer, "div", "", "feedHead");
     add(top, "strong", "点子");
     action(top, "关闭", workspace.close);
+    discovery.render(add(drawer, "div", "", "discoveryHost"), "idea");
     const content = add(drawer, "div", "", "allIdeas");
     if (!today) return add(content, "p", "正在整理点子…");
     if (ideaStatus) add(content, "p", ideaStatus).role = "status";
@@ -55,8 +56,6 @@ const daily = (() => {
       action(content, "添加目标", () => desk("目标"));
       action(content, "记录偏好", () => openNotes());
     }
-    const disc = add(drawer, "div", "", "discoveryHost");
-    discovery.renderIdeas(disc);
     const ordered = today.ideas
       .slice(offset)
       .concat(today.ideas.slice(0, offset));
@@ -181,7 +180,7 @@ const daily = (() => {
     const host = $("#examples");
     if (!host) return;
     const box = add(host, "div", "", "discoveryHome");
-    discovery.renderHome(box);
+    discovery.render(box, "home");
   }
   function idea(parent, c, compact = false) {
     const box = add(parent, "div", "", compact ? "idea compact" : "idea");
@@ -209,7 +208,7 @@ const daily = (() => {
       bar,
       "开始",
       async () => {
-        if (controller || input.value.trim())
+        if (controller || input.value.trim() || pendingFiles.length || uploading)
           return warn(Error("请先完成对话或处理输入框的草稿"));
         const selected = provider.value;
         if (providerKind(selected) === "offline") {
@@ -316,7 +315,7 @@ const daily = (() => {
         : "直接描述安排，确认计划后才会创建。";
   }
   async function openRelated(id) {
-    if (controller || input.value.trim())
+    if (controller || input.value.trim() || pendingFiles.length || uploading)
       return warn(Error("请先处理当前输入或等待任务结束"));
     workspace.close();
     $("#hide").click();
@@ -336,7 +335,7 @@ const daily = (() => {
     for (const tab of tabs) action(links, tab, () => desk(tab));
     action(links, "任务中心", tasks);
     const disc = add(drawer, "div", "", "discoveryHost");
-    discovery.renderDynamics(disc);
+    discovery.render(disc, "dynamic");
     const list = add(drawer, "div", "", "inboxList");
     const wait = add(list, "p", "正在读取动态…", "emptyState loading");
     async function more(before = 0) {
