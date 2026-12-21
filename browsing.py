@@ -35,7 +35,7 @@ def plan(url, steps):
     return actions
 
 
-async def browse(url, steps, report):
+async def browse(url, steps, report, *, search_links=False):
     actions = plan(url, steps)
     origin = urlsplit(url).hostname
     outputs = []
@@ -101,6 +101,13 @@ async def browse(url, steps, report):
                 stage = "打开 " + origin
                 report("Bing 区域跳转 · " + url)
                 await page.goto(url, timeout=12000)
+            if search_links:
+                # 仅提取公开结果，不点击外链。后续读取仍经公网 HTTPS 校验。
+                links = page.locator("li.b_algo h2 a[href]")
+                return [
+                    dict(title=await links.nth(i).inner_text(), url=await links.nth(i).get_attribute("href"))
+                    for i in range(min(await links.count(), 5))
+                ]
             for index, step in enumerate(actions, 1):
                 action = step["action"]
                 stage = f"第 {index} 步 {action} · {step['selector']}"

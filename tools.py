@@ -97,7 +97,7 @@ class BingRedirect(ValueError):
         self.url = url
 
 
-def webpage(url, search=False, raw=False):
+def webpage(url, search=False, raw=False, *, image=False):
     u = urlsplit(url)
     if (
         u.scheme != "https"
@@ -147,6 +147,15 @@ def webpage(url, search=False, raw=False):
             raise ValueError(
                 f"HTTP {response.status}，已阻止页面重定向，请直接使用目标页面的 HTTPS 地址"
             )
+        if image:
+            mime = response.getheader("Content-Type", "").split(";")[0].lower()
+            if response.status != 200 or mime not in ("image/jpeg", "image/png", "image/webp"):
+                raise ValueError("没有可用的文章配图")
+            limit = 3 * 1024 * 1024
+            data = response.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("文章配图过大")
+            return data
         if response.status != 200 or not response.getheader(
             "Content-Type", ""
         ).startswith("text/"):
