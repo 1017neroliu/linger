@@ -212,7 +212,13 @@ async def check(root):
             await notice.wait_for()
             assert "上下文与记忆继续保留" in await notice.inner_text()
             async def audit(tag):
-                await p.wait_for_timeout(250)
+                # 等主题颜色过渡结束，避免慢帧下采到中间色。
+                await p.evaluate("""async () => {
+                    await new Promise(requestAnimationFrame);
+                    await Promise.allSettled(document.getAnimations()
+                        .filter(a => a instanceof CSSTransition)
+                        .map(a => a.finished));
+                }""")
                 result = await p.evaluate(AUDIT)
                 overflow = await p.evaluate(
                     "()=>[...document.querySelectorAll('html,body,#app,#log,.modelManager,.profileCard,.attachments,.feedbackReason,.userRow,.notice,.modelSource')].filter(e=>e.clientWidth&&e.scrollWidth>e.clientWidth+1).map(e=>[e.id||e.className,e.scrollWidth-e.clientWidth])"
