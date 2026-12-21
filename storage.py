@@ -169,12 +169,15 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
                 self.secret,
                 getattr(self, "image_token", ""),
                 getattr(self, "muse_token", ""),
+                getattr(self, "discovery_token", ""),
                 *self._profile_secrets,
             )
             if value
         ]
 
     def clean(self, text):
+        if getattr(self, "discovery_token", ""):
+            text = text.replace(self.discovery_token, "[密钥]")
         if self.muse_token:
             text = text.replace(self.muse_token, "[密钥]")
         if self.image_token:

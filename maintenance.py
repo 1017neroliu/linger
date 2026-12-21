@@ -219,12 +219,17 @@ def restore(blob, password, target):
             for name, rows in data.items():
                 if name not in allowed and name not in optional:
                     continue
+                if name == "discovery_cards":
+                    for row in rows:
+                        row.setdefault("ticket_date", "")
                 cols = [r[1] for r in db.execute(f'PRAGMA table_info("{name}")')]
                 db.execute(f'DELETE FROM "{name}"')
                 db.executemany(
                     f'INSERT INTO "{name}" VALUES(' + ",".join("?" * len(cols)) + ")",
                     ([r[c] for c in cols] for r in rows),
                 )
+            # 恢复到另一台设备后必须重新确认定时联网和模型选择。
+            db.execute("UPDATE discovery_config SET enabled=0")
             db.execute("DELETE FROM peers")
             db.execute(
                 "UPDATE inbox SET status='已断开' WHERE status IN ('待处理','已拟稿')"

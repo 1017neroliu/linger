@@ -20,18 +20,18 @@ def D(offset):
 
 PAGES = {
     "https://official.example.cn/expo": (
-        f"上海 2027 城市规划展 将于 {D(0)} 至 {D(8)} 在上海展览中心举行，"
+        f"上海 {D(0)[:4]} 城市规划展 将于 {D(0)} 至 {D(8)} 在上海展览中心举行，"
         f"门票免费，需预约。来源日期 {D(-10)}。"
     ),
     "https://news.example.cn/ticket": (
-        f"周杰伦 2027 演唱会 上海站 开票时间 {D(-1)}，门票 680 元起，"
-        f"发布时间 {D(-9)}。"
+        f"周杰伦 {D(-1)[:4]} 演唱会 上海站 开票时间 {D(-1)}，门票 680 元起，"
+        f"发布时间 {D(-11)}。"
     ),
     "https://blog.example.cn/agents": (
-        f"LangGraph 教程：图编排 状态 检查点 更新于 {D(-8)}，可本地运行示例。"
+        f"LangGraph 教程：图编排 状态 检查点 更新于 {D(-12)}，可本地运行示例。"
     ),
     "https://blog.example.cn/agents-old": (
-        f"LangGraph 旧版教程 更新于 {D(-8)}。"
+        f"LangGraph 旧版教程 更新于 {D(-12)}。"
     ),
 }
 def fake_model_factory(interests_items, cards_items, calls=None):
@@ -58,6 +58,7 @@ def seed_history(s):
     # 敏感红线
     s.add(1, "user", "我和家人吵架了，想贷款处理家庭矛盾")
     s.add(1, "assistant", "嗯")
+    s.add(1, "user", "提醒我周杰伦演唱会开票")
     atomic(s.memory / "MEMORY.md", "我的银行卡密码和负债情况\n偏好：喜欢摄影")
 
 
@@ -133,6 +134,7 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
             topic="LangGraph", kind="domain", source_id=1,
             quote="想顺便学学LangGraph", confidence="high", future_date="",
         ),
+        dict(topic="周杰伦", kind="entity", source_id=7, quote="提醒我周杰伦演唱会开票", confidence="high", future_date=""),
         # 敏感引用（原文含家庭矛盾/贷款）——硬过滤
         dict(
             topic="家庭矛盾", kind="domain", source_id=5,
@@ -153,7 +155,7 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
     cards_items = [
         dict(
             interest="上海城市规划展", source_index=0, kind="dynamic",
-            title="上海城市规划展免费预约", summary="12月20日至28日在上海展览中心，免费需预约。",
+            title="上海城市规划展免费预约", summary="上海展览中心，免费需预约。",
             reason="你提到打算下周去看展", quote="我打算下周去看上海城市规划展",
             start_date=D(0), end_date=D(8), published=D(-10),
             price="", free=True, location="上海展览中心", official=True,
@@ -162,26 +164,29 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
         # 同一事件另一来源：合并去重（不同 URL 类似标题）
         dict(
             interest="上海城市规划展", source_index=1, kind="dynamic",
-            title="上海城市规划展 2026 预约指南", summary="城市规划展免费。",
-            reason="你提到打算下周去看展", quote="我打算下周去看展",
+            title="上海城市规划展免费预约指南", summary="城市规划展免费。",
+            reason="你提到打算下周去看展", quote="我打算下周去看上海城市规划展",
             start_date=D(0), end_date=D(8), published="",
             price="", free=True, location="上海展览中心", official=False,
             chat_prompt="",
         ),
+        dict(interest="上海城市规划展", source_index=2, kind="dynamic",
+             title="不相关的演唱会", summary="演唱会开票", quote="我打算下周去看上海城市规划展",
+             start_date=D(-1), price="680 元起", location="上海"),
         # 票务：日期出现在来源，价格必须匹配原文
         dict(
-            interest="上海城市规划展", source_index=2, kind="dynamic",
-            title="周杰伦演唱会上海站开票", summary="12月19日开票，680元起。",
-            reason="你提到打算下周去看展", quote="我打算下周去看上海城市规划展",
-            start_date=D(-1), end_date="", published=D(-9),
+            interest="周杰伦", source_index=5, kind="dynamic",
+            title="周杰伦演唱会上海站开票", summary="上海站开票，680元起。",
+            reason="开票提醒", quote="提醒我周杰伦演唱会开票",
+            ticket_date=D(-1), start_date="", end_date="", published=D(-11),
             price="680 元起", free=False, location="上海", official=False,
             chat_prompt="",
         ),
         # 编造价格 -> 丢弃
         dict(
-            interest="上海城市规划展", source_index=2, kind="dynamic",
+            interest="周杰伦", source_index=5, kind="dynamic",
             title="编造价格的活动", summary="门票 99 元。",
-            reason="你提到打算下周去看展", quote="我打算下周去看上海城市规划展",
+            reason="开票提醒", quote="提醒我周杰伦演唱会开票",
             start_date=D(-1), end_date="", published="",
             price="99 元", free=False, location="上海", official=False,
             chat_prompt="",
@@ -191,7 +196,7 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
             interest="LangGraph", source_index=3, kind="idea",
             title="LangGraph 上手", summary="读官方教程跑通示例。",
             reason="你提到想学 LangGraph", quote="我说过我精通 LangGraph",
-            start_date="", end_date="", published=D(-8),
+            start_date="", end_date="", published=D(-12),
             price="", free=False, location="", official=False,
             chat_prompt="一起学 LangGraph",
         ),
@@ -200,7 +205,7 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
             interest="LangGraph", source_index=3, kind="idea",
             title="LangGraph 上手教程", summary="按官方教程跑通图编排与检查点。",
             reason="你提到想顺便学 LangGraph", quote="想顺便学学LangGraph",
-            start_date="", end_date="", published=D(-8),
+            start_date="", end_date="", published=D(-12),
             price="", free=False, location="", official=False,
             chat_prompt="一起学 LangGraph",
         ),
@@ -220,8 +225,10 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
             return [
                 dict(title="上海城市规划展 官方预约", url="https://official.example.cn/expo", snippet=f"{D(0)} 上海展览中心 免费", published=D(-10)),
                 dict(title="上海城市规划展预约指南", url="https://guide.example.cn/expo", snippet="", published=""),
-                dict(title="周杰伦演唱会上海站", url="https://news.example.cn/ticket", snippet=f"{D(-1)} 开票 680元起", published=D(-9)),
+                dict(title="周杰伦演唱会上海站", url="https://news.example.cn/ticket", snippet=f"{D(-1)} 开票 680元起", published=D(-11)),
             ]
+        if "周杰伦" in query:
+            return [dict(title="周杰伦演唱会上海站", url="https://news.example.cn/ticket")]
         if "langgraph" in query.lower():
             return [
                 dict(title="LangGraph 教程", url="https://blog.example.cn/agents", snippet="图编排", published=""),
@@ -258,7 +265,7 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
         assert state["usage"]["searches"] == 0
 
         result = await post("discovery/run")
-        assert result["ok"] and result["created"] >= 3, result
+        assert result["ok"] and result["created"] == 3, result
         # 搜索词只含提炼主题词，不含聊天原文，且未包含敏感主题
         queries = result["queries"]
         assert any("上海城市规划展" in q for q in queries)
@@ -278,23 +285,24 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
         assert any("LangGraph" in t for t in titles)
         # 同事件两来源合并为一张
         expo = [x for x in cards if "城市规划展" in x["title"]]
-        assert len(expo) == 1 and len(expo[0]["sources"]) >= 1
+        assert len(expo) == 1 and len(expo[0]["sources"]) == 2
         # 本地活动必须有地点/日期/免费明说
         assert expo[0]["location"] and expo[0]["starts_at"] and expo[0]["free"]
         # 理由可追溯到证据
         assert expo[0]["reason_quote"] in "我打算下周去看上海城市规划展，想顺便学学LangGraph"
         # 来源日期与活动日期分开
         ticket = next((x for x in cards if "周杰伦" in x["title"]), None)
-        assert ticket and ticket["starts_at"] and ticket["published"]
-        assert ticket["starts_at"] != ticket["published"]
+        assert ticket and ticket["ticket_date"] == D(-1) and not ticket["starts_at"]
+        assert ticket["published"] == D(-11)
         # 用量与预估费用可见
         assert state["usage"]["searches"] >= 2
         assert state["last_run_at"]
 
-        # 跨天已推无新进展不重推 / 去重
+        # 模拟隔日再次搜索，保留之前的事件和指纹。
+        c._transport.app.state.discovery.store.db.execute("UPDATE discovery_cards SET day=date('now','-2 day')")
         before = len(cards)
         result2 = await post("discovery/run")
-        assert result2["created"] == 0
+        assert result2["generated"] == 0
         after = (await get("discovery"))["cards"]
         assert len(after) == before
 
@@ -318,7 +326,7 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
         assert st["cards"] and all(x["id"] != idea["id"] for x in st["cards"])
         lang = next(i for i in st["interests"] if i["topic"] == "LangGraph")
         assert lang["status"] == "paused" and lang["score"] < 1
-        result3 = await post("discovery/run")
+        await post("discovery/run")
         st = await get("discovery")
         assert all("LangGraph" not in x["topic"] for x in st["cards"])
 
@@ -404,10 +412,11 @@ def test_local_activity_requires_confirmed_city_and_official_source(tmp_path, mo
         # 未确认城市：不推本地活动
         await setup_config(get, post, city="")
         r = await post("discovery/run")
+        assert r["searches"] == 0
         assert (await get("discovery"))["cards"] == []
         # 确认城市后推送
         await setup_config(get, post, city="上海")
-        r = await post("discovery/run")
+        await post("discovery/run")
         st = await get("discovery")
         assert len(st["cards"]) == 1
         assert st["cards"][0]["location"] == "上海展览中心"
@@ -435,7 +444,6 @@ def test_schedule_catch_up_once(tmp_path, monkeypatch):
         app = c._transport.app
         disc = app.state.discovery
         s = disc.store
-        cfg = discovery.config(s)
         # 模拟离线数日后启动：只补跑一次
         future = datetime.now().astimezone() + timedelta(days=3)
         s.db.execute("UPDATE discovery_config SET last_slot='' WHERE id=1")
@@ -450,5 +458,194 @@ def test_schedule_catch_up_once(tmp_path, monkeypatch):
         tomorrow = future + timedelta(days=1)
         fourth = await disc.tick(tomorrow)
         assert fourth is not None
+        # 当日定时点前启动时，只补最近一个错过的计划。
+        s.db.execute("UPDATE discovery_config SET schedule_hour=8")
+        early = (tomorrow + timedelta(days=5)).replace(hour=7)
+        assert await disc.tick(early)
+        assert await disc.tick(early) is None
+        assert discovery.config(s)["last_slot"].startswith(
+            (early.date() - timedelta(days=1)).isoformat()
+        )
 
     asyncio.run(scenario(tmp_path, check))
+
+
+def test_switch_service_and_disable(tmp_path, monkeypatch):
+    async def check(c, get, post, wait):
+        store = c._transport.app.state.discovery.store
+        key = "synthetic-search-key"
+        await setup_config(get, post, provider="brave", key=key)
+        for payload in [
+            dict(provider="tavily"),
+            dict(provider="duckduckgo", model_provider="offline"),
+        ]:
+            assert (await c.post("discovery/config", json=payload)).status_code == 400
+            assert discovery.api_key(store) == key
+        assert key not in store.clean(key)
+        await setup_config(get, post, enabled=False)
+        assert (await c.post("discovery/run", json={})).status_code == 409
+
+    asyncio.run(scenario(tmp_path, check))
+
+
+def test_memory_cursor_and_clear(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(agent, "model", fake_model_factory([], [], calls))
+
+    async def check(c, get, post, wait):
+        await setup_config(get, post)
+        store = c._transport.app.state.discovery.store
+        path = store.memory / "USER.md"
+        atomic(path, "我想学习钢琴")
+        await post("discovery/run")
+        await post("discovery/run")
+        assert calls == ["interests"]
+        atomic(path, "我想学习钢琴\n我想学习小提琴")
+        await post("discovery/clear")
+        await post("discovery/run")
+        assert calls == ["interests"]
+
+    asyncio.run(scenario(tmp_path, check))
+
+
+def test_date_requires_matching_year_and_calendar_day():
+    assert not discovery.date_in_text("2027-01-01", "2026年1月1日")
+    assert not discovery.date_in_text("2027-01-01", "2027-01-012")
+    assert not discovery.date_in_text("2027-02-30", "2027-02-30")
+
+
+def test_source_merge_at_cap(tmp_path, monkeypatch):
+    text = "我想学摄影"
+    items = [
+        dict(
+            topic="摄影",
+            kind="domain",
+            source_id=1,
+            quote=text,
+            confidence="high",
+            future_date="",
+        )
+    ]
+    cards = [
+        dict(
+            interest="摄影",
+            source_index=i,
+            kind="idea",
+            title="摄影教程",
+            summary="摄影教程入门示例",
+            reason="你说过虚构的话",
+            quote=text,
+            start_date="",
+            end_date="",
+            published="",
+            price="",
+            free=False,
+            location="",
+            official=i == 1,
+            chat_prompt="",
+        )
+        for i in range(2)
+    ]
+
+    async def search(*args):
+        return [
+            dict(title="摄影教程", url=f"https://example.org/{i}") for i in range(2)
+        ]
+
+    async def fetch(url):
+        return "摄影教程入门示例，介绍如何设置相机曝光与快门参数。"
+
+    monkeypatch.setattr(agent, "model", fake_model_factory(items, cards))
+    monkeypatch.setattr(discovery, "search_web", search)
+    monkeypatch.setattr(discovery, "fetch_page", fetch)
+
+    async def check(c, get, post, wait):
+        store = c._transport.app.state.discovery.store
+        store.db.execute("INSERT INTO sessions VALUES(1,'示例')")
+        store.add(1, "user", text)
+        await setup_config(get, post, daily_cards=1)
+        await post("discovery/run")
+        (card,) = (await get("discovery"))["cards"]
+        assert len(card["sources"]) == 2 and card["url"].endswith("/1")
+        assert "虚构" not in card["reason"]
+        assert (await post("discovery/run"))["searches"] == 0
+        await setup_config(get, post, daily_cards=2)
+        await post("sessions/manage", ids=[1], action="archive")
+        assert (await post("discovery/run"))["searches"] == 0
+        await post("discovery/interests/1", action="delete")
+        assert not (await get("discovery"))["cards"]
+
+    asyncio.run(scenario(tmp_path, check))
+
+
+def test_repeat_pending_and_failed_search(tmp_path, monkeypatch):
+    import httpx
+
+    searches = []
+
+    async def search(store, provider, query, limit):
+        searches.append(query)
+        raise httpx.ReadTimeout("timeout")
+
+    async def model(store, provider, messages, allow, **kwargs):
+        sources = json.loads(messages[-1]["content"])["sources"]
+        assert all("工资" not in s["text"] for s in sources)
+        items = [
+            dict(
+                topic="摄影",
+                kind="domain",
+                source_id=s["id"],
+                quote=s["text"],
+                confidence="low" if "同事" in s["text"] else "high",
+                future_date="明天",
+            )
+            for s in sources
+        ]
+        yield "text", json.dumps(dict(items=items + items))
+
+    monkeypatch.setattr(discovery, "search_web", search)
+    monkeypatch.setattr(agent, "model", model)
+
+    async def check(c, get, post, wait):
+        s = c._transport.app.state.discovery.store
+        s.db.execute("INSERT INTO sessions VALUES(1,'摄影')")
+        await setup_config(get, post, city="上海")
+        s.add(1, "user", "摄影构图和色彩")
+        s.add(1, "user", "同事工资是多少")
+        await post("discovery/run")
+        assert not (await get("discovery"))["interests"]
+        s.add(1, "user", "同事也爱摄影")
+        await post("discovery/run")
+        s.add(1, "user", "我想学摄影")
+        await post("discovery/run")
+        (topic,) = (await get("discovery"))["interests"]
+        assert topic["status"] == "pending" and topic["mentions"] == 3 and not searches
+        await post(f"discovery/interests/{topic['id']}", action="confirm")
+        assert (await c.post("discovery/run", json={})).status_code == 502
+        assert searches == ["摄影 教程 最新"]
+        assert (await get("discovery"))["usage"]["searches"] == 1
+
+    asyncio.run(scenario(tmp_path, check))
+
+
+def test_restore_previous_discovery_schema(tmp_path):
+    import maintenance
+    from jobs import Jobs
+
+    store = Store(tmp_path / "before")
+    Jobs(store)
+    discovery.init(store)
+    store.db.execute("ALTER TABLE discovery_cards DROP COLUMN ticket_date")
+    store.db.execute("INSERT INTO discovery_cards(title) VALUES('历史推荐')")
+    store.db.execute("UPDATE discovery_config SET enabled=1,provider='duckduckgo'")
+    password = "synthetic-review-backup"
+    blob = maintenance.export(store, password)
+    store.db.close()
+    target = tmp_path / "restored"
+    maintenance.restore(blob, password, target)
+    restored = Store(target)
+    assert not discovery.config(restored)["enabled"]
+    assert restored.rows("SELECT title,ticket_date FROM discovery_cards") == [
+        dict(title="历史推荐", ticket_date="")
+    ]
+    restored.db.close()

@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import os
 import re
 import secrets
@@ -199,14 +198,14 @@ def create_app(root=None):
 
     @app.post("/api/models")
     async def save_model(m: Profile):
-        if active or jobs.running or app.state.design_tasks:
+        if active or jobs.running or app.state.design_tasks or app.state.discovery.lock.locked():
             raise HTTPException(409, "请等待对话或生成任务结束")
         if not m.name.strip() or db.clean(m.name) != m.name:
             raise HTTPException(400, "模型名称格式不正确")
         if m.kind != "openai":
             if m.key not in (None, ""):
                 raise HTTPException(400, "模型名或密钥格式不正确")
-        elif m.key is not None and (
+        elif m.key and (
             not re.fullmatch("[!-~]{10,512}", m.key) or m.key in m.model
         ):
             raise HTTPException(400, "模型名或密钥格式不正确")
@@ -239,7 +238,7 @@ def create_app(root=None):
 
     @app.post("/api/models/{ident}/delete")
     async def drop_model(ident: int):
-        if active or jobs.running or app.state.design_tasks:
+        if active or jobs.running or app.state.design_tasks or app.state.discovery.lock.locked():
             raise HTTPException(409, "请等待对话或生成任务结束")
         try:
             db.delete_profile(ident)
@@ -287,7 +286,7 @@ def create_app(root=None):
 
     @app.post("/api/config")
     async def config(c: Config):
-        if active or jobs.running or app.state.design_tasks:
+        if active or jobs.running or app.state.design_tasks or app.state.discovery.lock.locked():
             raise HTTPException(409, "请等待对话或生成任务结束")
         if (
             c.key
