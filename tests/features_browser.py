@@ -82,6 +82,16 @@ async def check(root):
             p.on("dialog", lambda d: d.accept())
             await p.goto(url)
             await p.wait_for_selector("#examples button")
+            async def check_profile_entry():
+                await p.locator("dialog[open] .personal").wait_for()
+                assert p.url.endswith("#settings/profile")
+                await p.keyboard.press("Escape")
+                await p.wait_for_selector("dialog[open]", state="hidden")
+
+            await p.click("#topPortrait")
+            await check_profile_entry()
+            await p.locator(".chatTitle").press("Enter")
+            await check_profile_entry()
             # 模型下拉应包含自定义 profile，并带 data-kind
             options = await p.locator("#provider option").evaluate_all(
                 "els=>els.map(e=>[e.value,e.dataset.kind,e.textContent])"
@@ -159,6 +169,26 @@ async def check(root):
             await p.wait_for_function("()=>document.querySelector('#attachmentTray').hidden")
             # 复制 AI 输出
             reply = p.locator("#log .assistant").last
+            icons = await reply.locator(".replyActions button").evaluate_all(
+                "buttons => Object.fromEntries(buttons.map(b => [b.textContent.trim(), b.querySelector('svg')?.dataset.icon]))"
+            )
+            for label, icon in {
+                "有帮助": "thumbUp",
+                "没帮助": "thumbDown",
+                "提炼为技能": "chatLook",
+                "保存为产物并编辑": "save",
+            }.items():
+                assert icons.get(label) == icon, (label, icons)
+            for label, hint in {"提炼为技能": "设置触发词", "保存为产物并编辑": "确认标题"}.items():
+                button = reply.locator(".replyActions").get_by_text(label, exact=True)
+                await button.hover()
+                assert hint in await button.get_attribute("title")
+            steps_hint = await p.evaluate(r"""() => {
+                const el = document.createElement('div');
+                replyActions(el, '1. 准备\n2. 执行', 0);
+                return el.querySelector('[data-icon="chatLook"]').closest('button').title;
+            }""")
+            assert "这些步骤" in steps_hint and "设置触发词" in steps_hint
             await reply.locator(".replyActions").get_by_text("复制", exact=True).click()
             copied = await p.evaluate("navigator.clipboard.readText()")
             assert "图像已收到" in copied, copied
@@ -252,6 +282,8 @@ async def check(root):
             await p.set_viewport_size({"width": 390, "height": 844})
             await p.wait_for_timeout(300)
             await audit("chat-390")
+            await p.locator(".chatTitle").click(position={"x": 48, "y": 20})
+            await check_profile_entry()
             await p.goto(url + "/#settings")
             await p.wait_for_selector(".settingsGroups")
             await p.click('[data-settings-group="models"]')

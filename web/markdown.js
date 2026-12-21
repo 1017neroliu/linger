@@ -85,15 +85,20 @@ function setFeedback(el, value) {
 function replyActions(el, text, session) {
   if (!text.trim()) return;
   const bar = add(el, "div", "", "replyActions");
-  action(bar, "复制", (e) => copyText(text, e.currentTarget));
-  action(bar, "导出 Markdown", () =>
+  function replyButton(icon, label, handler) {
+    const button = action(bar, label, handler);
+    button.prepend(lineIcon(icon));
+    return button;
+  }
+  replyButton("copy", "复制", (e) => copyText(text, e.currentTarget));
+  replyButton("export", "导出 Markdown", () =>
     downloadFile(
       new Blob([text], { type: "text/markdown;charset=utf-8" }),
       "linger-reply.md",
     ),
   );
-  action(bar, "朗读", (e) => readAloud(text, e.currentTarget));
-  action(bar, "本机朗读", (e) =>
+  replyButton("play", "朗读", (e) => readAloud(text, e.currentTarget));
+  replyButton("audio", "本机朗读", (e) =>
     localReader.read(text, e.currentTarget),
   ).title = "本机普通话 · 根据播放音量同步口型";
   const mid = () => Number(el.dataset.mid || 0);
@@ -107,7 +112,7 @@ function replyActions(el, text, session) {
       return false;
     }
   }
-  const up = action(bar, "有帮助", async () => {
+  const up = replyButton("thumbUp", "有帮助", async () => {
     if (!mid()) return;
     const previous = el._rating || 0;
     const next = previous === 1 ? 0 : 1;
@@ -121,7 +126,7 @@ function replyActions(el, text, session) {
   up.dataset.feedback = "1";
   up.ariaPressed = "false";
   up.title = "回答有帮助";
-  const down = action(bar, "没帮助", () => {
+  const down = replyButton("thumbDown", "没帮助", () => {
     if (!mid()) return;
     const box = bar.parentElement.querySelector(".feedbackReason");
     if (!box) return;
@@ -165,12 +170,14 @@ function replyActions(el, text, session) {
     .split("\n")
     .filter((line) => /^\s*(?:#{1,4} |[-*] |\d+[.、)] |第.{1,3}步)/.test(line));
   const multiple = steps.length >= 2;
-  action(bar, multiple ? "将这些步骤保存为技能" : "提炼为技能", () =>
+  replyButton("chatLook", multiple ? "将这些步骤保存为技能" : "提炼为技能", () =>
     extensions("技能", "请检查并编辑提取的方法，确认后才会启用。", {
       body: (multiple ? steps.join("\n") : text).slice(0, 4000),
     }),
-  );
-  action(bar, "保存为产物并编辑", () => {
+  ).title = multiple
+    ? "将这些步骤填入技能编辑器。设置触发词并保存后，下次对话就能复用。"
+    : "将这条回答填入技能编辑器。设置触发词并保存后，下次对话就能复用。";
+  replyButton("save", "保存为产物并编辑", () => {
     modal("保存为 Markdown 产物");
     const form = add(panel, "form", "");
     const title = field(
@@ -196,16 +203,5 @@ function replyActions(el, text, session) {
       await refresh();
       await showDraft(d.draft, "编辑正文");
     });
-  });
-  const icons = [
-    "copy",
-    "export",
-    "play",
-    "audio",
-    "chatLook",
-    "save",
-    "thumbUp",
-    "thumbDown",
-  ];
-  icons.forEach((name, i) => bar.children[i].prepend(lineIcon(name)));
+  }).title = "确认标题后，将这条回答保存为 Markdown 文档并打开编辑器。可随时查看历史版本。";
 }

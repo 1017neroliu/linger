@@ -254,7 +254,8 @@ async function personal(selected) {
       openSession(r.sid);
     });
 }
-$("#personal").onclick = $("#companion").onclick = () => personal();
+for (const entry of [$("#personal"), $("#companion"), $(".chatTitle")])
+  entry.onclick = () => personal();
 $("#shortcuts").onclick = () => {
   modal("快捷指令");
   add(panel, "p", "只填入输入框，检查后再发送。斜杠指令适用于离线模式。");

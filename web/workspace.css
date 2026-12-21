@@ -745,6 +745,14 @@ dialog.page .singleColumn {
   display: flex;
   gap: 8px;
   align-items: center;
+  padding: 4px 8px;
+  margin-left: -8px;
+  background: transparent;
+  color: inherit;
+}
+:root[data-theme] .chatTitle:is(:hover, :focus-visible) {
+  background: var(--wash);
+  color: var(--accent);
 }
 #topPortrait {
   width: 32px;
