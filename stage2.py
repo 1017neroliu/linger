@@ -37,11 +37,18 @@ def lifecycle(jobs):
         app.state.restarting = False
         task = asyncio.create_task(runtime.supervise(app, jobs, log))
         app.state.scheduler = task
+        discovery = getattr(app.state, "discovery", None)
+        discovery_task = (
+            asyncio.create_task(discovery.scheduler()) if discovery else None
+        )
         try:
             yield
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            if discovery_task:
+                discovery_task.cancel()
+                await asyncio.gather(discovery_task, return_exceptions=True)
             pending = list(getattr(app.state, "design_tasks", {}).values())
             for work in pending:
                 work.cancel()

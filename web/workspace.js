@@ -54,6 +54,7 @@ const workspace = (() => {
   const routes = {
     形象与运行状态: "settings/profile",
     检索记忆: "settings/search",
+    联网推荐与兴趣画像: "settings/discovery",
     记忆手册: "settings/memory",
     操作记录: "settings/history",
     "浏览器与 MCP": "settings/tools",
@@ -115,6 +116,7 @@ const workspace = (() => {
     "settings/search": "memory",
     "settings/memory": "memory",
     "settings/organize": "memory",
+    "settings/discovery": "memory",
     "settings/history": "data",
     "settings/migration": "data",
     "settings/backup": "data",
@@ -184,6 +186,7 @@ const workspace = (() => {
               portrait.preview();
             }
           });
+    if (page === "settings/discovery") return discovery.settings();
     if (page === "settings") return modal("设置");
     if (page === "activity") return daily.inbox();
     if (page === "ideas") return daily.ideas();
@@ -215,6 +218,9 @@ const workspace = (() => {
   $("#migration").onclick = () => extensions("数据安全检查");
   $("#technical").onclick = () => openModels(true);
   $("#organize").onclick = () => desk("整理");
+  $("#discoverySettings").onclick = () => {
+    if (typeof discovery !== "undefined") discovery.settings();
+  };
   $("#budget").onclick = () => desk("预算");
   $("#conversations").onclick = () => {
     close();

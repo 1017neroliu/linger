@@ -55,6 +55,8 @@ const daily = (() => {
       action(content, "添加目标", () => desk("目标"));
       action(content, "记录偏好", () => openNotes());
     }
+    const disc = add(drawer, "div", "", "discoveryHost");
+    discovery.renderIdeas(disc);
     const ordered = today.ideas
       .slice(offset)
       .concat(today.ideas.slice(0, offset));
@@ -95,6 +97,7 @@ const daily = (() => {
       day: "numeric",
       weekday: "short",
     });
+    discoveryHome();
     const summary = add(area, "div", "", "dailyText");
     add(summary, "strong", "今日摘要 · " + date);
     action(summary, `${today.unread} 条待处理动态`, inbox);
@@ -173,6 +176,12 @@ const daily = (() => {
     else if (lead) action(todo, "继续上次的对话", () => openRelated(lead.sid));
     else add(todo, "span", "暂时没有待办");
     action(todo, "提醒与巡检", plan);
+  }
+  function discoveryHome() {
+    const host = $("#examples");
+    if (!host) return;
+    const box = add(host, "div", "", "discoveryHome");
+    discovery.renderHome(box);
   }
   function idea(parent, c, compact = false) {
     const box = add(parent, "div", "", compact ? "idea compact" : "idea");
@@ -326,6 +335,8 @@ const daily = (() => {
     const links = add(drawer, "div", "", "switches");
     for (const tab of tabs) action(links, tab, () => desk(tab));
     action(links, "任务中心", tasks);
+    const disc = add(drawer, "div", "", "discoveryHost");
+    discovery.renderDynamics(disc);
     const list = add(drawer, "div", "", "inboxList");
     const wait = add(list, "p", "正在读取动态…", "emptyState loading");
     async function more(before = 0) {

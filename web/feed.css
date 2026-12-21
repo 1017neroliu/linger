@@ -360,3 +360,57 @@ body #examples .lead button {
 .dailyText p {
   margin: 5px 0;
 }
+/* 每日联网推荐 */
+.discoveryBlock,
+.discoveryHome {
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--paper);
+  text-align: left;
+}
+.discoveryBlock > strong,
+.discoveryHome > strong {
+  display: block;
+  margin-bottom: 6px;
+}
+.discoveryCard {
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 12px;
+  margin: 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.discoveryCard strong {
+  font-size: 15px;
+}
+.discoveryCard p {
+  margin: 0;
+  font-size: 13px;
+}
+.discoveryMeta,
+.discoverySource,
+.discoveryHint {
+  font-size: 12px;
+  color: var(--muted);
+}
+.discoverySource a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.discoveryReason {
+  color: var(--muted);
+}
+.discoveryOff {
+  color: var(--muted);
+  font-weight: 600;
+}
+.discoveryInterest details p {
+  font-size: 12px;
+  color: var(--muted);
+}

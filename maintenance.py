@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+import discovery
 from jobs import Jobs
 from storage import Store, atomic
 
@@ -176,10 +177,21 @@ def restore(blob, password, target):
         db = store.db
         try:
             Jobs(store)
+            discovery.init(store)
             data = doc["data"]
             allowed = set(tables(db))
+            optional = {
+                "discovery_config",
+                "discovery_state",
+                "discovery_interests",
+                "discovery_cards",
+                "discovery_seen",
+                "discovery_muted",
+                "discovery_usage",
+            }
+            allowed -= optional
             if (
-                set(data)
+                (set(data) - optional)
                 | {
                     "integrations",
                     "job_parts",
@@ -205,6 +217,8 @@ def restore(blob, password, target):
                 raise ValueError("备份版本不兼容")
             db.execute("BEGIN")
             for name, rows in data.items():
+                if name not in allowed and name not in optional:
+                    continue
                 cols = [r[1] for r in db.execute(f'PRAGMA table_info("{name}")')]
                 db.execute(f'DELETE FROM "{name}"')
                 db.executemany(

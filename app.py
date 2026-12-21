@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, HttpUrl
 
 import agent
 import assistant_feed
+import discovery
 import json
 import identity
 import live
@@ -94,6 +95,7 @@ def create_app(root=None):
     stage4.routes(app, jobs, active)
     identity.routes(app, jobs, active)
     live.routes(app, db)
+    discovery.routes(app, jobs)
 
     @app.middleware("http")
     async def local(request: Request, call_next):
