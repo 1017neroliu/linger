@@ -10,6 +10,7 @@ let simulate = false,
   controller,
   draft;
 const pendingFiles = [];
+let uploadSession = 0, uploading = false;
 const attachmentUrls = new Map();
 function providerKind(value = provider.value) {
   if (value === "offline") return "offline";
@@ -473,7 +474,9 @@ async function openSession(id) {
   $("#hide").click();
   log.replaceChildren();
   input.value = "";
-  pendingFiles.length = 0;
+  uploadSession++;
+  for (const file of pendingFiles.splice(0))
+    void api(`attachments/${file.id}/delete`, {}).catch(warn);
   renderTray();
   for (const url of attachmentUrls.values()) URL.revokeObjectURL(url);
   attachmentUrls.clear();
@@ -646,10 +649,12 @@ $("#attach").onclick = () => $("#attachInput").click();
 $("#attachInput").onchange = async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
-  if (!files.length) return;
+  if (!files.length || uploading || controller) return;
   if (pendingFiles.length + files.length > 8) {
-    warn(Error("每条消息最多添加 8 个附件"));
+    return warn(Error("每条消息最多添加 8 个附件"));
   }
+  const session = uploadSession;
+  uploading = true;
   const button = $("#attach");
   button.disabled = true;
   button.ariaBusy = "true";
@@ -668,12 +673,18 @@ $("#attachInput").onchange = async (e) => {
         throw Error(
           friendlyError((await res.json().catch(() => ({}))).detail),
         );
-      pendingFiles.push(await res.json());
+      const attachment = await res.json();
+      if (session !== uploadSession) {
+        await api(`attachments/${attachment.id}/delete`, {});
+        break;
+      }
+      pendingFiles.push(attachment);
     }
   } catch (err) {
     warn(err);
   } finally {
-    button.disabled = false;
+    uploading = false;
+    button.disabled = !!controller;
     button.ariaBusy = "false";
     renderTray();
     syncRequired();
@@ -713,6 +724,7 @@ function attachResume(el, m) {
   );
 }
 async function sendChat(text, resume = null) {
+  if (uploading) return warn(Error("请等待附件上传完成"));
   if ((!text && !pendingFiles.length) || controller) return;
   if (resume && !text) return;
   portrait.dismiss();

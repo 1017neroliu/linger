@@ -397,3 +397,14 @@ def test_switch_model_keeps_context_and_records_source(tmp_path, monkeypatch):
             restored.db.close()
 
     asyncio.run(check())
+
+
+def test_long_attachments_preserve_question(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    question = '请比较这四份附件的共同点'
+    store.add(1, 'user', question)
+    monkeypatch.setattr(store, 'attachment_notes', lambda mid: ['正文' * 1500] * 4)
+    summary, recent = store.context(1)
+    assert recent[-1]['content'].startswith(question)
+    assert len(summary) + len(recent[-1]['content']) <= 10000
+    store.db.close()

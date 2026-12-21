@@ -547,7 +547,12 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
             if row["role"] == "user":
                 notes = self.attachment_notes(row["id"])
                 if notes:
-                    body = body + "\n\n" + "\n".join(notes)
+                    # 保留当前问题，附件均分剩余空间，避免末尾附件挤掉提问。
+                    if not recent:
+                        capacity = max(capacity, min(len(body), CONTEXT_LIMIT))
+                    room = (capacity - len(body) - 1) // len(notes) - 1
+                    if room > 0:
+                        body += "\n\n" + "\n".join(note[:room] for note in notes)
             if len(body) > capacity:
                 if recent:
                     rows.append(row)
