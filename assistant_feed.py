@@ -212,8 +212,13 @@ def routes(app, store, active):
             stamp,
         )
         counts = store.rows(
-            "SELECT count(*) unread,coalesce(sum(kind='提醒'),0) pending FROM activity_items WHERE seen=0 AND later<=?",
-            stamp,
+            """SELECT count(*) FILTER (WHERE seen=0 AND later<=?) unread,
+                      count(*) FILTER (WHERE seen=0 AND later<=? AND kind='提醒') pending,
+                      count(*) FILTER (WHERE seen=1 AND later<=?) read_count,
+                      count(*) FILTER (WHERE later>?) later_count,
+                      min(later) FILTER (WHERE later>?) next_later
+               FROM activity_items""",
+            stamp, stamp, stamp, stamp, stamp,
         )[0]
         return dict(
             goals=goals(store),
@@ -221,7 +226,7 @@ def routes(app, store, active):
             reminders=reminders,
             rhythm=rhythm,
             pending_items=store.rows(
-                "SELECT title FROM activity_items WHERE seen=0 AND later<=? ORDER BY id DESC LIMIT 2",
+                "SELECT id,title FROM activity_items WHERE seen=0 AND later<=? ORDER BY id DESC LIMIT 2",
                 stamp,
             ),
             **counts,
@@ -335,13 +340,14 @@ def routes(app, store, active):
             )
             updated.add(key)
             titles.add(i.title)
-        count = len(updated & {c["key"] for c in ideas(store)})
+        keys = [c["key"] for c in ideas(store) if c["key"] in updated]
+        count = len(keys)
         if count:
             store.notify(
                 0, "点子更新", f"有 {count} 条新点子可查看", "打开首页查看最新建议。"
             )
         store.audit(None, "点子推荐", f"更新 {count} 条")
-        return dict(count=count)
+        return dict(count=count, keys=keys)
 
     @app.post("/api/ideas/feedback")
     async def feedback(req: Feedback):
@@ -388,12 +394,34 @@ def routes(app, store, active):
         return dict(content=f"{sum(r['amount'] for r in rows)} 条新动态 · {summary}")
 
     @app.get("/api/activity")
-    async def activity_items(before: int = 0):
+    async def activity_items(
+        before: int = 0, folder: Literal["all", "unread", "read", "later"] = "all"
+    ):
+        filters = {
+            "all": "1",
+            "unread": "seen=0 AND later<=?",
+            "read": "seen=1 AND later<=?",
+            "later": "later>?",
+        }
+        args = [] if folder == "all" else [time.time()]
         return store.rows(
-            "SELECT id,sid,draft,kind,title,stamp,seen,later FROM activity_items WHERE (?=0 OR id<?) ORDER BY id DESC LIMIT 50",
-            before,
-            before,
+            "SELECT id,sid,draft,kind,title,stamp,seen,later FROM activity_items "
+            f"WHERE (?=0 OR id<?) AND {filters[folder]} ORDER BY id DESC LIMIT 50",
+            before, before, *args,
         )
+
+    @app.get("/api/activity/{ident}")
+    async def activity_detail(ident: int):
+        rows = store.rows(
+            """SELECT a.*,l.design,l.job,l.runs,
+                      CASE WHEN json_valid(d.base) THEN json_extract(d.base,'$.kind') END AS image_task
+               FROM activity_items a LEFT JOIN activity_links l ON l.item=a.id
+               LEFT JOIN design_tasks d ON d.id=l.design WHERE a.id=?""",
+            ident,
+        )
+        if not rows:
+            raise HTTPException(404, "动态不存在")
+        return rows[0]
 
     @app.post("/api/activity/{ident}/{action}")
     async def read(ident: int, action: Literal["open", "later", "unread", "read"]):
@@ -403,10 +431,7 @@ def routes(app, store, active):
             (int(action in ("read", "open")), later, int(action != "later"), ident),
         ).rowcount:
             raise HTTPException(404, "动态不存在")
-        return store.rows(
-            "SELECT a.*,l.design,l.job,l.runs, json_extract(d.base,'$.kind') AS image_task FROM activity_items a LEFT JOIN activity_links l ON l.item=a.id LEFT JOIN design_tasks d ON d.id=l.design WHERE a.id=?",
-            ident,
-        )[0]
+        return await activity_detail(ident)
 
     @app.post("/api/sessions/manage")
     async def manage(req: Manage):

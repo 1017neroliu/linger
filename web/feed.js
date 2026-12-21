@@ -2,7 +2,11 @@
 const daily = (() => {
   let today,
     version = 0,
-    offset = 0,
+    latest = new Set(),
+    showAll = false,
+    startedAt,
+    modelName,
+    failed = false,
     loading = false,
     generation,
     ideaStatus = "",
@@ -27,7 +31,9 @@ const daily = (() => {
     const id = ++version;
     const value = await api("today");
     if (id !== version) return;
+    const due = today?.next_later && today.next_later * 1000 <= Date.now();
     today = value;
+    if (!drawer.hidden) drawer.querySelector(".inboxList")?.updateCounts?.(due);
     const signature = JSON.stringify([
       today,
       provider.value,
@@ -38,34 +44,60 @@ const daily = (() => {
     render();
   }
 
+  function elapsed() {
+    const seconds = Math.floor((performance.now() - startedAt) / 1000);
+    return `已等待 ${seconds} 秒`;
+  }
   function ideas() {
     workspace.drawer("ideas");
     drawer.replaceChildren();
     const top = add(drawer, "div", "", "feedHead");
     add(top, "strong", "点子");
     action(top, "关闭", workspace.close);
-    discovery.render(add(drawer, "div", "", "discoveryHost"), "idea");
-    const content = add(drawer, "div", "", "allIdeas");
-    if (!today) return add(content, "p", "正在整理点子…");
-    if (ideaStatus) add(content, "p", ideaStatus).role = "status";
-    if (today.ideas.length) {
-      if (loading) action(content, "取消生成", () => generation.abort());
-      else action(content, "生成新点子", generate, true);
-    } else {
-      add(content, "p", "记录一个目标或偏好，方便我为你准备点子。");
-      action(content, "添加目标", () => desk("目标"));
-      action(content, "记录偏好", () => openNotes());
+    if (!today) return add(drawer, "p", "正在读取点子…", "allIdeas");
+    const panel = add(drawer, "div", "", "ideaGeneration");
+    const heading = add(panel, "div", "", "ideaGenerationHead");
+    const title = loading ? "正在生成点子…" : failed ? "生成未完成" : "根据记忆生成点子";
+    add(heading, "strong", title).prepend(lineIcon("ideas"));
+    if (loading) {
+      action(heading, "取消生成", () => generation.abort());
+      const progress = add(panel, "progress", "");
+      progress.ariaLabel = "正在生成点子";
+      const info = add(panel, "div", "", "ideaGenerationInfo");
+      add(info, "span", modelName);
+      add(info, "span", elapsed(), "ideaElapsed");
+      add(panel, "small", "可以先关闭面板，稍后回到点子查看。刷新网页会中断等待。");
+    } else if (today.ideas.length) {
+      action(heading, failed ? "重新生成" : "生成新点子", generate, true);
     }
-    const ordered = today.ideas
-      .slice(offset)
-      .concat(today.ideas.slice(0, offset));
-    for (const c of [
-      ...ordered.filter((c) => c.generated).slice(0, 3),
-      ...ordered.filter((c) => !c.generated),
-    ]) {
-      if (c.generated) idea(content, c);
-      else {
-        const row = card(content, c.label, c.text);
+    const status = add(panel, "p", "");
+    status.role = "status";
+    status.textContent = loading ? "正在等待模型返回行动建议。" : ideaStatus ||
+      (today.ideas.length ? "从目标、偏好和未完成的对话里，挑出可以着手做的事。" : "先记录一个目标或偏好，作为生成点子的依据。");
+    if (!loading && !today.ideas.length) {
+      action(panel, "添加目标", () => desk("目标"));
+      action(panel, "记录偏好", () => openNotes());
+    }
+    const content = add(drawer, "div", "", "allIdeas");
+    const cards = today.ideas.filter(c => c.generated).sort(
+      (a, b) => Number(latest.has(b.key)) - Number(latest.has(a.key)),
+    );
+    if (cards.length) {
+      add(content, "strong", `${loading ? "已有点子" : "我的点子"} · ${cards.length}`, "ideaSectionTitle");
+      for (const c of showAll ? cards : cards.slice(0, 3)) idea(content, c);
+      if (cards.length > 3)
+        action(content, showAll ? "收起更多点子" : `查看其余 ${cards.length - 3} 条点子`, () => {
+          showAll = !showAll;
+          ideas();
+        });
+    }
+    discovery.render(add(drawer, "div", "", "discoveryHost"), "idea");
+    const clues = today.ideas.filter(c => !c.generated);
+    if (clues.length) {
+      const sources = add(drawer, "details", "", "ideaClues");
+      add(sources, "summary", `可用的记忆线索 · ${clues.length}`);
+      for (const c of clues) {
+        const row = card(sources, c.label, c.text);
         if (c.sid) action(row, "继续", () => openRelated(c.sid));
         action(row, "稍后", async () => {
           await api("ideas/feedback", { key: c.key, choice: "later" });
@@ -82,10 +114,8 @@ const daily = (() => {
       rail = $("#today");
     area.replaceChildren();
     rail.replaceChildren();
-    const cards = today.ideas
-      .slice(offset)
-      .concat(today.ideas.slice(0, offset));
-    const featured = cards.find((c) => c.generated);
+    const cards = today.ideas;
+    const featured = cards.find(c => c.generated && latest.has(c.key)) || cards.find(c => c.generated);
     const goal = today.goals[0];
     const lead = cards.find(
       (c) => !c.generated && c.sid && c.sid !== goal?.sid,
@@ -134,7 +164,7 @@ const daily = (() => {
       inbox,
     );
     for (const entry of today.pending_items)
-      action(rail, "待处理 · " + entry.title, inbox);
+      action(rail, "待处理 · " + entry.title, () => inbox(entry.id));
     const head = add(area, "div", "", "feedHead");
     add(head, "strong", "今天的点子");
     if (cards.length)
@@ -143,7 +173,11 @@ const daily = (() => {
         loading ? "取消生成" : featured ? "换一批" : "生成建议",
         loading ? () => generation.abort() : generate,
       );
-    action(head, "全部点子", ideas);
+    action(head, loading ? "查看生成进度" : "全部点子", ideas);
+    if (loading) {
+      const progress = add(area, "progress", "", "ideaHomeProgress");
+      progress.ariaLabel = "正在生成点子";
+    }
     for (const target of [area, rail]) {
       if (featured) idea(target, featured, target === rail);
       else {
@@ -169,7 +203,7 @@ const daily = (() => {
     if (lead && (featured || lead !== cards[0]))
       action(todo, lead.text, () => openRelated(lead.sid));
     else if (today.pending_items.length)
-      action(todo, today.pending_items[0].title, inbox);
+      action(todo, today.pending_items[0].title, () => inbox(today.pending_items[0].id));
     else if (goal) action(todo, goal.step, () => openRelated(goal.sid));
     else if (pending.length) action(todo, pending[0].text, tasks);
     else if (lead) action(todo, "继续上次的对话", () => openRelated(lead.sid));
@@ -184,7 +218,7 @@ const daily = (() => {
   }
   function idea(parent, c, compact = false) {
     const box = add(parent, "div", "", compact ? "idea compact" : "idea");
-    add(box, "small", c.generated ? "为你推荐" : "记忆线索");
+    add(box, "small", latest.has(c.key) && !loading ? "本次生成" : "为你推荐");
     add(box, "strong", c.title);
     add(box, "p", c.value);
     if (parent.classList.contains("allIdeas")) {
@@ -242,25 +276,16 @@ const daily = (() => {
     action(bar, "稍后再说", () => feedback("later")).title = "一小时后再显示";
     action(bar, "不感兴趣", () => feedback("reject")).title =
       "七天内不推荐同类点子";
-    if (compact || parent !== $("#examples")) action(bar, "换一批", generate);
+    if (compact && !loading) action(bar, "换一批", generate);
   }
   async function generate() {
     if (loading || !today) return;
-    if (today.ideas.length && (providerKind() === "offline" || simulate)) {
-      offset = (offset + 1) % today.ideas.length;
-      render();
-    }
-    if (!today.ideas.length) {
-      await sync();
-      return;
-    }
+    if (!today.ideas.length) return ideas();
     if (providerKind() === "offline" || simulate) {
-      $("#progress").textContent = "生成建议需要选择可用模型。";
-      const host = drawer.querySelector(".allIdeas");
-      if (host && !drawer.hidden)
-        add(host, "p", "请先在对话顶部选择可用模型。");
-      $("#hint").textContent =
-        "正在浏览本地记录。切换模型后可生成新的行动建议。";
+      failed = false;
+      ideaStatus = simulate ? "请在模型设置中关闭模拟断网，再生成点子。" : "请先在顶部选择本机或云端模型，再生成点子。";
+      ideas();
+      drawer.scrollTop = 0;
       return;
     }
     const p = provider.value;
@@ -273,9 +298,18 @@ const daily = (() => {
     )
       return;
     generation = new AbortController();
+    startedAt = performance.now();
+    modelName = serviceName(p);
+    failed = false;
     ideaStatus = "";
     loading = true;
     render();
+    if (drawer.hidden || !drawer.querySelector(".allIdeas")) ideas();
+    drawer.scrollTop = 0;
+    const timer = setInterval(() => {
+      const clock = drawer.querySelector(".ideaElapsed");
+      if (clock) clock.textContent = elapsed();
+    }, 1000);
     try {
       const result = await api(
         "ideas/generate",
@@ -286,19 +320,22 @@ const daily = (() => {
         false,
         generation.signal,
       );
-      offset = 0;
-      previous = "";
-      await sync();
-      $("#hint").textContent = result.count
-        ? `已更新 ${result.count} 条点子`
-        : "暂时没有新的建议。";
+      latest = new Set(result.keys);
+      showAll = false;
+      ideaStatus = result.count
+        ? `已生成 ${result.count} 条点子，排在列表最前面。`
+        : "这次没有新的建议。可以补充目标或偏好后再试。";
+      try {
+        await sync();
+      } catch {
+        ideaStatus = "生成已结束，暂时无法读取结果。请检查本机服务并刷新页面。";
+      }
     } catch (e) {
-      $("#hint").textContent =
-        e.name === "AbortError"
-          ? "已停止等待，已发出的请求仍可能计费。"
-          : friendlyError(e.message);
+      failed = e.name !== "AbortError";
+      ideaStatus = failed ? friendlyError(e.message) : "已停止等待，已发出的请求仍可能计费。";
     } finally {
-      ideaStatus = $("#hint").textContent;
+      clearInterval(timer);
+      if (drawer.hidden) $("#hint").textContent = ideaStatus;
       loading = false;
       render();
     }
@@ -321,7 +358,7 @@ const daily = (() => {
     $("#hide").click();
     await openSession(id);
   }
-  async function inbox() {
+  async function inbox(target) {
     $("#hide").click();
     $("#inboxHint").hidden = true;
     $("#orb").classList.remove("unread");
@@ -336,110 +373,196 @@ const daily = (() => {
     action(links, "任务中心", tasks);
     const disc = add(drawer, "div", "", "discoveryHost");
     discovery.render(disc, "dynamic");
+    const filters = add(drawer, "div", "", "inboxFilters");
+    const notice = add(drawer, "div", "", "inboxNotice");
+    notice.role = "status";
     const list = add(drawer, "div", "", "inboxList");
-    const wait = add(list, "p", "正在读取动态…", "emptyState loading");
-    async function more(before = 0) {
-      const rows = await api("activity?before=" + before).finally(() =>
-        wait.remove(),
-      );
-      if (!before && !rows.length)
-        add(list, "p", "没有新动态。提醒、目标进展和巡检变化会显示在这里。", "emptyState").prepend(lineIcon("inbox"));
-      for (const r of rows) {
-        const box = add(list, "div", "", "entry");
-        const later = r.later * 1000 > Date.now();
-        box.classList.toggle("unread", !r.seen && !later);
-        add(
-          box,
-          "small",
-          `${later ? "稍后 · " + stamp(r.later) : r.seen ? "已读" : "未读"} · ${r.kind} · ${new Date(r.stamp).toLocaleString()}`,
-        );
-        const update = async (a) => {
-          const item = await api(`activity/${r.id}/${a}`, {});
-          await sync();
-          return item;
-        };
-        const main = action(box, r.title, async () => {
-          const item = await update("open");
-          box.classList.remove("unread");
-          box.querySelector("small").textContent = "已读 · " + r.kind;
-          main.disabled = true;
-          const body = add(box, "div", "", "entryBody");
-          if (!watchMessage(body, item.content))
-            renderMarkdown(body, item.content);
-          if (item.draft)
-            action(box, "查看产物", () => {
-              workspace.close();
-              showDraft(item.draft);
-            });
-          if (item.design)
-            action(box, "查看候选或重试", () => {
-              if (controller) return;
-              workspace.close();
-              chatLook.begin(false, item.design);
-            });
-          if (
-            item.design &&
-            item.image_task &&
-            /^形象设计(失败|超时|已取消)/.test(r.title)
-          ) {
-            const status = add(
-              box,
-              "small",
-              "按原任务重新调用 Cloudflare，点击即同意发送原描述或参考主图，可能计费。",
-            );
-            status.role = "status";
-            action(box, "重试生成", (e) =>
-              chatLook.retryTask(item.design, e.currentTarget, status),
-            );
-          }
-          if (!item.design && item.sid)
-            action(box, "关联对话", () => openRelated(item.sid));
-          else if (item.kind === "点子生成失败")
-            action(box, "重试生成", () => {
-              workspace.close();
-              generate();
-            });
-          else if (!item.design) action(box, "查看点子", ideas);
-          if (item.job)
-            action(box, "重新执行", async () => {
-              const j = (await api("jobs")).find((j) => j.id === item.job);
-              if (!j || j.runs !== item.runs)
-                return alert("任务已有后续执行，请查看任务中心最新状态");
-              if (
-                !confirm(
-                  `重新执行「${j.text}」？${j.kind === "agent" ? "将再次发送任务内容给模型，可能计费。" : j.kind === "watch" ? "可能重新访问原网页。" : ""}`,
-                )
-              )
-                return;
-              await api(`jobs/${j.id}/again`, { runs: j.runs });
-              workspace.close();
-              tasks();
-            });
-          toggle.textContent = "标为未读";
-          r.seen = 1;
-        });
-        main.className = "entryTitle";
-        const toggle = action(
-          box,
-          r.seen ? "标为未读" : "标为已读",
-          async () => {
-            await update(r.seen ? "unread" : "read");
-            inbox();
-          },
-        );
-        action(box, later ? "移回未读" : "稍后处理", async () => {
-          await update(later ? "unread" : "later");
-          inbox();
-        });
+    const labels = { unread: "未读", read: "已读", later: "稍后" };
+    const buttons = {};
+    let folder, revision = 0;
+    for (const [key, label] of Object.entries(labels)) {
+      buttons[key] = action(filters, label, () => {
+        notice.textContent = "";
+        show(key);
+      });
+    }
+    function counts(due) {
+      if (!today) return;
+      const values = { unread: today.unread, read: today.read_count, later: today.later_count };
+      for (const [key, label] of Object.entries(labels)) {
+        buttons[key].textContent = `${label} ${values[key]}`;
+        buttons[key].ariaPressed = String(key === folder);
       }
-      if (rows.length === 50) {
-        const b = action(list, "加载更早动态", () => {
-          b.remove();
-          more(rows.at(-1).id);
-        });
+      if (due && folder !== "read") {
+        notice.textContent = "稍后处理的动态已到时间，已移回未读。";
+        show(folder);
       }
     }
-    await more();
+    function empty() {
+      if (!list.childElementCount)
+        add(list, "p", {
+          unread: "没有未读动态。已处理的消息可在「已读」中查看。",
+          read: "暂无已读动态。",
+          later: "暂无稍后事项。选择「稍后处理」后，动态会在一小时后回到未读。",
+        }[folder], "emptyState").prepend(lineIcon("inbox"));
+    }
+    async function show(key, before = 0) {
+      const id = ++revision;
+      folder = key;
+      counts(false);
+      if (!before) list.replaceChildren();
+      const wait = add(list, "p", "正在读取动态…", "emptyState loading");
+      const rows = await api(`activity?folder=${key}&before=${before}`).finally(() => wait.remove());
+      if (id !== revision || !list.isConnected) return;
+      for (const row of rows) entry(row, key);
+      if (rows.length === 50) {
+        const more = action(list, "加载更早动态", () => {
+          more.remove();
+          show(key, rows.at(-1).id);
+        });
+      }
+      empty();
+    }
+    function entry(r, key) {
+      const box = add(list, "div", "", "entry");
+      const meta = add(box, "small", "");
+      const main = action(box, r.title || r.kind || "查看动态", toggleDetails);
+      main.className = "entryTitle";
+      const details = add(box, "div", "", "entryDetails");
+      details.hidden = true;
+      details.id = `activity-detail-${r.id}`;
+      const bar = add(box, "div", "", "ideaActions");
+      const view = action(bar, "查看详情", toggleDetails);
+      for (const button of [main, view]) button.setAttribute("aria-controls", details.id);
+      const toggle = action(bar, "", () => move(r.seen ? "unread" : "read"));
+      const defer = action(bar, key === "later" ? "移回未读" : "稍后处理", () =>
+        move(key === "later" ? "unread" : "later"));
+      if (key !== "later") defer.title = "移到稍后，一小时后自动回到未读";
+      box.onclick = (e) => {
+        if (!e.target.closest("button, a, .entryDetails") && !window.getSelection()?.toString())
+          toggleDetails();
+      };
+      function paint() {
+        const status = key === "later" ? `稍后 · ${stamp(r.later)} 回到未读` : r.seen ? "已读" : "未读";
+        box.classList.toggle("unread", !r.seen && key !== "later");
+        meta.textContent = `${status} · ${r.kind} · ${new Date(r.stamp).toLocaleString()}`;
+        toggle.textContent = r.seen ? "标为未读" : "标为已读";
+        view.textContent = details.hidden ? "查看详情" : "收起详情";
+        main.ariaExpanded = view.ariaExpanded = String(!details.hidden);
+      }
+      function remove() {
+        box.remove();
+        empty();
+      }
+      async function request(op) {
+        if (box.inert) return;
+        box.inert = true;
+        try {
+          const path = `activity/${r.id}`;
+          return op ? await api(`${path}/${op}`, {}) : await api(path);
+        } catch (error) {
+          notice.textContent = friendlyError(error.message);
+        } finally {
+          box.inert = false;
+        }
+      }
+      async function move(op) {
+        const item = await request(op);
+        if (!item) return;
+        if (box.isConnected) {
+          notice.textContent = op === "later" ? `已移到「稍后」，${stamp(item.later)} 自动回到未读。` :
+            op === "read" ? "已移到「已读」，可随时查看详情。" : "已移回「未读」。";
+          if (op === key) { details.hidden = true; paint(); }
+          else remove();
+        }
+        await sync();
+      }
+      async function toggleDetails() {
+        if (!details.hidden) {
+          details.hidden = true;
+          if (key === "unread" && r.seen) remove();
+          else paint();
+          return;
+        }
+        if (!details.childElementCount) {
+          const item = await request(key === "unread" ? "open" : null);
+          if (!item) return;
+          if (!box.isConnected) return sync();
+          r.seen = item.seen;
+          renderDetail(details, item);
+        }
+        details.hidden = false;
+        paint();
+        if (key === "unread") {
+          notice.textContent = "已自动标为已读，收起后可在「已读」中查看。";
+          await sync();
+        }
+      }
+      paint();
+      if (r.id === target) {
+        target = null;
+        box.scrollIntoView({ block: "nearest" });
+        toggleDetails();
+      }
+    }
+    await sync();
+    if (!list.isConnected) return;
+    list.updateCounts = counts;
+    await show(today?.unread ? "unread" : today?.later_count ? "later" : today?.read_count ? "read" : "unread");
+  }
+  function renderDetail(details, item) {
+    const body = add(details, "div", "", "entryBody");
+    const content = item.content?.trim() || "这条动态没有附加正文。";
+    if (!watchMessage(body, content)) renderMarkdown(body, content);
+    if (item.draft)
+      action(details, "查看产物", () => {
+        workspace.close();
+        showDraft(item.draft);
+      });
+    if (item.design)
+      action(details, "查看候选或重试", () => {
+        if (controller) return;
+        workspace.close();
+        chatLook.begin(false, item.design);
+      });
+    if (
+      item.design &&
+      item.image_task &&
+      /^形象设计(失败|超时|已取消)/.test(item.title)
+    ) {
+      const status = add(
+        details,
+        "small",
+        "按原任务重新调用 Cloudflare，点击即同意发送原描述或参考主图，可能计费。",
+      );
+      status.role = "status";
+      action(details, "重试生成", (e) =>
+        chatLook.retryTask(item.design, e.currentTarget, status),
+      );
+    }
+    if (!item.design && item.sid)
+      action(details, "关联对话", () => openRelated(item.sid));
+    else if (item.kind === "点子生成失败")
+      action(details, "重试生成", () => {
+        workspace.close();
+        generate();
+      });
+    else if (!item.design) action(details, "查看点子", ideas);
+    if (item.job)
+      action(details, "重新执行", async () => {
+        const j = (await api("jobs")).find((j) => j.id === item.job);
+        if (!j || j.runs !== item.runs)
+          return alert("任务已有后续执行，请查看任务中心最新状态");
+        if (
+          !confirm(
+            `重新执行「${j.text}」？${j.kind === "agent" ? "将再次发送任务内容给模型，可能计费。" : j.kind === "watch" ? "可能重新访问原网页。" : ""}`,
+          )
+        )
+          return;
+        await api(`jobs/${j.id}/again`, { runs: j.runs });
+        workspace.close();
+        tasks();
+      });
   }
   function rhythm() {
     if (!today) return;

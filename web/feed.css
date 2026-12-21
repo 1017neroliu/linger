@@ -414,3 +414,80 @@ body #examples .lead button {
   font-size: 12px;
   color: var(--muted);
 }
+.inboxFilters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+.inboxFilters button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-primary, #001926);
+}
+.inboxNotice {
+  min-height: 0;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+.entryDetails[hidden] {
+  display: none;
+}
+.entryDetails {
+  margin-top: 8px;
+}
+
+/* 点子生成与结果共享同一面板，进度条只表示请求仍在进行。 */
+.ideaGeneration {
+  padding: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--wash);
+  overflow-wrap: anywhere;
+}
+.ideaGenerationHead,
+.ideaGenerationHead strong,
+.ideaGenerationInfo {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ideaGenerationHead,
+.ideaGenerationInfo {
+  justify-content: space-between;
+}
+.ideaGenerationHead .lineIcon {
+  color: var(--accent);
+  width: 20px;
+  height: 20px;
+}
+.ideaGeneration p {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+.ideaGenerationInfo,
+.ideaGeneration small {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ideaGeneration progress,
+#examples .ideaHomeProgress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 12px 0;
+  accent-color: var(--accent);
+}
+.ideaSectionTitle {
+  margin-top: 20px;
+}
+.allIdeas + .discoveryHost {
+  margin-top: 20px;
+}
+.ideaClues summary {
+  cursor: pointer;
+  padding: 12px 0;
+  color: var(--muted);
+}

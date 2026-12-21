@@ -159,8 +159,12 @@ async def check(root, out):
                 "#today"
             ) and "协议提醒" in await p.inner_text("#today")
             assert await p.locator("#examples .idea").count() == 1
-            await p.click("#ideas")
+            await p.locator('.ideaGeneration [role="status"]', has_text="已生成 4 条").wait_for()
+            assert p.url.endswith("#ideas")
             assert await p.locator(".allIdeas .idea").count() == 3
+            await p.get_by_text("查看其余 1 条点子", exact=True).click()
+            assert await p.locator(".allIdeas .idea").count() == 4
+            await p.get_by_text("收起更多点子", exact=True).click()
             await p.keyboard.press("Escape")
             await p.locator("#examples .idea summary").first.click()
             assert (
@@ -171,11 +175,29 @@ async def check(root, out):
             paused.set()
             await p.locator("#examples .feedHead").get_by_text("换一批").click()
             await p.click("article .primary")
+            await p.wait_for_selector(".ideaGeneration progress:not([value])")
+            await wait_for("!document.querySelector('.ideaElapsed').textContent.includes(' 0 秒')")
             await shot("01-progress")
-            await p.locator("#examples").get_by_text("取消生成").click()
+            await p.keyboard.press("Escape")
+            await p.locator("#examples").get_by_text("查看生成进度").click()
+            await p.locator(".ideaGeneration").get_by_text("取消生成").click()
             await asyncio.wait_for(cancelled.wait(), 3)
-            await p.get_by_text("已停止等待", exact=False).wait_for()
+            await p.locator(".ideaGeneration", has_text="已停止等待").wait_for()
+            assert not await p.locator(".ideaGeneration progress").count()
             await shot("01-stopped")
+            paused.clear()
+            await p.set_viewport_size({"width": 390, "height": 844})
+            await p.route("**/api/ideas/generate", lambda route: route.fulfill(
+                status=502, json={"detail": "模型暂时不可用"}
+            ), times=1)
+            await p.locator(".ideaGeneration .primary").click()
+            await p.click("article .primary")
+            await p.locator(".ideaGeneration", has_text="模型暂时不可用").wait_for()
+            assert await p.evaluate("document.querySelector('#inboxView').scrollWidth <= innerWidth")
+            await p.locator(".ideaGeneration").get_by_text("重新生成").click()
+            await p.click("article .primary")
+            await p.locator(".ideaGeneration", has_text="这次没有新的建议").wait_for()
+            await p.set_viewport_size({"width": 1440, "height": 980})
             await p.click("#ideas")
             await p.locator(".allIdeas .idea").nth(1).get_by_text("不感兴趣").click()
             await wait_for("document.querySelectorAll('.allIdeas .idea').length===2")

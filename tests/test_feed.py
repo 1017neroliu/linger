@@ -129,3 +129,22 @@ def test_feed_feedback_and_goals(tmp_path, monkeypatch):
         assert not (await get("today"))["goals"]
 
     asyncio.run(scenario(tmp_path, check))
+
+
+def test_activity_detail_folders_and_later_cycle(tmp_path):
+    async def check(c, get, post, wait):
+        store = Store(tmp_path)
+        ident = store.notify(0, "提醒", "例会", "会议室 3")
+        detail = await c.get(f"activity/{ident}")
+        assert detail.status_code == 200 and detail.json()["content"] == "会议室 3"
+        assert len(await get("activity?folder=unread")) == 1
+        await post(f"activity/{ident}/later")
+        assert not await get("activity?folder=unread")
+        later = await get("activity?folder=later")
+        assert len(later) == 1 and later[0]["later"] > time.time()
+        await post(f"activity/{ident}/unread")
+        assert len(await get("activity?folder=unread")) == 1
+        await post(f"activity/{ident}/read")
+        assert len(await get("activity?folder=read")) == 1
+
+    asyncio.run(scenario(tmp_path, check))
