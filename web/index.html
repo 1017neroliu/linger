@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>灵儿 · Linger</title>
     <link rel="icon" href="/terminal.svg" />
     <link rel="stylesheet" href="/vendor/katex.min.css" />
@@ -90,7 +90,7 @@
           <option value="openai">OpenAI</option>
         </select>
       </header>
-      <section>
+      <section id="conversation" tabindex="0" aria-label="对话内容">
         <div id="intro">
           <div class="reactor" aria-hidden="true">
             <img src="/pixel.svg" alt="" />
@@ -108,9 +108,14 @@
           hidden
         ></div>
       </section>
-      <div class="bottom">
+      <div class="latestAnchor">
+        <button type="button" id="latestMessage" hidden>↓ 回到最新消息</button>
+      </div>
+      <div class="chatStatus">
         <div id="progress" role="status"></div>
         <div id="approval" hidden></div>
+      </div>
+      <div class="bottom">
         <form id="chat">
           <textarea
             maxlength="8000"

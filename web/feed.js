@@ -691,7 +691,6 @@ function decisionCard(c, enabled = true) {
       el.title = "这轮选择已结束";
     }
   } else add(box, "small", "也可以直接输入你的回答");
-  scroll();
   return box;
 }
 let archiveMode = false;

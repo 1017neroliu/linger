@@ -1656,3 +1656,61 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 
   :root[data-theme] #log .userRow .user { max-width: 96%; }
   :root[data-theme] .attachment { max-width: 100%; }
 }
+
+/* 页面只占一个视口。对话、侧栏和较长的审批内容分别滚动。 */
+html, body { overflow: hidden; }
+body > main {
+  min-height: 0;
+  overflow: clip;
+  container-type: size;
+}
+main > header, main > .bottom { flex: none; }
+#conversation {
+  flex: 1 1 0;
+  min-height: 0;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+#conversation > #log { flex: none; }
+main > .latestAnchor { position: relative; flex: none; height: 0; z-index: 1; }
+main > .chatStatus {
+  width: min(850px, 100%);
+  margin-inline: auto;
+  padding-inline: 12px;
+  min-height: 0;
+  max-height: 35cqh;
+  flex: 0 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.chatStatus #approval { max-height: none; overflow: visible; }
+.chatStatus:has(#approval:not([hidden])) #progress { display: none; }
+#chat #attachmentTray { max-height: 14cqh; overflow: auto; }
+#latestMessage {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 24px;
+  box-shadow: var(--elevation);
+}
+main:has(#approval:not([hidden])) #latestMessage { display: none; }
+@container (max-height: 600px) {
+  :root[data-theme] main > header { padding-block: 4px; }
+  :root[data-theme] main > .bottom { padding-block: 4px max(4px, env(safe-area-inset-bottom)); }
+  :root[data-theme] main #chat { padding: 6px 8px; }
+  :root[data-theme] main #chat textarea { height: 2em; margin-bottom: 4px; }
+  :root[data-theme] main #chat .keyHint { display: none; }
+  :root[data-theme] main #privacy { margin-top: 0; }
+  main > .chatStatus { max-height: 27cqh; }
+}
+@container (max-height: 460px) {
+  :root[data-theme] main #chat > div:last-child { flex-wrap: nowrap; overflow-x: auto; }
+  :root[data-theme] main #chat > div:last-child button { flex: none; white-space: nowrap; }
+  :root[data-theme] main #contextUsage, main #privacy { display: none; }
+  main #attachmentTray { max-height: 10cqh; }
+}

@@ -75,7 +75,6 @@ function userMessage(text, attachments = [], feedback = null) {
           ? `已反馈：没帮助 · ${feedback.reason}`
           : "已反馈：没帮助";
   }
-  scroll();
   return wrap;
 }
 function renderAttachments(host, rows, beforeActions = false) {
@@ -186,9 +185,27 @@ function warn(e) {
   }
 }
 window.onunhandledrejection = (e) => warn(e.reason);
+const conversation = $("#conversation");
+const latestMessage = $("#latestMessage");
+let followLatest = true;
 function scroll() {
-  $("section").scrollTop = $("section").scrollHeight;
+  followLatest = true;
+  latestMessage.hidden = true;
+  conversation.scrollTop = conversation.scrollHeight;
 }
+latestMessage.onclick = scroll;
+conversation.addEventListener("scroll", () => {
+  if (!log.childElementCount) return;
+  const gap = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight;
+  followLatest = gap < 24;
+  latestMessage.hidden = followLatest;
+}, { passive: true });
+// 流式输出、图表和审批卡改变高度时，只跟随原本正在阅读末尾的用户。
+const chatResize = new ResizeObserver(() => {
+  if (followLatest && log.childElementCount && $("#intro").hidden) scroll();
+});
+chatResize.observe(log);
+chatResize.observe(conversation);
 function message(role, text) {
   const el = add(log, "div", "", role);
   el.dataset.name = $("#brandName").textContent;
@@ -199,10 +216,7 @@ function message(role, text) {
       /定时巡检发现/.test(text) ? "后台投递 · 定时巡检" : "后台投递 · 任务中心",
       "deliverySource",
     );
-  if (role === "delivery" && watchMessage(el, text)) {
-    scroll();
-    return el;
-  }
+  if (role === "delivery" && watchMessage(el, text)) return el;
   if (role === "partial") {
     el.classList.add("assistant");
     renderArtifact(add(el, "div", ""), text);
@@ -287,7 +301,6 @@ function message(role, text) {
         });
     }
   }
-  scroll();
   return el;
 }
 function streamReply(source = "") {
@@ -299,11 +312,7 @@ function streamReply(source = "") {
     timer;
   function paint() {
     timer = null;
-    const section = $("section"),
-      bottom =
-        section.scrollHeight - section.scrollTop - section.clientHeight < 100;
     renderMarkdown(content, text);
-    if (bottom) scroll();
   }
   return {
     el,
@@ -326,7 +335,6 @@ function streamReply(source = "") {
       if (incomplete) el.classList.add("partial");
       clearTimeout(timer);
       renderArtifact(content, text);
-      scroll();
       replyActions(el, text, session);
       markSources();
     },
@@ -476,6 +484,7 @@ async function openSession(id) {
   showContext();
   $("#hide").click();
   log.replaceChildren();
+  scroll();
   input.value = "";
   uploadSession++;
   for (const file of pendingFiles.splice(0))
@@ -523,6 +532,7 @@ async function openSession(id) {
         if (m === last && m.role === "partial") attachResume(el, m);
       }
       markSources();
+      scroll();
     }
   }
   if (dropped) {
@@ -535,6 +545,7 @@ $("#hide").onclick = () => $("aside").classList.remove("open");
 $("#new").onclick = () => openSession(0);
 function approval(v) {
   const box = $("#approval");
+  box.parentElement.scrollTop = 0;
   box.replaceChildren();
   box.hidden = !v;
   if (!v) return;
@@ -813,6 +824,7 @@ async function sendChat(text, resume = null) {
               .querySelectorAll(".partial .primary")
               .forEach((b) => b.remove());
             userMessage(text, sentAttachments);
+            scroll();
             pendingFiles.length = 0;
             renderTray();
             syncRequired();
@@ -838,7 +850,6 @@ async function sendChat(text, resume = null) {
           reply?.finish();
           reply = null;
           weekendActions(log, v, sid);
-          scroll();
         } else if (kind === "decision") {
           reply?.finish();
           reply = null;
