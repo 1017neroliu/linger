@@ -12,7 +12,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 import discovery
-from core import workflows, experience
+from core import workflows, experience, execution
 from jobs import Jobs
 from storage import Store, atomic
 
@@ -184,6 +184,7 @@ def restore(blob, password, target, *, ledger=()):
             optional = {
                 "pi_sessions",
                 "pi_paths",
+                "pi_budget",
                 "memory_facts",
                 "memory_removed",
                 "memory_anchors",
@@ -195,7 +196,7 @@ def restore(blob, password, target, *, ledger=()):
                 "discovery_muted",
                 "discovery_usage",
             }
-            optional |= {"knowledge_links"} | workflows.TABLES | experience.TABLES
+            optional |= {"knowledge_links"} | workflows.TABLES | experience.TABLES | execution.TABLES
             allowed -= optional
             if (
                 (set(data) - optional)

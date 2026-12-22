@@ -457,7 +457,14 @@ async function desk(tab = currentTab, technical = false) {
       "p",
       "0 表示不设限或未定价。请求按输入字节和最大输出预留，未收到用量时保留估算。金额仅供参考。",
     );
-    submit(f, "保存预算", (v) => update("budget", v));
+    const strict = field(f,"统一限制 Pi 用量","include_pi","1","checkbox",false);
+    strict.checked=!!state.usage.limits.include_pi;
+    add(f,"small","启用后，今日 Pi 已回传的 tokens 计入每日上限。设置任何上限时，不能逐次预留的 Pi 将暂停派发。今日 Pi 金额未知时，统一每日金额上限也会阻止普通请求。");
+    submit(f, "保存预算", (v) => update("budget", {...v,include_pi:strict.checked}));
+    if(state.usage.pi?.length){
+      add(right,"h3","Pi 已回传用量");
+      for(const d of state.usage.pi)card(right,d.day,`${d.tokens} tokens · ${d.calls} 次回传 · 金额未知`);
+    }
     add(right, "h3", "最近用量");
     for (const day of state.usage.days)
       card(

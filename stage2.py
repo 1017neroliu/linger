@@ -35,6 +35,8 @@ def lifecycle(jobs):
     async def lifespan(app):
         log = runtime.runtime_log(jobs.store.root)
         log.info("服务启动")
+        jobs.store.db.execute("UPDATE execution_runs SET state='中断待核' WHERE state='进行中'")
+        jobs.store.db.execute("UPDATE execution_trace SET state='中断待核' WHERE state IN ('待执行','等待确认','已批准')")
         app.state.restarting = False
         task = asyncio.create_task(runtime.supervise(app, jobs, log))
         app.state.scheduler = task

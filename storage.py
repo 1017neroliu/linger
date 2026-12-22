@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 
 import budget
 import skills
-from core import experience
+from core import experience, execution
 from memory import graph
 from memory import context, facts, forget, index, semantic
 
@@ -143,7 +143,7 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         self.notes()
         index.init(self.db)
         self.db.executescript(context.SCHEMA + semantic.SCHEMA + facts.SCHEMA + forget.SCHEMA)
-        self.db.executescript(experience.SCHEMA + graph.SCHEMA)
+        self.db.executescript(experience.SCHEMA + execution.SCHEMA + graph.SCHEMA)
         self.encoder = None
         self.embedding_status = "本机关键词检索 · 未启用语义模型"
 

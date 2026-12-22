@@ -9,6 +9,7 @@ scope = ContextVar("model_scope", default=None)
 
 
 class Limits(BaseModel):
+    include_pi: bool = False
     daily: int = Field(0, ge=0, le=10**10)
     task: int = Field(0, ge=0, le=10**10)
     rate: float = Field(0, ge=0, le=10**6, allow_inf_nan=False)
@@ -20,7 +21,9 @@ def init(db):
     db.executescript(
         """
     CREATE TABLE IF NOT EXISTS limits_config(id INTEGER PRIMARY KEY,daily INTEGER,task INTEGER,rate REAL,money REAL,per_task REAL);
-    INSERT OR IGNORE INTO limits_config VALUES(1,0,0,0,0,0);
+    INSERT OR IGNORE INTO limits_config(id,daily,task,rate,money,per_task) VALUES(1,0,0,0,0,0);
+    CREATE TABLE IF NOT EXISTS pi_budget(id INTEGER PRIMARY KEY, include_pi INTEGER NOT NULL DEFAULT 0);
+    INSERT OR IGNORE INTO pi_budget VALUES(1,0);
     CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY,day TEXT,scope TEXT,provider TEXT,model TEXT,tokens INTEGER,cost REAL,estimated INTEGER);
     CREATE INDEX IF NOT EXISTS usage_day ON usage(day);
     CREATE INDEX IF NOT EXISTS usage_scope ON usage(scope);
@@ -28,8 +31,25 @@ def init(db):
     )
 
 
+def config(store):
+    return store.rows(
+        "SELECT daily,task,rate,money,per_task,include_pi FROM limits_config JOIN pi_budget USING(id) WHERE id=1"
+    )[0]
+
+
+def pi_guard(store):
+    """Pi RPC 当前无法在每次推理前完成预留，严格限额时禁止派发。"""
+    row = config(store)
+    if row["include_pi"] and any(
+        row[k] for k in ("daily", "task", "money", "per_task")
+    ):
+        raise ValueError(
+            "已启用统一预算限制。Pi 无法在每次请求前预留用量，已停止派发。请使用普通模型对话。"
+        )
+
+
 def report(store):
-    limits = store.rows("SELECT daily,task,rate,money,per_task FROM limits_config")[0]
+    limits = config(store)
     daily = store.rows(
         "SELECT day,sum(tokens) tokens,sum(cost) cost,count(*) calls,sum(estimated) estimated FROM usage GROUP BY day ORDER BY day DESC LIMIT 14"
     )
@@ -37,14 +57,17 @@ def report(store):
         "SELECT scope,provider,model,sum(tokens) tokens,sum(cost) cost FROM usage WHERE day=? GROUP BY scope,provider,model ORDER BY max(id) DESC LIMIT 30",
         date.today().isoformat(),
     )
-    return dict(limits=limits, days=daily, tasks=tasks)
+    pi = store.rows(
+        "SELECT substr(stamp,1,10) day,sum(tokens) tokens,count(*) calls FROM pi_usage GROUP BY day ORDER BY day DESC LIMIT 14"
+    )
+    return dict(limits=limits, days=daily, tasks=tasks, pi=pi)
 
 
 class Reservation:
     def __init__(self, store, provider, body):
         self.store = store
         self.id = None
-        limits = store.rows("SELECT * FROM limits_config")[0]
+        limits = config(store)
         day = date.today().isoformat()
         run = scope.get() or uuid4().hex
         total, cost = store.db.execute(
@@ -55,6 +78,14 @@ class Reservation:
             "SELECT coalesce(sum(tokens),0),coalesce(sum(cost),0) FROM usage WHERE scope=?",
             (run,),
         ).fetchone()
+        if limits["include_pi"]:
+            pi_tokens = store.db.execute(
+                "SELECT coalesce(sum(tokens),0) FROM pi_usage WHERE substr(stamp,1,10)=?",
+                (day,),
+            ).fetchone()[0]
+            total += pi_tokens
+            if pi_tokens and limits["money"]:
+                raise ValueError("今日 Pi 费用未知，无法执行统一金额上限，未发起请求")
         per_task = limits["per_task"]
         self.rate = (
             limits["rate"] / 1_000_000

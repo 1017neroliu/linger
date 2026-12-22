@@ -393,11 +393,16 @@ def routes(app, jobs):
 
     @app.post("/api/budget")
     async def limits(b: budget.Limits):
+        if (b.include_pi or budget.config(store)["include_pi"]) and (jobs.running or getattr(app.state, "active_chats", {})):
+            raise HTTPException(409,"请等当前任务结束后启用统一限额")
         if (b.money or b.per_task) and not b.rate:
             raise HTTPException(400, "请填写模型单价")
-        db.execute(
-            "UPDATE limits_config SET daily=?,task=?,rate=?,money=?,per_task=?",
-            (b.daily, b.task, b.rate, b.money, b.per_task),
-        )
-        store.audit(None, "预算", "更新")
+        with change():
+            db.execute(
+                "UPDATE limits_config SET daily=?,task=?,rate=?,money=?,per_task=?",
+                (b.daily, b.task, b.rate, b.money, b.per_task),
+            )
+            if "include_pi" in b.model_fields_set:
+                db.execute("UPDATE pi_budget SET include_pi=? WHERE id=1", (b.include_pi,))
+            store.audit(None, "预算", "更新")
         return True

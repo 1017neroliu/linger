@@ -16,7 +16,7 @@ import discovery
 import json
 import identity
 import live
-from core import workflows, experience
+from core import workflows, experience, execution, intent, plan_review
 from memory import graph
 from memory import facts, forget
 import stage3
@@ -48,6 +48,9 @@ class Probe(BaseModel):
 
 
 class Chat(BaseModel):
+    review: plan_review.Review | None = None
+    answer_only: bool = False
+    continuation: str = Field(default="", max_length=128)
     simulate: bool = False
     provider: str = Field(pattern=PROVIDER)
     text: str = Field(default="", max_length=8000)
@@ -94,9 +97,13 @@ def create_app(root=None):
     facts.routes(app, db)
     workflows.routes(app, jobs)
     experience.routes(app, db)
+    execution.routes(app, db)
+    intent.routes(app, db)
+    plan_review.routes(app, db)
     graph.routes(app, db)
     stage3.routes(app, jobs)
     active = {}
+    app.state.active_chats = active
     forget.routes(app, db, active)
     assistant_feed.routes(app, db, active)
     stage4.routes(app, jobs, active)
@@ -136,6 +143,22 @@ def create_app(root=None):
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
         return Response("输入格式不正确", status_code=422)
+
+    @app.get("/api/workspace/files")
+    async def workspace_files():
+        from tools import file_path
+        result = []
+        for entry in db.workspace.iterdir():
+            try:
+                path = file_path(db, entry.name)
+                if path.is_file() and db.clean(entry.name) == entry.name:
+                    with path.open(encoding="utf8") as source:
+                        body = source.read(5001)
+                    if len(body)<=5000 and "\x00" not in body:
+                        result.append(entry.name)
+            except (ValueError, OSError):
+                continue
+        return sorted(result)
 
     @app.get("/api/home")
     async def home():
@@ -365,6 +388,19 @@ def create_app(root=None):
         text = c.text.strip()
         if db.provider_kind(c.provider) is None:
             raise HTTPException(400, "模型配置不存在")
+        if c.answer_only and (c.continuation or c.resume or db.provider_kind(c.provider)=="offline" or text.startswith("/")):
+            raise HTTPException(400,"仅普通模型问题可禁用本轮工具")
+        if c.review:
+            if c.attachments or c.resume or c.answer_only or db.provider_kind(c.provider)=="offline":
+                raise HTTPException(400,"计划仅可用于普通模型的本地执行")
+            try:
+                plan_review.validate(db,text,c.provider,c.review)
+            except ValueError as exc:
+                raise HTTPException(409,str(exc)) from exc
+        if c.continuation:
+            if c.attachments or c.resume or db.provider_kind(c.provider)=='offline':
+                raise HTTPException(400,'请在原普通对话中使用模型接续，不支持附加文件')
+            intent.validate_resume(db,c.continuation,sid,text)
         if c.resume and c.attachments:
             raise HTTPException(400, "续写时不能添加新附件")
         pending = db.rows(
@@ -393,6 +429,9 @@ def create_app(root=None):
         if not db.rows("SELECT id FROM sessions WHERE id=?", sid) or sid in active:
             raise HTTPException(409, "会话不存在或正在运行")
         run = Run(db, sid, jobs)
+        run.reviewed_plan = c.review
+        run.answer_only = c.answer_only
+        run.continuation = c.continuation
         run.simulate = c.simulate
         if c.resume:
             last = db.rows(
