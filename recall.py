@@ -1,5 +1,6 @@
 import hashlib
 import math
+import os
 import re
 from collections import Counter
 from datetime import datetime
@@ -31,22 +32,28 @@ def sources(store):
             continue
         for i, line in enumerate(path.read_text(encoding="utf8").splitlines(), 1):
             if line.strip() and not line.startswith("[已过期]") and not expired(line):
-                yield f"{path.name}:{i}", store.clean(line), datetime.fromtimestamp(
-                    path.stat().st_mtime
-                ).isoformat(timespec="minutes")
+                yield (
+                    f"{path.name}:{i}",
+                    store.clean(line),
+                    datetime.fromtimestamp(path.stat().st_mtime).isoformat(
+                        timespec="minutes"
+                    ),
+                )
     for m in store.rows(
-        "SELECT id,sid,content,created FROM messages LEFT JOIN message_time USING(id) WHERE role='user' AND content NOT LIKE '/%' ORDER BY id DESC"
+        "SELECT id,sid,content,created FROM messages LEFT JOIN message_time USING(id) WHERE role='user' AND content NOT LIKE '/%' AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid) ORDER BY id DESC"
     ):
-        yield f"会话 {m['sid']} · 消息 {m['id']}", store.clean(m["content"]), m[
-            "created"
-        ] or "早期消息"
+        yield (
+            f"会话 {m['sid']} · 消息 {m['id']}",
+            store.clean(m["content"]),
+            m["created"] or "早期消息",
+        )
 
 
 def signature(source, text):
     return hashlib.sha256((source + "\n" + text).encode()).hexdigest()
 
 
-def search(store, query):
+def legacy_search(store, query):
     tokens = list(terms(query))[:64]
     if not tokens:
         return []
@@ -77,3 +84,30 @@ def search(store, query):
         hits.append((score, doc))
     db.execute("DELETE FROM temp.lookup")
     return [d for _, d in sorted(hits, key=lambda x: -x[0])[:8]]
+
+
+def search(store, query):
+    from memory.index import candidates
+
+    if os.getenv("LINGER_RECALL") == "legacy":
+        return legacy_search(store, query)
+    q = vector(list(terms(query))[:64])
+    if not q:
+        return []
+    hits = []
+    for doc, rank in candidates(store, q):
+        v = vector(terms(doc["text"]))
+        score = sum(n * v.get(w, 0) for w, n in q.items()) - rank / (1 - rank)
+        hits.append((score, doc))
+    keyword = [doc for _, doc in sorted(hits, key=lambda x: -x[0])[:40]]
+    if store.encoder:
+        from memory import semantic
+
+        try:
+            return semantic.merge(
+                keyword, semantic.nearest(store, query, store.encoder)
+            )
+        except Exception:
+            store.encoder = None
+            store.embedding_status = "本机语义查询失败，已退回关键词检索"
+    return keyword[:8]

@@ -24,6 +24,7 @@ import agent
 import news_agent
 import tools
 import recall
+from core.experience import paused
 import studio
 import budget
 from storage import atomic, now
@@ -447,6 +448,7 @@ def recent_sources(store, limit=80, *, rescan=False):
     backlog = older > 0 and not store.rows(
         """SELECT 1 FROM messages m WHERE m.id>? AND role='user' AND content NOT LIKE '/%'
            AND NOT EXISTS(SELECT 1 FROM session_flags WHERE sid=m.sid AND archived=1)
+           AND NOT EXISTS(SELECT 1 FROM pi_sessions WHERE sid=m.sid)
            AND NOT EXISTS(SELECT 1 FROM peers WHERE sid=m.sid) LIMIT 1""",
         cursor,
     )
@@ -458,6 +460,7 @@ def recent_sources(store, limit=80, *, rescan=False):
         LEFT JOIN message_time t ON t.id=m.id
         WHERE m.id>? AND (?=0 OR m.id<?) AND m.role='user' AND m.content NOT LIKE '/%'
         AND NOT EXISTS(SELECT 1 FROM session_flags f WHERE f.sid=m.sid AND f.archived=1)
+        AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=m.sid)
         AND NOT EXISTS(SELECT 1 FROM peers p WHERE p.sid=m.sid)
         ORDER BY m.id """
         + ("DESC" if descending else "ASC")
@@ -853,6 +856,8 @@ CARD_SCHEMA = {
 
 
 def valid_evidence(store, ev, memory):
+    if ev.get("sid") and paused(store,ev["sid"]):
+        return False
     if not ev.get("quote") or has_sensitive(ev["quote"]):
         return False
     if ev.get("manual") is True:
@@ -862,6 +867,7 @@ def valid_evidence(store, ev, memory):
     rows = store.rows(
         """SELECT content FROM messages WHERE id=? AND sid=? AND role='user'
         AND NOT EXISTS(SELECT 1 FROM session_flags WHERE sid=? AND archived=1)
+        AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid)
         AND NOT EXISTS(SELECT 1 FROM peers WHERE sid=?)""",
         ev["mid"],
         ev["sid"],

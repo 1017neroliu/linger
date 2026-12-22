@@ -16,7 +16,9 @@ import discovery
 import json
 import identity
 import live
-from core import workflows
+from core import workflows, experience
+from memory import graph
+from memory import facts, forget
 import stage3
 import stage4
 import studio
@@ -89,9 +91,13 @@ def create_app(root=None):
     )
     presence = jobs.presence = Presence(app)
     routes(app, jobs)
+    facts.routes(app, db)
     workflows.routes(app, jobs)
+    experience.routes(app, db)
+    graph.routes(app, db)
     stage3.routes(app, jobs)
     active = {}
+    forget.routes(app, db, active)
     assistant_feed.routes(app, db, active)
     stage4.routes(app, jobs, active)
     identity.routes(app, jobs, active)
@@ -553,6 +559,7 @@ def create_app(root=None):
                 "INSERT OR REPLACE INTO response_feedback(mid,sid,rating,reason,created) VALUES(?,?,?,?,?)",
                 (r.mid, row["sid"], r.rating, r.reason, db_time()),
             )
+        experience.invalidate(db)
         try:
             db.save_user_feedback(r.mid, row["sid"], r.rating, r.reason, row["content"])
         except (OSError, ValueError) as exc:

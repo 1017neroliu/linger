@@ -253,6 +253,9 @@ async def execute(store, tool, args, report=None):
         return await call(store, **args)
     if tool == "recall":
         from recall import search
+        from memory.index import drain
+
+        await drain(store)
 
         return (
             "\n".join(

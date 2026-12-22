@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 import re
 import hashlib
 from recall import signature
+from core.experience import paused
 from weekend import CITIES
 from studio import expired
 
@@ -41,13 +42,15 @@ def candidate(store, now):
     blocked = set()
     rows = store.rows(
         """SELECT m.id,m.sid,m.content,t.created FROM messages m JOIN message_time t ON m.id=t.id
-    WHERE m.role='user' AND t.created>=? AND length(m.content)<=240 AND m.content NOT LIKE '/%'
+    WHERE NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=m.sid) AND m.role='user' AND t.created>=? AND length(m.content)<=240 AND m.content NOT LIKE '/%'
     ORDER BY m.id DESC LIMIT 150""",
         (today - timedelta(days=21)).isoformat(),
     )
     for r in rows:
         text = store.clean(r["content"])
         sid = r["sid"]
+        if paused(store,sid):
+            continue
         if signature(f"会话 {sid} · 消息 {r['id']}", text) in excluded or re.search(
             PRIVATE, text
         ):

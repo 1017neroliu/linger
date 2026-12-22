@@ -550,6 +550,7 @@ function approval(v) {
   box.hidden = !v;
   if (!v) return;
   const verb = {
+    facts: "向模型补充已确认事实（拒绝后仍按普通对话发送）",
     write: v.overwrite ? "覆盖已有文件（旧内容将丢失）" : "创建文件",
     remember: "追加记忆",
     artifact: "保存到本次对话和产物库",

@@ -9,6 +9,7 @@ import connectors
 import runtime
 from jobs import Job
 from recall import search
+from memory import index, semantic
 
 
 class Server(BaseModel):
@@ -37,6 +38,8 @@ def lifecycle(jobs):
         app.state.restarting = False
         task = asyncio.create_task(runtime.supervise(app, jobs, log))
         app.state.scheduler = task
+        indexing = asyncio.create_task(index.maintain(jobs.store))
+        embedding = asyncio.create_task(semantic.maintain(jobs.store))
         discovery = getattr(app.state, "discovery", None)
         discovery_task = (
             asyncio.create_task(discovery.scheduler()) if discovery else None
@@ -45,7 +48,9 @@ def lifecycle(jobs):
             yield
         finally:
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            indexing.cancel()
+            embedding.cancel()
+            await asyncio.gather(task, indexing, embedding, return_exceptions=True)
             if discovery_task:
                 discovery_task.cancel()
                 await asyncio.gather(discovery_task, return_exceptions=True)
@@ -139,12 +144,20 @@ def routes(app, jobs):
                 raise HTTPException(400, str(e)) from e
         return await servers()
 
+    @app.get("/api/recall/status")
+    async def recall_status():
+        return {"mode": getattr(db, "index_warning", "") or db.embedding_status,
+                "pending": db.db.execute("SELECT count(*) FROM recall_queue").fetchone()[0]}
+
     @app.post("/api/recall")
     async def recall(q: Query):
+        await index.drain(db)
         return search(db, q.query)
 
     @app.post("/api/exclude")
     async def exclude(item: Exclude):
         db.db.execute("INSERT OR IGNORE INTO excluded VALUES(?)", (item.digest,))
+        from core import experience
+        experience.invalidate(db)
         db.audit(None, "记忆检索", "排除来源")
         return True

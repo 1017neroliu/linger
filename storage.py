@@ -10,6 +10,9 @@ from cryptography.fernet import Fernet
 
 import budget
 import skills
+from core import experience
+from memory import graph
+from memory import context, facts, forget, index, semantic
 
 
 CONTEXT_LIMIT = 10000
@@ -65,6 +68,8 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         CREATE TABLE IF NOT EXISTS servers(endpoint TEXT PRIMARY KEY,schema TEXT,ok INTEGER);
         CREATE TABLE IF NOT EXISTS excluded(digest TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY,title TEXT);
+        CREATE TABLE IF NOT EXISTS pi_paths(sid INTEGER PRIMARY KEY,path TEXT NOT NULL,single INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS pi_sessions(sid INTEGER PRIMARY KEY,project TEXT NOT NULL,session TEXT NOT NULL UNIQUE);
         CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,sid INTEGER,role TEXT,content TEXT);
         CREATE INDEX IF NOT EXISTS history ON messages(sid,id);
         -- 旧版本把调用前的过渡语当成断点。只投影显示角色，保留原始消息和审计。
@@ -136,6 +141,11 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         if self.image_service not in ("cloudflare", "muse"):
             raise ValueError("未知生图服务")
         self.notes()
+        index.init(self.db)
+        self.db.executescript(context.SCHEMA + semantic.SCHEMA + facts.SCHEMA + forget.SCHEMA)
+        self.db.executescript(experience.SCHEMA + graph.SCHEMA)
+        self.encoder = None
+        self.embedding_status = "本机关键词检索 · 未启用语义模型"
 
     @property
     def image_configured(self) -> bool:
@@ -507,8 +517,7 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         if not rows:
             return messages
         result = [dict(m) for m in messages]
-        for index in range(len(result) - 1, -1, -1):
-            message = result[index]
+        for message in reversed(result):
             if message["role"] != "user":
                 continue
             content = [dict(type="text", text=message["content"])]
@@ -533,56 +542,12 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         return self.attachment_dir / stored
 
     def context(self, sid):
-        rows = self.rows(
-            "SELECT id,role,content FROM messages WHERE sid=? AND role IN ('user','assistant') ORDER BY id",
-            sid,
-        )
-        recent = []
-        total = sum(len(row["content"]) for row in rows)
-        capacity = (
-            CONTEXT_LIMIT
-            if total <= CONTEXT_LIMIT
-            else CONTEXT_LIMIT - min(2500, max(500, total - CONTEXT_LIMIT))
-        )
-        while rows and capacity:
-            row = rows.pop()
-            body = row["content"]
-            if row["role"] == "user":
-                notes = self.attachment_notes(row["id"])
-                if notes:
-                    # 保留当前问题，附件均分剩余空间，避免末尾附件挤掉提问。
-                    if not recent:
-                        capacity = max(capacity, min(len(body), CONTEXT_LIMIT))
-                    room = (capacity - len(body) - 1) // len(notes) - 1
-                    if room > 0:
-                        body += "\n\n" + "\n".join(note[:room] for note in notes)
-            if len(body) > capacity:
-                if recent:
-                    rows.append(row)
-                    break
-                rows.append(dict(row, content=row["content"][:-capacity]))
-                body = body[-capacity:]
-            capacity -= len(body)
-            recent.insert(0, dict(role=row["role"], content=self.clean(body)))
-        # 保留原文，按优先级抽取有来源的句子，每次从历史重建。
-        facts = []
-        for row in rows:
-            for line in re.split(r"[。！？\n]", row["content"]):
-                if line.strip():
-                    priority = bool(
-                        re.search(
-                            "决定|待办|约定|承诺|必须|记住|未完成|偏好|截止", line
-                        )
-                    )
-                    facts.append((priority, f"#{row['id']} {line[:240]}"))
-        summary = "\n".join(x[1] for x in sorted(facts, key=lambda x: not x[0]))[:3000]
-        room = CONTEXT_LIMIT - sum(len(m["content"]) for m in recent)
-        return self.clean(summary or ("早期内容已压缩" if rows else ""))[:room], recent
+        return context.build(self, sid, CONTEXT_LIMIT)
 
     def feedback_rows(self, limit=8):
         return self.rows(
             """SELECT f.mid,f.rating,f.reason,m.content FROM response_feedback f
-            JOIN messages m ON m.id=f.mid ORDER BY f.mid DESC LIMIT ?""",
+            JOIN messages m ON m.id=f.mid WHERE NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=m.sid) ORDER BY f.mid DESC LIMIT ?""",
             limit,
         )
 
@@ -596,7 +561,7 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
             for line in body.splitlines()
             if not line.startswith(f"[反馈 #{mid}]")
         ]
-        if rating:
+        if rating and not self.rows("SELECT 1 FROM pi_sessions WHERE sid=?", sid):
             excerpt = " ".join((reason or answer or "").split())[:120]
             lines.append(
                 f"[反馈 #{mid}] {'满意' if rating == 1 else '不满意'}：{excerpt}"
@@ -615,10 +580,7 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
 
     def context_info(self, sid):
         summary, recent = self.context(sid)
-        total = self.db.execute(
-            "SELECT coalesce(sum(length(content)),0) FROM messages WHERE sid=? AND role IN ('user','assistant')",
-            (sid,),
-        ).fetchone()[0]
+        total = context.total(self, sid)
         return dict(
             used=len(summary) + sum(len(m["content"]) for m in recent),
             total=total,

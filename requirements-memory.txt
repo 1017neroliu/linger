@@ -1,0 +1,4 @@
+# 可选。仅本地推理，不下载模型。
+numpy>=1.26,<3
+onnxruntime>=1.18,<2
+tokenizers>=0.20,<1

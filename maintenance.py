@@ -12,7 +12,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 import discovery
-from core import workflows
+from core import workflows, experience
 from jobs import Jobs
 from storage import Store, atomic
 
@@ -106,7 +106,7 @@ def tables(db):
     return [
         x[0]
         for x in db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'recall_*'"
         )
     ]
 
@@ -162,7 +162,7 @@ def export(store, password, include=False):
     return MAGIC + salt + box.encrypt(payload)
 
 
-def restore(blob, password, target):
+def restore(blob, password, target, *, ledger=()):
     if not blob.startswith(MAGIC) or len(blob) > 96 * 1024 * 1024:
         raise ValueError("无效备份")
     doc = json.loads(vault(password, blob[8:24]).decrypt(blob[24:]))
@@ -182,6 +182,11 @@ def restore(blob, password, target):
             data = doc["data"]
             allowed = set(tables(db))
             optional = {
+                "pi_sessions",
+                "pi_paths",
+                "memory_facts",
+                "memory_removed",
+                "memory_anchors",
                 "discovery_config",
                 "discovery_state",
                 "discovery_interests",
@@ -190,7 +195,7 @@ def restore(blob, password, target):
                 "discovery_muted",
                 "discovery_usage",
             }
-            optional |= workflows.TABLES
+            optional |= {"knowledge_links"} | workflows.TABLES | experience.TABLES
             allowed -= optional
             if (
                 (set(data) - optional)
@@ -230,6 +235,8 @@ def restore(blob, password, target):
                     f'INSERT INTO "{name}" VALUES(' + ",".join("?" * len(cols)) + ")",
                     ([r[c] for c in cols] for r in rows),
                 )
+            from memory.forget import replay
+            replay(store, ledger)
             # 恢复到另一台设备后必须重新确认定时联网和模型选择。
             db.execute("UPDATE discovery_config SET enabled=0")
             db.execute("UPDATE workflows SET state='暂停' WHERE state='等待'")
@@ -264,7 +271,7 @@ def restore(blob, password, target):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["audit", "export", "import", "migrate"])
+    parser.add_argument("action", choices=["audit", "export", "import", "migrate", "reindex"])
     parser.add_argument("--file", type=Path)
     parser.add_argument("--target", type=Path)
     parser.add_argument("--include-keys", action="store_true")
@@ -276,7 +283,16 @@ def main():
     if a.action == "import":
         if not a.file or not a.target:
             parser.error("需要 --file 和 --target")
-        restore(a.file.read_bytes(), getpass.getpass("备份口令 "), a.target)
+        ledger = []
+        source = ROOT / "linger.sqlite"
+        if source.is_file() and not source.is_symlink():
+            db = sqlite3.connect(source.absolute().as_uri() + "?mode=ro", uri=True)
+            try:
+                if "memory_removed" in tables(db):
+                    ledger = db.execute("SELECT digest,mid,sid FROM memory_removed").fetchall()
+            finally:
+                db.close()
+        restore(a.file.read_bytes(), getpass.getpass("备份口令 "), a.target, ledger=ledger)
         print("已恢复，请检查计划任务并重新配对渠道")
         return 0
     if a.action == "migrate" and (ROOT / "linger.sqlite").exists():
@@ -288,9 +304,13 @@ def main():
         src.backup(dest)
         src.close()
         dest.close()
-    if a.action == "export" and not (ROOT / "linger.sqlite").is_file():
+    if a.action in ("export", "reindex") and not (ROOT / "linger.sqlite").is_file():
         raise ValueError()
     store = Store(ROOT)
+    if a.action == "reindex":
+        from memory import index
+        index.reset(store)
+        index.sync(store)
     if a.action == "migrate":
         Jobs(store)
     if a.action == "export":
