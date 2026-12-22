@@ -3,12 +3,13 @@ window.addEventListener(
   async ({ source, data }) => {
     if (source !== parent || typeof data !== "string") return;
     const plot = document.querySelector("#plot");
-    new ResizeObserver(() =>
+    function reportHeight() {
       parent.postMessage(
         { kind: "diagram-height", height: plot.getBoundingClientRect().height },
         "*",
-      ),
-    ).observe(plot);
+      );
+    }
+    new ResizeObserver(reportHeight).observe(plot);
     const lines = data.trim().split(/\r?\n/);
     function fallback(note, at) {
       plot.replaceChildren();
@@ -28,6 +29,7 @@ window.addEventListener(
         list.append(row);
       }
       plot.append(list);
+      reportHeight();
     }
     if (
       data.length > 16000 ||
@@ -49,6 +51,7 @@ window.addEventListener(
       const graphic = plot.querySelector("svg");
       graphic.removeAttribute("height");
       graphic.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      reportHeight();
     }
     try {
       await draw(data.trim());

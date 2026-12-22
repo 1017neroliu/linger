@@ -874,6 +874,92 @@ window.addEventListener("message", (e) => {
       f.style.height =
         Math.max(48, Math.min(650, Math.ceil(e.data.height) + 8)) + "px";
 });
+function openDiagramViewer(source) {
+  let viewer = document.querySelector("#diagramViewer");
+  if (!viewer) {
+    viewer = document.createElement("dialog");
+    viewer.id = "diagramViewer";
+    viewer.className = "diagramViewer";
+    viewer.innerHTML = `
+      <div class="diagramViewerHead">
+        <strong>流程图</strong>
+        <div class="diagramViewerActions">
+          <button type="button" data-diagram-action="zoom-out" aria-label="缩小">−</button>
+          <output data-diagram-zoom>100%</output>
+          <button type="button" data-diagram-action="zoom-in" aria-label="放大">＋</button>
+          <button type="button" data-diagram-action="fit">适应窗口</button>
+          <button type="button" data-diagram-action="close">关闭</button>
+        </div>
+      </div>
+      <div class="diagramViewerStage" tabindex="0" aria-label="流程图查看区域">
+        <iframe class="diagramViewerFrame" title="放大的流程图" sandbox="allow-scripts"></iframe>
+      </div>`;
+    document.body.append(viewer);
+    const stage = viewer.querySelector(".diagramViewerStage");
+    const frame = viewer.querySelector(".diagramViewerFrame");
+    let scale = 1;
+    let x = 0;
+    let y = 0;
+    let pointer;
+    const paint = () => {
+      frame.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+      viewer.querySelector("[data-diagram-zoom]").value = `${Math.round(scale * 100)}%`;
+      viewer.querySelector("[data-diagram-zoom]").textContent = `${Math.round(scale * 100)}%`;
+    };
+    const reset = () => {
+      scale = 1;
+      x = 0;
+      y = 0;
+      paint();
+    };
+    const zoom = (amount) => {
+      scale = Math.min(4, Math.max(0.5, scale + amount));
+      paint();
+    };
+    viewer.addEventListener("click", (event) => {
+      const actionName = event.target.closest("[data-diagram-action]")?.dataset.diagramAction;
+      if (actionName === "close") viewer.close();
+      if (actionName === "fit") reset();
+      if (actionName === "zoom-in") zoom(0.25);
+      if (actionName === "zoom-out") zoom(-0.25);
+    });
+    stage.addEventListener("pointerdown", (event) => {
+      pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      stage.setPointerCapture(event.pointerId);
+      stage.classList.add("dragging");
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (!pointer || pointer.id !== event.pointerId) return;
+      x += event.clientX - pointer.x;
+      y += event.clientY - pointer.y;
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+      paint();
+    });
+    const release = (event) => {
+      if (pointer?.id === event.pointerId) pointer = null;
+      stage.classList.remove("dragging");
+    };
+    stage.addEventListener("pointerup", release);
+    stage.addEventListener("pointercancel", release);
+    stage.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      zoom(event.deltaY < 0 ? 0.15 : -0.15);
+    }, { passive: false });
+    viewer.addEventListener("close", () => {
+      frame.src = "about:blank";
+      reset();
+    });
+    viewer._diagramOpen = (text) => {
+      frame.src = "/diagram.html";
+      frame.onload = () => frame.contentWindow?.postMessage(text, "*");
+      reset();
+      if (!viewer.open) viewer.showModal();
+    };
+  }
+  viewer._diagramOpen(source);
+}
+
 function renderArtifact(el, source) {
   const formulas = [];
   const plain = source.replace(
@@ -905,12 +991,22 @@ function renderArtifact(el, source) {
     frame.setAttribute("sandbox", "allow-scripts");
     frame.className = "diagram";
     frame.src = "/diagram.html";
-    frame.onload = () =>
-      frame.contentWindow?.postMessage(code.textContent, "*");
+    const sourceText = code.textContent;
+    frame.onload = () => frame.contentWindow?.postMessage(sourceText, "*");
+    const shell = document.createElement("div");
+    shell.className = "diagramShell";
+    shell.append(frame);
+    const expand = document.createElement("button");
+    expand.type = "button";
+    expand.className = "diagramExpand";
+    expand.textContent = "全屏查看";
+    expand.setAttribute("aria-label", "全屏查看流程图");
+    expand.onclick = () => openDiagramViewer(sourceText);
+    shell.append(expand);
     const pre = code.parentNode,
       raw = document.createElement("details");
     add(raw, "summary", "流程图源文");
-    pre.replaceWith(frame, raw);
+    pre.replaceWith(shell, raw);
     raw.append(pre);
   }
 }

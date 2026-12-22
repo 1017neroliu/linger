@@ -273,6 +273,14 @@ async def check(root, out):
             )
             print("mermaid dimensions", metrics, flush=True)
             assert abs(metrics[2]) < 2 and 0 <= metrics[0] - metrics[1] < 30
+            await p.get_by_role("button", name="全屏查看流程图").click()
+            await p.wait_for_selector("#diagramViewer[open]")
+            await p.locator('#diagramViewer [data-diagram-action="zoom-in"]').click()
+            assert await p.locator("#diagramViewer [data-diagram-zoom]").text_content() == "125%"
+            await p.locator('#diagramViewer [data-diagram-action="fit"]').click()
+            assert await p.locator("#diagramViewer [data-diagram-zoom]").text_content() == "100%"
+            await p.keyboard.press("Escape")
+            await p.wait_for_selector("#diagramViewer[open]", state="hidden")
             await shot("09-chat")
             await p.evaluate("showDraft(1)")
             await p.get_by_text("并排查看").click()
