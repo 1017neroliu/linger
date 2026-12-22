@@ -16,6 +16,7 @@ import discovery
 import json
 import identity
 import live
+from core import workflows
 import stage3
 import stage4
 import studio
@@ -88,6 +89,7 @@ def create_app(root=None):
     )
     presence = jobs.presence = Presence(app)
     routes(app, jobs)
+    workflows.routes(app, jobs)
     stage3.routes(app, jobs)
     active = {}
     assistant_feed.routes(app, db, active)

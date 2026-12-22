@@ -7,6 +7,7 @@ from croniter import croniter
 from pydantic import BaseModel, Field
 
 import budget
+from core import workflows
 import continuity
 import studio
 from agent import MODEL_TIMEOUT, model, safe_chunk
@@ -74,9 +75,11 @@ class Jobs:
         """
         )
 
+        store.db.executescript(workflows.SCHEMA)
         self.recover()
 
     def recover(self):
+        workflows.recover(self.store.db)
         store = self.store
         for j in store.rows("SELECT * FROM jobs WHERE status='运行中'"):
             store.db.execute("UPDATE jobs SET status='中断' WHERE id=?", (j["id"],))
@@ -364,6 +367,7 @@ class Jobs:
                 self.presence.update(key, "idle")
 
     def tick(self):
+        workflows.tick(self)
         for j in self.store.rows(
             "SELECT * FROM jobs WHERE status='等待中' AND due<=? ORDER BY due LIMIT ?",
             time.time(),

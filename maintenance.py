@@ -12,6 +12,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 import discovery
+from core import workflows
 from jobs import Jobs
 from storage import Store, atomic
 
@@ -189,6 +190,7 @@ def restore(blob, password, target):
                 "discovery_muted",
                 "discovery_usage",
             }
+            optional |= workflows.TABLES
             allowed -= optional
             if (
                 (set(data) - optional)
@@ -230,6 +232,8 @@ def restore(blob, password, target):
                 )
             # 恢复到另一台设备后必须重新确认定时联网和模型选择。
             db.execute("UPDATE discovery_config SET enabled=0")
+            db.execute("UPDATE workflows SET state='暂停' WHERE state='等待'")
+            workflows.recover(db)
             db.execute("DELETE FROM peers")
             db.execute(
                 "UPDATE inbox SET status='已断开' WHERE status IN ('待处理','已拟稿')"
