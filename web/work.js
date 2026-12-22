@@ -131,6 +131,14 @@ function tasks() {
   modal("任务中心");
 
   action(panel, "新任务", () => planner(), true);
+  action(panel, "多步执行", executionDesk);
+  action(panel, "执行记录", executionHistory);
+  action(panel, "持续研究", researchDesk);
+  action(panel, "项目时间线", () => timelineDesk());
+  action(panel, "个人知识图谱", () => knowledgeDesk());
+  action(panel, "接续与静默", attentionDesk);
+  action(panel, "经验与近况", experienceDesk);
+  action(panel, "改进与恢复", recoveryDesk);
   action(panel, "用自然语言安排", () => {
     dialog.close();
     daily.plan();
@@ -222,6 +230,33 @@ function planner(advanced = false) {
 }
 $("#lookup").onclick = () => {
   modal("检索记忆");
+  action(panel,"个人知识图谱",()=>knowledgeDesk());
+  const facts = add(panel, "details", "");
+  add(facts, "summary", "已确认的事实 · 按日期查看");
+  const asOf = add(facts, "input", "");
+  asOf.type = "date";
+  asOf.ariaLabel = "查询日期";
+  const factList = add(facts, "div", "");
+  async function loadFacts() {
+    const rows = await api("facts" + (asOf.value ? "?when=" + asOf.value : ""));
+    factList.replaceChildren();
+    if (!rows.length) add(factList, "p", "暂无记录。在检索结果中登记事实。");
+    for (const f of rows) {
+      const entry = add(factList, "div", "", "row");
+      add(entry, "strong", `${f.scope} · ${f.subject} · ${f.attribute}`);
+      add(entry, "p", f.内容);
+      add(entry, "small", `${f.start} 起 · 重要度 ${f.importance}/5 · ${f.来源 || "来源待核"}`);
+      action(entry, "移除全部版本", async () => {
+        if (!confirm("移除这一事实的所有版本？原文将保留。")) return;
+        await api(`facts/${f.id}/remove`, {});
+        await loadFacts();
+      });
+    }
+  }
+  asOf.onchange = loadFacts;
+  facts.ontoggle = () => { if (facts.open) loadFacts(); };
+  const status = add(panel, "small", "");
+  api("recall/status").then((s) => (status.textContent = s.mode));
   const form = add(panel, "form", ""),
     q = add(form, "input", "");
   q.placeholder = "搜索历史发言和 Markdown 记忆";
@@ -251,7 +286,42 @@ $("#lookup").onclick = () => {
           r.date,
       );
       add(row, "pre", r.text);
-      if (r.source.startsWith("会话"))
+      action(row, "建立关联", () => linkEditor(row,r));
+      action(row, "登记事实", () => {
+        if (row.querySelector("form")) return;
+        const edit = add(row, "form", "", "factForm");
+        for (const [key, label] of [["subject", "主体"], ["attribute", "属性"], ["scope", "适用范围"]]) {
+          field(edit, label, key).maxLength = 60;
+        }
+        field(edit, "生效日期", "start", new Date().toLocaleDateString("sv-SE"), "date");
+        const weight = field(edit, "重要度（1 至 5）", "importance", 3, "number");
+        weight.min = 1;
+        weight.max = 5;
+        add(edit, "small", "提及适用范围和主体或属性时，灵儿可引用这条事实。填“全局”适用于所有普通对话。云端引用另行确认。");
+        action(edit, "取消", () => edit.remove());
+        submit(edit, "确认登记", async (values) => {
+          const { subject, attribute, scope, start } = values;
+          const old = (await api("facts?when=" + start)).find(f => f.subject === subject.trim() && f.attribute === attribute.trim() && f.scope === scope.trim());
+          if (old && !confirm(`替代已有记录「${old.内容}」？同日版本会覆盖。`)) return;
+          await api("facts", { ...values, source: r.digest, previous: old?.id || 0 });
+          edit.remove();
+          asOf.value = start;
+          facts.open = true;
+          await loadFacts();
+          facts.scrollIntoView({ block: "nearest" });
+        });
+        edit.elements.subject.focus();
+      });
+      if (r.source.startsWith("会话")) {
+        action(row, "删除这条发言", async () => {
+          const impact = await api("memory/preview", { digest: r.digest });
+          if (!(await confirmChange("删除这条历史发言？",
+            `原文将从对话中移除，并解除 ${impact.facts} 条事实、${impact.links} 条关联和 ${impact.interests} 个兴趣的直接引用。保留回复、附件、独立记忆、任务和旧备份。无法撤回已外发内容。\n${r.text.slice(0, 300)}`, "确认删除"))) return;
+          await api("memory/forget", {token: impact.token});
+          dialog.close();
+          await refresh();
+          if (sid === impact.sid) await openSession(sid);
+        });
         action(row, "从检索中排除（保留原聊天）", async () => {
           if (
             !(await confirmChange(
@@ -264,7 +334,7 @@ $("#lookup").onclick = () => {
           await api("exclude", { digest: r.digest });
           row.remove();
         });
-      else
+      } else
         action(row, "编辑原文", async () => {
           await $("#memory").onclick();
           const select = $("article select");

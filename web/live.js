@@ -139,6 +139,8 @@ const liveActor = (() => {
           profile.tracking && mouse && t - mouse.time < 2600
             ? mouse
             : { x: 0, y: 0 };
+        // 单张位图缺少五官分层时，用真实播音强度驱动轻微点头。
+        const speech = talk ? Math.min(1, volume) : 0;
         const shake = state === "error" ? 3 * Math.sin(t / 55) : 0,
           bounce = state === "done" ? -9 * Math.abs(Math.sin(t / 190)) : 0;
         const tilt =
@@ -149,7 +151,7 @@ const liveActor = (() => {
               : work
                 ? 2 * Math.sin(t / 140)
                 : 0;
-        img.style.transform = `translate(${shake + gaze.x * 3}px,${bounce + Math.sin(t / 740) * 4 + gaze.y * 2}px) rotate(${tilt + gaze.x * 2.5}deg) scale(${1 + 0.009 * Math.sin(t / 740)})`;
+        img.style.transform = `translate(${shake + gaze.x * 3}px,${bounce + Math.sin(t / 740) * 4 + gaze.y * 2 + speech * 2}px) rotate(${tilt + gaze.x * 2.5 + speech * 1.2}deg) scale(${1 + 0.009 * Math.sin(t / 740)})`;
       }
       effect(dt);
       return;

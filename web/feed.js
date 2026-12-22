@@ -165,6 +165,7 @@ const daily = (() => {
     );
     for (const entry of today.pending_items)
       action(rail, "待处理 · " + entry.title, () => inbox(entry.id));
+    if (today.focus) focusCard(area,today.focus,false);
     const head = add(area, "div", "", "feedHead");
     add(head, "strong", "今天的点子");
     if (cards.length)

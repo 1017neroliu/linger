@@ -241,7 +241,16 @@ function message(role, text) {
     renderArtifact(content, text);
     if (!artifact && text) replyActions(el, text, sid);
   } else {
-    if (role === "tool" && !/已压缩/.test(text)) {
+    if (role === "tool" && /^项目交接 · 会话 #\d+/.test(text)) {
+      add(el, "span", text);
+      action(el, "查看项目对话", () => openSession(Number(text.match(/#(\d+)/)[1])));
+    } else if (role === "tool" && /^(执行计划|执行回执|研究计划) · /.test(text)) {
+      el.textContent = text;
+    } else if (role === "tool" && text.startsWith("Pi · ")) {
+      el.textContent = text.replace(/project_(read|write|edit|ls|find|grep) · /, (_, tool) =>
+        ({read: "读取", write: "写入副本", edit: "编辑副本", ls: "浏览", find: "查找", grep: "搜索"})[tool] + " · "
+      );
+    } else if (role === "tool" && !/已压缩/.test(text)) {
       const detail = add(el, "details", "");
       const state = text.match(/已拦截|失败|拒绝|超时|禁止/)?.[0];
       const topic = /网页|浏览|搜索/.test(text)
@@ -340,16 +349,19 @@ function streamReply(source = "") {
     },
   };
 }
+function currentProject() {
+  return data?.sessions.find(s => s.id === sid)?.project || "";
+}
 function mode(announce = true) {
   const savedKey = `linger.provider.${sid}`;
   const previous = localStorage.getItem(savedKey);
   const kind = providerKind();
   const simple = kind === "offline";
   $("#hint").textContent = simple
-    ? "离线模式 · 选择快捷操作，或切换模型开始对话"
+    ? "直接告诉我想做什么"
     : "今天，想一起完成什么？";
   $("#privacy").textContent = {
-    offline: "离线指令 · 输入 /帮助 查看用法，联网工具另行确认",
+    offline: "本机可设置提醒和偏好、处理项目路径。自由聊天需选择模型。",
     openai: "历史、记忆与工具结果将发往所选云端模型",
     ollama: "Ollama · 使用本机模型服务",
   }[kind];
@@ -529,7 +541,7 @@ async function openSession(id) {
         if (src) el.dataset.source = src;
         if (m.role !== "user" && !m.decision && m.feedback)
           setFeedback(el, m.feedback);
-        if (m === last && m.role === "partial") attachResume(el, m);
+        if (m.provider !== "pi" && m === last && m.role === "partial") attachResume(el, m);
       }
       markSources();
       scroll();
@@ -549,8 +561,23 @@ function approval(v) {
   box.replaceChildren();
   box.hidden = !v;
   if (!v) return;
+  localReader.stop();
+  if (reading) readAloud("",reading);
   const verb = {
+    read: "读取指定工作区文件并发送给云端模型",
     facts: "向模型补充已确认事实（拒绝后仍按普通对话发送）",
+    detach: "解除当前项目关联",
+    cancel_reminder: "取消这条提醒",
+    disable_rule: "停用这条偏好",
+    cap: "调整每天主动通知次数",
+    quiet: "更新每天的静默时段",
+    preference: "保存这条偏好",
+    reminder: "创建一次提醒",
+    repeat: "创建重复提醒",
+    pi_start: "允许灵儿读取以下范围并使用项目模型",
+    pi_command: "运行项目检查命令，请核对命令",
+    pi_verify: "隔离运行原版与候选固定测试",
+    pi_edit: "写入项目文件，请核对差异",
     write: v.overwrite ? "覆盖已有文件（旧内容将丢失）" : "创建文件",
     remember: "追加记忆",
     artifact: "保存到本次对话和产物库",
@@ -570,6 +597,8 @@ function approval(v) {
   }[v.tool];
   add(box, "strong", verb + " · 60 秒内未确认将拒绝");
   const shown = { ...v.args };
+  if(v.model) shown["执行模型"] = v.model;
+  if(v.sources) shown["本次分享的摘录"] = v.sources;
   for (const k of ["arguments", "steps"])
     if (shown[k]) shown[k] = JSON.parse(shown[k]);
   for (const [k, value] of Object.entries(shown)) {
@@ -634,7 +663,6 @@ function approval(v) {
       accept ? "primary" : "",
     ).onclick = async () => {
       await api("decision", { accept, token: v.token });
-      approval(null);
     };
 }
 function busy(on) {
@@ -715,7 +743,8 @@ $("#chat").onsubmit = async (e) => {
     input.value = "";
     return;
   }
-  return sendChat(input.value.trim());
+  const text = input.value.trim();
+  return sendChat(text, null, "", false, true);
 };
 function attachResume(el, m) {
   action(
@@ -738,10 +767,35 @@ function attachResume(el, m) {
     true,
   );
 }
-async function sendChat(text, resume = null) {
+async function sendChat(text, resume = null, continuation = "", plain = false, typed = false, review = null, handoff = null) {
   if (uploading) return warn(Error("请等待附件上传完成"));
   if ((!text && !pendingFiles.length) || controller) return;
   if (resume && !text) return;
+  const pathRequest = typed && /(?:^|[\s“「《`"'，：:\u3400-\u9fff])~?\/(?![\s/])/.test(text) && !/^\/(?:执行|研究|写入|改进|提醒|回忆|记住|搜索|抓取|浏览|命令|MCP)\s/.test(text);
+  if (!plain && !handoff && !resume && !pendingFiles.length && !text.startsWith("/") && !pathRequest) {
+    if (typed && /^(昨天|上次|之前|刚才)?.{0,10}(做到哪|项目进度)/.test(text) && currentProject() && data.projects[currentProject()]) return timelineDesk();
+    if (providerKind() !== "offline" && !/^(?:以后|今天|明天|后天|每天|每周)/.test(text) && localPlanCandidate(text)) {
+      const originalSid = sid, originalInput = input.value;
+      const plan = await api("executions/plan", {goal:text});
+      if (controller || originalSid !== sid || originalInput !== input.value) return;
+      if (plan.operations.length >= 2 && !plan.warnings.length) {
+        return executionDesk(plan);
+      }
+    }
+    if (!text.includes("提醒我") && /持续研究|每周.{0,12}(进展|报告|研究)/.test(text) && confirm("打开持续研究计划，核对来源、周期和模型？")) {
+      await researchDesk();
+      const goal = panel.querySelector('[name=goal]');
+      if (goal) goal.value = text.slice(0,240);
+      return;
+    }
+    if (providerKind() !== "offline" && /研究|查资料|搜索|调研/.test(text) && /比较|对比|多个来源|报告/.test(text) && confirm("开启多步研究？联网与保存操作逐次确认。取消则普通回答。")) text = "/研究 " + text;
+  }
+  if (!handoff && !resume && !pendingFiles.length && /^\/(项目|改进) /.test(text) && !/~?\/[^\s/]+\//.test(text)) {
+    const key = data.self_project || Object.keys(data.projects)[0];
+    if (!key) return warn(Error("请在问题中指定服务器项目路径"));
+    return projectHandoff(text,key);
+  }
+  if(typed && pendingFiles.length && pathRequest) return warn(Error("访问服务器路径时请先移除上传附件"));
   portrait.dismiss();
   let declined = false,
     failed = false,
@@ -784,7 +838,7 @@ async function sendChat(text, resume = null) {
   let reply,
     buf = "",
     finished = false;
-  const answerSource = providerSource(provider.value);
+  let answerSource = providerSource(provider.value);
   try {
     const res = await api(
       "chat",
@@ -792,6 +846,14 @@ async function sendChat(text, resume = null) {
         sid,
         text,
         provider: provider.value,
+        unified: true,
+        auto_route: !!typed,
+        project: handoff?.key || "",
+        continuation,
+        review,
+        answer_only: plain,
+        receipts: handoff?.receipts || [],
+        evidence: handoff?.evidence || [],
         simulate,
         resume: resume?.id,
         length: resume ? Array.from(resume.content).length : 0,
@@ -830,6 +892,8 @@ async function sendChat(text, resume = null) {
             renderTray();
             syncRequired();
           }
+        } else if (kind === "local") {
+          answerSource = "离线回答";
         } else if (kind === "state") {
           phase = v;
           const mood = {
@@ -857,8 +921,10 @@ async function sendChat(text, resume = null) {
           decisionCard(v);
         } else if (kind === "mid") {
           reply?.setMid(v);
-        } else if (kind === "approval") approval(v);
-        else if (kind === "close") approval(null);
+        } else if (kind === "approval") {
+          if (v.tool === "pi_start") answerSource = v.args.模型;
+          approval(v);
+        } else if (kind === "close") approval(null);
         else if (kind === "text") {
           received += v.length;
           portrait.pulse(v.length);
@@ -876,6 +942,7 @@ async function sendChat(text, resume = null) {
     if (!finished) throw Error("连接中断，请查看操作记录");
   } catch (err) {
     failed = true;
+    if (!accepted && !input.value && !resume) input.value = text;
     message("error", err.name === "AbortError" ? "已停止生成" : err.message);
   } finally {
     clearInterval(timer);
