@@ -217,6 +217,13 @@ def routes(app, store):
         progress = store.rows(
             """SELECT s.id,s.title,p.until,(SELECT substr(content,1,100) FROM messages m JOIN progress_entries e ON m.id=e.mid WHERE e.sid=s.id AND m.role='user') last_goal,(SELECT sum(tokens) FROM pi_usage WHERE sid=s.id) tokens,(SELECT content FROM messages m WHERE m.sid=s.id AND m.role='tool' AND m.content LIKE 'Pi · 已写入%' ORDER BY id DESC LIMIT 1) receipt FROM sessions s LEFT JOIN topic_pause p ON p.sid=s.id WHERE p.sid IS NOT NULL OR EXISTS(SELECT 1 FROM progress_entries e WHERE e.sid=s.id) OR EXISTS(SELECT 1 FROM pi_sessions WHERE sid=s.id) ORDER BY s.id DESC LIMIT 12"""
         )
+        from core.conversation import parent
+
+        for entry in progress:
+            entry["id"] = parent(store.db, entry["id"])
+            entry["title"] = store.db.execute(
+                "SELECT title FROM sessions WHERE id=?", (entry["id"],)
+            ).fetchone()[0]
         return dict(
             saved=saved,
             skills=store.rows(

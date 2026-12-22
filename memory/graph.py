@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from memory import facts, index
+from core.continuity import timeline
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS knowledge_links(id INTEGER PRIMARY KEY AUTOINCREMENT,subject TEXT,subject_kind TEXT,relation TEXT,object TEXT,object_kind TEXT,source TEXT,UNIQUE(subject,subject_kind,relation,object,object_kind,source));
 CREATE INDEX IF NOT EXISTS link_source ON knowledge_links(source);
@@ -63,7 +64,7 @@ def related(store, question):
     return result
 
 
-def build(store, when=None):
+def build(store, project="", when=None):
     edges = []
 
     def add(a, left, relation, b, right, source, **extra):
@@ -80,6 +81,26 @@ def build(store, when=None):
                 )
             )
 
+    if project:
+        for item in timeline(store, project):
+            source = f"项目会话 {item['sid']} · 消息 {item['mid']}"
+            event = f"#{item['mid']} {item['goal'][:60]}"
+            add("项目", item["name"], "任务", "事件", event, source, sid=item["sid"])
+            for file in item["files"]:
+                add("事件", event, "写回", "文件", file, source, sid=item["sid"])
+            add(
+                "事件", event, "确认", "决定", item["decision"], source, sid=item["sid"]
+            )
+            add(
+                "事件",
+                event,
+                "下一步",
+                "待办",
+                item["next_step"],
+                source,
+                sid=item["sid"],
+            )
+        return edges
     index.sync(store)
     for row, doc in links(store):
         add(
@@ -180,9 +201,10 @@ def routes(app, store):
         return result
 
     @app.get("/api/knowledge")
-    async def graph(when: date | None = None):
-        await index.drain(store)
-        return build(store, when)
+    async def graph(project: str = "", when: date | None = None):
+        if not project:
+            await index.drain(store)
+        return build(store, project, when)
 
     @app.post("/api/knowledge")
     async def link(item: Link):

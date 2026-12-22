@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import agent
 import recall
+from core.experience import paused
+from core.continuity import suggestion
 import studio
 from storage import now
 
@@ -82,7 +84,7 @@ def sources(store):
         if len(found) >= 60:
             break
     for m in store.rows(
-        """SELECT m.* FROM messages m LEFT JOIN session_flags f ON f.sid=m.sid WHERE m.role='user' AND coalesce(f.archived,0)=0 AND m.content NOT LIKE '/%' AND m.content NOT LIKE '一起开始「%'  AND NOT EXISTS(SELECT 1 FROM peers p WHERE p.sid=m.sid) AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.sid=m.sid AND n.id>m.id AND n.role='user' AND (n.content LIKE '%已完成%' OR n.content LIKE '%取消%' OR n.content LIKE '%搞定%')) ORDER BY m.id DESC LIMIT 80"""
+        """SELECT m.* FROM messages m LEFT JOIN session_flags f ON f.sid=m.sid WHERE m.role='user' AND coalesce(f.archived,0)=0 AND m.content NOT LIKE '/%' AND m.content NOT LIKE '一起开始「%'  AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=m.sid) AND NOT EXISTS(SELECT 1 FROM peers p WHERE p.sid=m.sid) AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.sid=m.sid AND n.id>m.id AND n.role='user' AND (n.content LIKE '%已完成%' OR n.content LIKE '%取消%' OR n.content LIKE '%搞定%')) ORDER BY m.id DESC LIMIT 80"""
     ):
         if store.rows(
             "SELECT 1 FROM excluded WHERE digest=?",
@@ -124,6 +126,8 @@ def ideas(store):
     feedback = store.rows("SELECT * FROM feedback WHERE until>?", time.time())
     cards = []
     for key, src in sources(store).items():
+        if paused(store,src["sid"]):
+            continue
         item = learned.get(key)
         kind = item["topic"] if item else topic(src["text"])
         if any(
@@ -197,7 +201,7 @@ def routes(app, store, active):
         return [
             r["id"]
             for r in store.rows(
-                "SELECT s.id FROM sessions s WHERE instr(lower(s.title),lower(?)) OR EXISTS(SELECT 1 FROM messages m WHERE m.sid=s.id AND m.role IN ('user','assistant') AND instr(lower(m.content),lower(?)))",
+                "SELECT DISTINCT coalesce(c.parent,s.id) id FROM sessions s LEFT JOIN conversation_projects c ON c.child=s.id WHERE instr(lower(s.title),lower(?)) OR EXISTS(SELECT 1 FROM messages m WHERE m.sid=s.id AND m.role IN ('user','assistant') AND instr(lower(m.content),lower(?)))",
                 q,
                 q,
             )
@@ -221,6 +225,7 @@ def routes(app, store, active):
             stamp, stamp, stamp, stamp, stamp,
         )[0]
         return dict(
+            focus=suggestion(store),
             goals=goals(store),
             ideas=ideas(store),
             reminders=reminders,

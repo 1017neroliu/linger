@@ -16,7 +16,9 @@ import discovery
 import json
 import identity
 import live
-from core import workflows, experience, execution, intent, plan_review
+import pi_bridge
+from pi_bridge import improvement, history as project_history, paths
+from core import workflows, experience, execution, intent, plan_review, conversation, continuity as progress
 from memory import graph
 from memory import facts, forget
 import stage3
@@ -48,9 +50,16 @@ class Probe(BaseModel):
 
 
 class Chat(BaseModel):
+    unified: bool = False
+    auto_route: bool = False
+    server_path: bool = False
     review: plan_review.Review | None = None
     answer_only: bool = False
+    receipts: list[str] = Field(default_factory=list, max_length=4)
     continuation: str = Field(default="", max_length=128)
+    origin_sid: int = Field(0,ge=0)
+    evidence: list[str] = Field(default_factory=list, max_length=4)
+    project: str = Field(default="", pattern=r"^(?:[a-f0-9]{16})?$")
     simulate: bool = False
     provider: str = Field(pattern=PROVIDER)
     text: str = Field(default="", max_length=8000)
@@ -100,11 +109,15 @@ def create_app(root=None):
     execution.routes(app, db)
     intent.routes(app, db)
     plan_review.routes(app, db)
+    progress.routes(app, db)
     graph.routes(app, db)
     stage3.routes(app, jobs)
     active = {}
     app.state.active_chats = active
     forget.routes(app, db, active)
+    improvement.routes(app, db, active)
+    project_history.routes(app, db)
+    paths.routes(app,db)
     assistant_feed.routes(app, db, active)
     stage4.routes(app, jobs, active)
     identity.routes(app, jobs, active)
@@ -163,11 +176,13 @@ def create_app(root=None):
     @app.get("/api/home")
     async def home():
         return dict(
+            self_project=next((k for k,v in pi_bridge.workspace.projects(db.root).items() if v == pi_bridge.workspace.BASE), None),
+            projects={key: str(path) for key, path in pi_bridge.workspace.projects(db.root).items()},
             sessions=db.rows(
-                """SELECT s.*,coalesce(f.pinned,0) pinned,coalesce(f.archived,0) archived,
+                """SELECT s.*,p.project,d.path AS server_path,coalesce(f.pinned,0) pinned,coalesce(f.archived,0) archived,
                 s.title=(SELECT substr(m.content,1,28) FROM messages m
                          WHERE m.sid=s.id AND m.role='user' ORDER BY m.id LIMIT 1) automatic
-                FROM sessions s LEFT JOIN session_flags f ON s.id=f.sid ORDER BY pinned DESC,s.id DESC"""
+                FROM sessions s LEFT JOIN conversation_focus cf ON cf.parent=s.id LEFT JOIN pi_sessions p ON coalesce(cf.child,s.id)=p.sid LEFT JOIN pi_paths d ON d.sid=p.sid LEFT JOIN session_flags f ON s.id=f.sid WHERE NOT EXISTS(SELECT 1 FROM conversation_projects x WHERE x.child=s.id) ORDER BY pinned DESC,s.id DESC"""
             ),
             settings=db.settings(),
             profiles=db.profiles(),
@@ -180,8 +195,8 @@ def create_app(root=None):
     @app.get("/api/history/{sid}")
     async def history(sid: int):
         rows = db.rows(
-            "SELECT h.id,h.role,h.content,d.card,mm.provider AS meta_provider,mm.label AS meta_label FROM chat_history h LEFT JOIN decisions d ON d.mid=h.id LEFT JOIN message_meta mm ON mm.mid=h.id WHERE h.sid=? ORDER BY h.id",
-            sid,
+            "SELECT h.id,h.role,h.content,d.card,mm.provider AS meta_provider,mm.label AS meta_label FROM chat_history h LEFT JOIN decisions d ON d.mid=h.id LEFT JOIN message_meta mm ON mm.mid=h.id WHERE h.sid=? OR h.sid IN (SELECT child FROM conversation_projects WHERE parent=?) ORDER BY h.id",
+            sid,sid,
         )
         for row in rows:
             card = row.pop("card")
@@ -388,17 +403,61 @@ def create_app(root=None):
         text = c.text.strip()
         if db.provider_kind(c.provider) is None:
             raise HTTPException(400, "模型配置不存在")
-        if c.answer_only and (c.continuation or c.resume or db.provider_kind(c.provider)=="offline" or text.startswith("/")):
+        if sid and conversation.parent(db.db,sid)!=sid:
+            raise HTTPException(409,"请打开所属对话")
+        binding = conversation.binding(db.db,sid)
+        routed=None
+        if c.unified:
+            if c.origin_sid or c.server_path:
+                raise HTTPException(400,"不支持旧版会话交接参数")
+            if c.auto_route and not (c.answer_only or c.project or c.resume or c.attachments or c.review or c.continuation):
+                c.project,routed=conversation.route(db,sid,text)
+        elif sid and (binding["project"] if binding else "") != c.project:
+            raise HTTPException(409, "切换项目请使用统一对话")
+        if c.answer_only and (c.project or c.continuation or c.resume or db.provider_kind(c.provider)=="offline" or text.startswith("/")):
             raise HTTPException(400,"仅普通模型问题可禁用本轮工具")
+        selected_keys=c.evidence+c.receipts
+        if selected_keys and (len(selected_keys)>4 or not c.project or any(not re.fullmatch("[0-9a-f]{64}", key) for key in selected_keys)):
+            raise HTTPException(400, "仅项目对话可携带已选记忆")
+        if c.origin_sid and (sid or not c.project or not db.rows("SELECT id FROM sessions WHERE id=? AND NOT EXISTS(SELECT 1 FROM pi_sessions WHERE sid=sessions.id)",c.origin_sid)):
+            raise HTTPException(409, "交接来源已变化")
+        path_target = None
+        if c.server_path and (sid or not c.project):
+            raise HTTPException(409,"新路径需要独立项目会话")
+        if c.project:
+            project = pi_bridge.workspace.projects(db.root).get(c.project)
+            try:
+                if routed:
+                    path_target=routed
+                elif c.server_path:
+                    path_target = paths.from_message(db,text)
+                    if not path_target or path_target.key != c.project:
+                        raise ValueError("会话目标与本轮路径不符")
+                elif not c.unified and binding and binding["path"]:
+                    path_target = paths.resolve(binding["path"],db.root)
+                    if path_target.key != c.project or path_target.single != bool(binding["single"]):
+                        raise ValueError("服务器目标类型已变化，请重新指定路径")
+                if path_target:
+                    project=path_target.root
+            except ValueError as exc:
+                raise HTTPException(400,str(exc)) from exc
+            if not project:
+                raise HTTPException(400, "项目未授权或已移除，请检查 LINGER_PI_PROJECTS")
+            if c.attachments or c.resume or c.simulate:
+                raise HTTPException(400, "Pi 模式不支持附件、断点续写和模拟断网，请直接发送文本")
+            try:
+                pi_bridge.executable()
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
         if c.review:
-            if c.attachments or c.resume or c.answer_only or db.provider_kind(c.provider)=="offline":
+            if c.project or c.attachments or c.resume or c.answer_only or db.provider_kind(c.provider)=="offline":
                 raise HTTPException(400,"计划仅可用于普通模型的本地执行")
             try:
                 plan_review.validate(db,text,c.provider,c.review)
             except ValueError as exc:
                 raise HTTPException(409,str(exc)) from exc
         if c.continuation:
-            if c.attachments or c.resume or db.provider_kind(c.provider)=='offline':
+            if c.project or c.attachments or c.resume or db.provider_kind(c.provider)=='offline':
                 raise HTTPException(400,'请在原普通对话中使用模型接续，不支持附加文件')
             intent.validate_resume(db,c.continuation,sid,text)
         if c.resume and c.attachments:
@@ -428,7 +487,28 @@ def create_app(root=None):
             ).lastrowid
         if not db.rows("SELECT id FROM sessions WHERE id=?", sid) or sid in active:
             raise HTTPException(409, "会话不存在或正在运行")
-        run = Run(db, sid, jobs)
+        visible_sid = sid
+        if c.unified and binding:
+            conversation.branch(db.db,sid,binding["project"],binding["path"],legacy=binding)
+        if c.unified and c.project:
+            binding=conversation.branch(db.db,visible_sid,c.project,path_target)
+            sid=binding["sid"]
+        if c.project:
+            session = binding["session"] if binding else secrets.token_hex(16)
+            if not binding:
+                db.db.execute("INSERT INTO pi_sessions VALUES(?,?,?)", (sid, c.project, session))
+                if path_target:
+                    db.db.execute("INSERT INTO pi_paths VALUES(?,?,?)",(sid,str(path_target.path),path_target.single))
+            run = pi_bridge.PiRun(db, sid, project, session)
+            run.visible_sid = visible_sid
+            run.path_target = path_target
+            run.evidence = c.evidence
+            run.receipts = c.receipts
+            run.project_key = c.project
+            run.origin_sid = c.origin_sid
+        else:
+            run = Run(db, sid, jobs)
+        run.unified = c.unified and c.auto_route and not c.attachments
         run.reviewed_plan = c.review
         run.answer_only = c.answer_only
         run.continuation = c.continuation
@@ -459,14 +539,14 @@ def create_app(root=None):
                     "INSERT OR IGNORE INTO message_attachments VALUES(?,?)",
                     (mid, row["id"]),
                 )
-        active[sid] = run
+        active[visible_sid] = run
 
         async def stream():
             presence.update(run, "warming")
             outcome = "idle"
             task = asyncio.create_task(run.start(c.provider, text))
             try:
-                yield dump(dict(kind="sid", value=sid)) + "\n"
+                yield dump(dict(kind="sid", value=visible_sid)) + "\n"
                 while (event := await run.queue.get()) is not None:
                     presence.chat(run, event, run.tool_name)
                     if event["kind"] == "notice":
@@ -482,9 +562,9 @@ def create_app(root=None):
                 presence.update(run, outcome)
                 task.cancel()
                 if task.done():
-                    active.pop(sid, None)
+                    active.pop(visible_sid, None)
                 else:
-                    task.add_done_callback(lambda _: active.pop(sid, None))
+                    task.add_done_callback(lambda _: active.pop(visible_sid, None))
 
         return StreamingResponse(stream(), media_type="application/x-ndjson")
 

@@ -271,6 +271,7 @@ class Run:
         self.continuation = ""
         self.reviewed_plan = None
         self.answer_only = False
+        self.unified = False
         self.partial_id = None
         self.resuming = False
         self.simulate = False
@@ -555,6 +556,15 @@ class Run:
                 self.answer = "先休息吧。进度保留在这段对话里，今天暂停本会话的主动建议。已设提醒和定期任务继续。"
                 self.send("text", self.answer)
                 return
+            if self.unified and self.jobs and not self.answer_only:
+                from core.conversation import configure
+                outcome=await configure(self,text)
+                if outcome:
+                    self.provider="offline"
+                    self.send("local",None)
+                    self.answer=outcome
+                    self.send('text',outcome)
+                    return
             request = None if self.answer_only else memory_request(text)
             if request:
                 self.answer = await self.tool("remember", request)

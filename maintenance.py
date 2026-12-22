@@ -12,7 +12,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 import discovery
-from core import workflows, experience, execution
+from core import workflows, experience, execution, conversation, continuity as progress
 from jobs import Jobs
 from storage import Store, atomic
 
@@ -196,7 +196,7 @@ def restore(blob, password, target, *, ledger=()):
                 "discovery_muted",
                 "discovery_usage",
             }
-            optional |= {"knowledge_links"} | workflows.TABLES | experience.TABLES | execution.TABLES
+            optional |= conversation.TABLES | progress.TABLES | {"knowledge_links"} | workflows.TABLES | experience.TABLES | execution.TABLES
             allowed -= optional
             if (
                 (set(data) - optional)
