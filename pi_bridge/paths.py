@@ -49,7 +49,20 @@ def parse(text):
     for match in matches:
         masked[match.start() : match.end()] = " " * (match.end() - match.start())
     matches += list(BARE.finditer("".join(masked)))
-    paths = {m[1] if m.re == QUOTED else m[0].rstrip(".") for m in matches}
+    paths = set()
+    for m in matches:
+        if m.re == QUOTED:
+            paths.add(m[1])
+            continue
+        # 中文分隔斜线不构成路径。紧邻中文时只接受明确动词后的多段路径。
+        prefix = body[: m.start()]
+        if prefix and re.search(r"[一-龥]$", prefix):
+            if not re.search(
+                r"(?:看|读|查看|检查|打开|分析|访问|进入|搜索|切换到|工作目录是)(?:一下|下)?$",
+                prefix,
+            ) or "/" not in m[0].lstrip("~/"):
+                continue
+        paths.add(m[0].rstrip("."))
     if not paths:
         return None
     if len(paths) != 1:
@@ -114,10 +127,12 @@ def resolve(raw, data):
         if path.resolve(strict=True) != path:
             raise ValueError("请提供真实路径，不支持符号链接")
         info = path.lstat()
+    except FileNotFoundError as exc:
+        raise ValueError("路径不存在，请核对服务器路径。包含空格时请加引号") from exc
+    except PermissionError as exc:
+        raise ValueError("未授权，服务账号无法读取此路径，请选择有权限的目录") from exc
     except (OSError, RuntimeError) as exc:
-        raise ValueError(
-            "服务器找不到该路径或无权访问。路径包含空格时请加引号"
-        ) from exc
+        raise ValueError("路径解析失败，请指定可读的真实路径") from exc
     single = stat.S_ISREG(info.st_mode)
     if single:
         if (

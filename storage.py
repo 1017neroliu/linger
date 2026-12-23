@@ -32,6 +32,7 @@ def atomic(path, text):
 
 class Store:
     def __init__(self, root):
+        self.session_roots = {}
         self.root = Path(root).absolute()
         self.workspace = self.root / "workspace"
         self.memory = self.root / "memory"

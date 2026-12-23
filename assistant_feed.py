@@ -232,6 +232,9 @@ def routes(app, store, active):
             stamp, stamp, stamp, stamp, stamp,
         )[0]
         return dict(
+            index_error=store.embedding_error or getattr(store,"index_warning","") or store.rerank_warning,
+            missing_tools=agent.missing_tools(),
+            memory_failed=db.execute("SELECT count(*) FROM memory_candidates WHERE state='失败'").fetchone()[0],
             focus=suggestion(store),
             goals=goals(store),
             ideas=ideas(store),

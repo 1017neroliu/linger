@@ -44,12 +44,15 @@ def inspect(root):
             and p.suffix not in (".sqlite", ".key")
             and "attachments" not in p.relative_to(root).parts
         ):
+            if 'auth.json' in p.name.lower():
+                issues.append(label+' 凭据文件名命中，未读取内容。核对来源、权限和存储方式')
+                return
             with p.open("rb") as f:
                 if re.search(
                     rb'(?i)sk-[\w-]{8,}|xoxb-[\w-]{8,}|(?:api[_-]?key|password|access_token|bot_token)\s*["\x27]?\s*[:=]\s*["\x27]?[\w-]{6,}',
                     f.read(1048576),
                 ):
-                    issues.append(label + " 疑似明文凭据，请移除并轮换")
+                    issues.append(label + " 内容特征命中，疑似明文凭据。请在本机核对是否为示例，若确为凭据请迁移并轮换")
 
     check(root)
     if (root / "linger.sqlite").is_symlink():

@@ -98,9 +98,10 @@ async function personal(selected) {
   const latest = await api("profile");
   const { profile: p, pictures, costumes } = latest;
   if (!root.isConnected) return;
-  if (p.look_revision !== portrait.profile()?.look_revision)
+  if (p.look_revision !== portrait.profile()?.look_revision || p.address_revision !== portrait.profile()?.address_revision)
     applyIdentity(latest);
   add(left, "h3", "称呼与语气");
+  if(latest.address_info)add(left,"small",latest.address_info+" · 可说“撤销称呼修改”。");
   const form = add(left, "form", "");
   field(form, "助手名字", "name", p.name).maxLength = 20;
   field(form, "怎么称呼你", "address", p.address, "text", false).maxLength = 32;

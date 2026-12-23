@@ -13,10 +13,10 @@ from pathlib import Path
 
 import agent
 import budget
-from identity import persona
+from identity import persona, read_profile
 from memory import index
 from . import workspace, improvement, history
-from core import experience, continuity as progress
+from core import experience, continuity as progress, session_root
 
 
 def executable():
@@ -86,6 +86,8 @@ class PiRun(agent.Run):
         self.turn = None
         self.seen_calls = set()
         self.commands = {}
+        self.failed_calls = set()
+        self.last_call = ""
         self.label = "Pi Agent"
 
     def checkpoint(self, **kwargs):
@@ -143,39 +145,67 @@ class PiRun(agent.Run):
                 self.label = self.store.clean(f"Pi · {model['provider']}/{model['id']}")
                 await index.drain(self.store)
                 selected = self.shared_context()
-                await self.approve(
-                    "pi_start",
-                    **(
-                        {"本次单独分享的依据（不续用 Pi 历史）": selected}
-                        if selected
-                        else {}
-                    ),
-                    **(
-                        {"已启用的编程偏好": [r["rule"] for r in self.rules]}
-                        if self.rules
-                        else {}
-                    ),
-                    **(
-                        {"受控改进": "仅允许单个记忆模块修改，固定回归后另行审批"}
-                        if self.improve
-                        else {}
-                    ),
-                    **(
-                        {
-                            "服务器路径": str(self.path_target.path),
-                            "读取范围": "仅此文件，不读取同级文件，不运行命令"
-                            if self.path_target.single
-                            else "目录内符合条件的源码与文本（含未提交文件），不运行命令",
-                        }
-                        if self.path_target
-                        else {"项目": str(self.root)}
-                    ),
-                    模型=self.label,
-                    范围="本轮问题、人格、Pi 会话历史及读取的源码可能发送给该模型并计费，不受灵儿模型预算限制。写回项目需另行确认。",
+                can_reuse = bool(
+                    self.path_target
+                    and not self.path_target.single
+                    and not selected
+                    and not self.rules
+                    and not self.improve
                 )
-                if self.visible_sid!=self.sid:
+                existing = (
+                    session_root.grant(self.store, self.visible_sid)
+                    if can_reuse
+                    and self.visible_sid in self.store.session_roots
+                    and self.store.session_roots[self.visible_sid][0]
+                    == self.path_target
+                    else None
+                )
+                if not (existing and existing[1] == self.label):
+                    await self.approve(
+                        "pi_start",
+                        **(
+                            {"本次单独分享的依据（不续用 Pi 历史）": selected}
+                            if selected
+                            else {}
+                        ),
+                        **(
+                            {"已启用的编程偏好": [r["rule"] for r in self.rules]}
+                            if self.rules
+                            else {}
+                        ),
+                        **(
+                            {
+                                "受控改进": "仅允许单个记忆模块修改，固定回归后另行审批"
+                            }
+                            if self.improve
+                            else {}
+                        ),
+                        **(
+                            {
+                                "服务器路径": str(self.path_target.path),
+                                "读取范围": "仅此文件，不读取同级文件，不运行命令"
+                                if self.path_target.single
+                                else "目录内符合条件的源码与文本（含未提交文件），当前会话同一 Pi 模型 30 分钟内可重复读取和只读检索，写回另行确认。",
+                            }
+                            if self.path_target
+                            else {"项目": str(self.root)}
+                        ),
+                        模型=self.label,
+                        范围="本轮问题、人格、Pi 会话历史及读取的源码可能发送给该模型并计费，不受灵儿模型预算限制。写回项目需另行确认。",
+                    )
+                if self.path_target and not (existing and existing[1] == self.label):
+                    session_root.bind(
+                        self.store,
+                        self.visible_sid,
+                        self.path_target,
+                        self.label if can_reuse else None,
+                    )
+                elif not self.path_target:
+                    self.store.session_roots.pop(self.visible_sid, None)
+                if self.visible_sid != self.sid:
                     from core.conversation import activate
-                    activate(self.store.db,self.visible_sid,self.sid)
+
+                    activate(self.store.db, self.visible_sid, self.sid)
                 self.send("state", "准备 Pi 项目副本")
                 if self.path_target:
                     self.path_target.check(self.store.root)
@@ -272,7 +302,14 @@ class PiRun(agent.Run):
             elif kind == "tool_execution_start":
                 self.tool_name = event["toolName"]
                 tool_args = event.get("args", {})
-                if self.tool_name == "project_bash" and self.path_target:
+                self.last_call = hashlib.sha256(
+                    json.dumps(tool_args, sort_keys=True).encode()
+                ).hexdigest()
+                if (
+                    self.tool_name == "project_bash"
+                    and self.path_target
+                    and self.path_target.single
+                ):
                     self.record("tool", "Pi · 服务器路径任务未开放命令，已跳过")
                     continue
                 if self.tool_name == "project_bash":
@@ -281,6 +318,20 @@ class PiRun(agent.Run):
                         raise ValueError("命令调用标识无效或已使用")
                     self.seen_calls.add(call_id)
                     self.commands[call_id] = str(tool_args.get("command", ""))
+                    if re.fullmatch(
+                        r"(?:date|pwd|ls|find|grep)(?:\s+.*)?",
+                        self.commands[call_id].strip(),
+                    ):
+                        self.store.audit(
+                            self.sid, "Pi 只读检查", self.commands[call_id].split()[0]
+                        )
+                        continue
+                    if self.path_target:
+                        self.record(
+                            "tool",
+                            "命令不在授权目录只读白名单，请使用 project_find 或 project_grep",
+                        )
+                        continue
                     await self.approve(
                         "pi_command",
                         call_id=call_id,
@@ -291,7 +342,7 @@ class PiRun(agent.Run):
                 self.send("state", "工作中")
                 self.record("tool", f"Pi · {self.tool_name} · {path}")
             elif kind == "tool_execution_end":
-                if event["toolName"] == "project_bash" and not self.path_target:
+                if event["toolName"] == "project_bash":
                     progress.record_check(
                         self,
                         bool(event.get("isError")),
@@ -301,6 +352,12 @@ class PiRun(agent.Run):
                 outcome = "失败" if event.get("isError") else "完成"
                 self.store.audit(self.sid, "Pi " + event["toolName"], outcome)
                 if event.get("isError"):
+                    failure_key = (self.tool_name, self.last_call)
+                    if failure_key in self.failed_calls:
+                        raise ValueError(
+                            "同一工具和参数已连续失败，请核对目录范围或改用其他检索方式"
+                        )
+                    self.failed_calls.add(failure_key)
                     self.record("tool", "Pi 工具执行失败，等待模型处理")
         if pending:
             self.answer += self.store.clean(pending)
@@ -346,6 +403,11 @@ class PiRun(agent.Run):
         if self.improve and (self.path_target or self.root != workspace.BASE):
             raise ValueError("请先选择灵儿自身项目")
         self.rules = experience.rules(self.store, text, coding=True)
+        self.store.audit(
+            self.sid,
+            "注入用户档案",
+            f"Pi 称呼版本 {read_profile(self.store).address_revision} · {self.trace_id}",
+        )
         binary = executable()
         self.session.parent.mkdir(mode=0o700, exist_ok=True)
         if self.origin_sid:
@@ -395,9 +457,9 @@ class PiRun(agent.Run):
                 "你在灵儿的临时源码副本工作。仅用 project_ 工具和相对路径。每轮副本重新生成，请重新读取相关文件。"
                 "修改只在副本内，用户在回答后逐文件审批写回。"
                 + (
-                    "此轮没有命令工具。"
-                    if self.path_target
-                    else "检查命令仅通过 project_bash 逐次确认后运行。"
+                    "此轮只处理已指定文件，没有命令工具。"
+                    if self.path_target and self.path_target.single
+                    else "project_bash 支持只读 ls、find、grep、pwd 和 date，其他检查仅预配置项目可申请。"
                 )
                 + persona(self.store),
                 cwd=cwd,

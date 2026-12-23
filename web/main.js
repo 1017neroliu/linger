@@ -171,9 +171,17 @@ async function api(path, body, stream = false, signal) {
   if (!res.ok) {
     const error = Error(friendlyError((await res.json().catch(() => ({}))).detail));
     error.status = res.status;
+    error.request = res.headers.get('X-Linger-Request');
     throw error;
   }
   return stream ? res : res.json();
+}
+function failureCard(reason,id){
+  const el=message("error",reason);
+  const [layer,next,retry]= /路径|目录|授权/.test(reason)?["路径授权","核对路径并重新指定授权目录",false]:/预算|额度|限流/.test(reason)?["用量与预算","核对上限或稍后重试",true]:/命令|工具/.test(reason)?["工具执行","核对工具范围，改用受支持的操作",false]:["对话服务","先检查连接及操作记录",true];
+  add(el,"small",`${layer} · 请求 ${id||"未连接"} · ${retry?"可手动重试":"需调整输入"} · ${next}`);
+  if(id)action(el,"查看操作记录",()=>$("#audit").click());
+  return el;
 }
 function warn(e) {
   const notice = friendlyError(e?.message);
@@ -569,6 +577,9 @@ function approval(v) {
     detach: "解除当前项目关联",
     cancel_reminder: "取消这条提醒",
     disable_rule: "停用这条偏好",
+    root: "授权当前工作目录",
+    share_result:"核对发给模型的授权目录内容",
+    address: "更新称呼", undo_address: "恢复上次称呼",
     reduce_notifications: "要不要暂时少收些通知？",
     restore_notifications: "提前恢复通知节奏",
     cap: "调整每天主动通知次数",
@@ -770,11 +781,11 @@ function attachResume(el, m) {
     true,
   );
 }
-async function sendChat(text, resume = null, continuation = "", plain = false, typed = false, review = null, handoff = null) {
+async function sendChat(text, resume = null, continuation = "", plain = false, typed = false, review = null, handoff = null, literal = false) {
   if (uploading) return warn(Error("请等待附件上传完成"));
   if ((!text && !pendingFiles.length) || controller) return;
   if (resume && !text) return;
-  const pathRequest = typed && /(?:^|[\s“「《`"'，：:\u3400-\u9fff])~?\/(?![\s/])/.test(text) && !/^\/(?:执行|研究|写入|改进|提醒|回忆|记住|搜索|抓取|浏览|命令|MCP)\s/.test(text);
+  const pathRequest = typed && /(?:^|[\s“「《`"'，：:]|(?:分析|查看|读取|打开|检查|看一下)(?=\/(?:home|tmp|srv|opt|mnt)\/))~?\/(?![\s/])/.test(text) && !/^\/(?:执行|研究|写入|改进|提醒|回忆|记住|搜索|抓取|浏览|命令|MCP)\s/.test(text);
   if (!plain && !handoff && !resume && !pendingFiles.length && !text.startsWith("/") && !pathRequest) {
     if (typed && /^(昨天|上次|之前|刚才)?.{0,10}(做到哪|项目进度)/.test(text) && currentProject() && data.projects[currentProject()]) return timelineDesk();
     if (providerKind() !== "offline" && !/^(?:以后|今天|明天|后天|每天|每周)/.test(text) && localPlanCandidate(text)) {
@@ -793,7 +804,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
     }
     if (providerKind() !== "offline" && /研究|查资料|搜索|调研/.test(text) && /比较|对比|多个来源|报告/.test(text) && confirm("开启多步研究？联网与保存操作逐次确认。取消则普通回答。")) text = "/研究 " + text;
   }
-  if (!handoff && !resume && !pendingFiles.length && /^\/(项目|改进) /.test(text) && !/~?\/[^\s/]+\//.test(text)) {
+  if (!literal && !handoff && !resume && !pendingFiles.length && /^\/(项目|改进) /.test(text) && !/~?\/[^\s/]+\//.test(text)) {
     const key = data.self_project || Object.keys(data.projects)[0];
     if (!key) return warn(Error("请在问题中指定服务器项目路径"));
     return projectHandoff(text,key);
@@ -850,7 +861,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
         text,
         provider: provider.value,
         unified: true,
-        auto_route: !!typed,
+        auto_route: !!typed, literal,
         project: handoff?.key || "",
         continuation,
         review,
@@ -864,6 +875,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
       },
       true,
     );
+    const requestId=res.headers.get("X-Linger-Request");
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     while (true) {
       const { done, value } = await reader.read();
@@ -895,6 +907,8 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
             renderTray();
             syncRequired();
           }
+        } else if (kind === "identity") {
+          applyIdentity(await api("profile"));
         } else if (kind === "local") {
           answerSource = "离线回答";
         } else if (kind === "state") {
@@ -938,7 +952,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
           if (kind === "notice") declined = true;
           reply?.finish(kind === "error");
           reply = null;
-          message(kind, v);
+          if(kind==="error") failureCard(v,requestId); else message(kind, v);
         }
       }
     }
@@ -946,7 +960,18 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
   } catch (err) {
     failed = true;
     if (!accepted && !input.value && !resume) input.value = text;
-    message("error", err.name === "AbortError" ? "已停止生成" : err.message);
+    if(err.name==="AbortError")message("error","已停止生成");
+    else {
+      const card=failureCard(err.message,err.request);
+      if(!accepted && !literal && !resume && !sentAttachments.length && /路径|目录|项目|授权/.test(err.message)){
+        action(card,"按普通文本发送",()=>{
+          if(providerKind()==="offline")return warn(Error("请先选择聊天模型"));
+          if(input.value.trim()!==text||pendingFiles.length)return warn(Error("输入已变化，请重新发送"));
+          return sendChat(text,null,"",true,false,null,null,true);
+        });
+        add(card,"small","仅把文本和普通对话上下文交给当前模型，不读取路径或执行工具。");
+      }
+    }
   } finally {
     clearInterval(timer);
     reply?.finish(!finished);
@@ -1035,7 +1060,8 @@ $("#memory").onclick = () => openNotes();
 async function openNotes(name = "USER.md") {
   modal("记忆手册");
   const select = add(panel, "select", "");
-  const notes = await api("notes");
+  const [notes,identity]=await Promise.all([api("notes"),api("profile")]);
+  if(identity.address_info)add(panel,"p",identity.address_info+" · 可在称呼设置修改，或说“撤销称呼修改”。");
   if (!select.isConnected) return;
   select.ariaLabel = "记忆文件";
   for (const key of Object.keys(notes)) {

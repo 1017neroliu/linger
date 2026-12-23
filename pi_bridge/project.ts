@@ -54,6 +54,7 @@ export default function project(pi: ExtensionAPI) {
       },
     }),
   });
+  const failedReads = new Set<string>();
   for (const factory of [
     createReadTool,
     createLsTool,
@@ -71,7 +72,7 @@ export default function project(pi: ExtensionAPI) {
       async execute(id, input, signal, update) {
         const path = resolve(root, input.path ?? ".");
         if (path !== root && !path.startsWith(root + sep))
-          throw Error("仅允许访问当前项目副本");
+          throw Error("仅允许访问当前项目副本，超出根目录请重新授权");
         const single = process.env.LINGER_PI_FILE;
         if (
           single &&
@@ -79,19 +80,77 @@ export default function project(pi: ExtensionAPI) {
           !(path === root && ["ls", "find", "grep"].includes(tool.name))
         )
           throw Error("仅允许访问已指定的单个文件");
-        return tool.execute(id, { ...input, path }, signal, update);
+        const key = tool.name + ":" + path;
+        if (tool.name === "read" && failedReads.has(key))
+          throw Error("上次读取已失败，请先用 project_ls 核对位置");
+        try {
+          return await tool.execute(id, { ...input, path }, signal, update);
+        } catch (err) {
+          if (tool.name === "read") failedReads.add(key);
+          throw err;
+        }
       },
     });
   }
-  if (process.env.LINGER_PI_DIRECT === "1") return;
+  if (process.env.LINGER_PI_FILE) return;
+  const direct = process.env.LINGER_PI_DIRECT === "1";
+  const rejected = new Set<string>();
   pi.registerTool({
     name: "project_bash",
     label: "project_bash",
     description:
-      "在项目临时副本中运行经过限制的测试、构建检查或只读 Git 命令。每次执行需要用户确认。",
+      "授权副本内可用 pwd、date、ls、find . -name、grep。复杂筛选使用 project_find 或 project_grep。" +
+      (direct ? "禁止其他命令。" : "测试和构建检查需另行审批。"),
     parameters: bash.parameters,
     async execute(id, input, signal, update) {
       const command = String(input.command ?? "").trim();
+      if (rejected.has(command))
+        throw Error("此命令已拒绝，请改用其他可用工具");
+      if (/^(?:ls|pwd|date|find|grep)(?:\s|$)/.test(command)) {
+        rejected.add(command);
+        const parts = command.split(/\s+/);
+        if (parts.some((p) => p.startsWith("/") || p.split("/").includes("..")))
+          throw Error("超出根目录，请先让用户授权上一级目录");
+        if (
+          !/^(?:date|pwd|ls(?: +[\w.\-\/]+)?|find +\.(?: +-name +[\w.*?-]+)?|grep +[\w\u3400-\u9fff.-]+(?: +[\w.\/-]+)?)$/.test(
+            command,
+          ) ||
+          /[\n\r]/.test(command)
+        )
+          throw Error(
+            "只读命令参数不支持，请使用 project_find 或 project_grep",
+          );
+        if (parts[0] === "date" || parts[0] === "pwd") {
+          rejected.delete(command);
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text:
+                  parts[0] === "date" ? new Date().toISOString() : "/workspace",
+              },
+            ],
+            details: {},
+          };
+        }
+        if (parts[0] === "grep" && parts[1].startsWith("-"))
+          throw Error("请使用 project_grep");
+        const actual =
+          parts[0] === "grep"
+            ? `grep -rnF -- ${parts[1]} ${parts[2] || "."}`
+            : parts[0] === "find" && parts[3]
+              ? `find . -name '${parts[3]}'`
+              : command;
+        const result = await bash.execute(
+          id,
+          { command: actual, timeout: 15 },
+          signal,
+          update,
+        );
+        rejected.delete(command);
+        return result;
+      }
+      if (direct) throw Error("命令不在白名单，请使用只读检索工具");
       if (!commandPattern.test(command) || /[;&|`$()<>\n\r]/.test(command))
         throw Error(
           "只允许测试、构建检查、目录查看和只读 Git 命令，禁止 Shell 拼接",

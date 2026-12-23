@@ -11,7 +11,7 @@ import followup
 import httpx
 
 import budget
-from core import experience, model_roles, notification_policy, receipts
+from core import experience, model_roles, notification_policy, receipts, session_root
 from core.research import Research
 from core.execution import Execution, Trace
 import studio
@@ -34,6 +34,37 @@ def tool_set(allow):
             if t["function"]["name"] in allow
         ]
     return [*SCHEMA, decisions.TOOL]
+
+
+def capability_summary(run):
+    from core.conversation import current
+
+    binding = current(run.store.db, run.sid)
+    root = binding["path"] if binding else None
+    grant = session_root.grant(run.store, run.sid) if root else None
+    return (
+        "普通对话工具："
+        + "、".join(t["function"]["name"] for t in SCHEMA)
+        + "。普通工作区支持读取和确认写入。离线模式请使用斜杠指令，模型实际可用工具按本轮限制。"
+        + (
+            "项目目录："
+            + root
+            + (
+                "。可用 ls、find、grep、pwd、date，写回需确认。"
+                if grant and not grant[0].single
+                else "。使用前需核对授权范围。"
+            )
+            if root
+            else "项目需先指定路径并授权。"
+        )
+    )
+
+
+def missing_tools():
+    names = {s["function"]["name"] for s in SCHEMA} & set(SPECS)
+    return sorted(
+        {"read", "write", "shell", "remember", "recall", "search", "schedule"} - names
+    )
 
 
 class Declined(ValueError):
@@ -97,7 +128,14 @@ def dump(value):
 
 
 async def model(
-    store, provider, messages, allow_tools, *, probe=False, response_format=None, max_tokens=2048
+    store,
+    provider,
+    messages,
+    allow_tools,
+    *,
+    probe=False,
+    response_format=None,
+    max_tokens=2048,
 ):
     config = store.model_config(provider)
     kind = config["kind"]
@@ -110,7 +148,10 @@ async def model(
         endpoint = config["base_url"] + "/chat/completions"
         headers["Authorization"] = "Bearer " + config["secret"]
     body = dict(
-        model=name, messages=messages, stream=True, max_tokens=32 if probe else max_tokens
+        model=name,
+        messages=messages,
+        stream=True,
+        max_tokens=32 if probe else max_tokens,
     )
     if response_format:
         body["response_format"] = response_format
@@ -279,6 +320,9 @@ class Run:
         self.continuation = ""
         self.reviewed_plan = None
         self.answer_only = False
+        self.literal = False
+        self.root_sid = None
+        self.trace_id = secrets.token_hex(6)
         self.unified = False
         self.routing = None
         self.fast_reply = False
@@ -320,6 +364,12 @@ class Run:
     def record(self, kind, text):
         text = self.store.clean(text)
         self.store.add(self.sid, kind, text)
+        if kind == "error":
+            self.store.audit(
+                self.sid,
+                "请求 " + self.trace_id + " · " + (self.tool_name or self.kind),
+                "失败 · " + text[:180],
+            )
         self.send(kind, text)
 
     def check_inputs(self):
@@ -335,6 +385,14 @@ class Run:
         store = self.store
         action = tool if tool in SPECS else "未知工具"
         try:
+            if (
+                self.unified
+                and not self.plan
+                and tool in ("shell", "read", "write")
+                and session_root.scoped(store, self.sid)
+            ):
+                self.tool_name = tool
+                return await session_root.model_tool(self, tool, args)
             validate(store, tool, args)
             self.tool_name = tool if tool in SPECS else ""
             action += " " + args.get("name", args.get("command", ""))
@@ -589,16 +647,33 @@ class Run:
                 return
             if self.unified and self.jobs and not self.answer_only:
                 from core.conversation import configure
-                outcome=await configure(self,text)
+
+                outcome = await session_root.local(self, text)
+                if outcome is None:
+                    outcome = await configure(self, text)
                 if outcome:
-                    self.provider="offline"
-                    self.send("local",None)
-                    self.answer=outcome
-                    self.send('text',outcome)
+                    self.provider = "offline"
+                    self.send("local", None)
+                    self.answer = outcome
+                    self.send("text", outcome)
                     return
             request = None if self.answer_only else memory_request(text)
             if request:
                 self.answer = await self.tool("remember", request)
+                self.send("text", self.answer)
+                return
+        if self.unified and not self.answer_only and text.startswith("/回忆 "):
+            from identity import UserProfile
+
+            view = UserProfile(store)
+            if text[4:].strip().casefold() in (
+                "称呼",
+                "我的称呼",
+                view.current.address.casefold(),
+            ):
+                self.answer = view.describe()
+                self.provider = "offline"
+                self.send("local", None)
                 self.send("text", self.answer)
                 return
         if self.routing and not self.readonly and not self.resuming:
@@ -638,7 +713,9 @@ class Run:
             }
         skill = (
             None
-            if hello or (self.kind == "offline" and text.startswith("/"))
+            if self.literal
+            or hello
+            or (self.kind == "offline" and text.startswith("/"))
             else skills.match(store, text)
             if not text.startswith(("/研究 ", "/执行 "))
             else None
@@ -655,6 +732,19 @@ class Run:
                 return
             if self.last_attachments():
                 self.answer = "离线模式不支持读取附件，请切换模型后再发送。"
+                self.send("text", self.answer)
+                return
+            from identity import UserProfile
+
+            if text == "/记忆" and profile.address:
+                notes["当前设置"] = UserProfile(store).describe()
+            if (
+                text.startswith("/回忆 ")
+                and profile.address
+                and text[4:].strip().casefold()
+                in (profile.address.casefold(), "称呼", "我的称呼")
+            ):
+                self.answer = UserProfile(store).describe()
                 self.send("text", self.answer)
                 return
             reply = offline(text, notes, summary)
@@ -764,13 +854,13 @@ class Run:
             and not self.resuming
         )
         capabilities = (
-            "本轮可调用工具："
-            + "、".join(SPECS)
-            + "。工作区文件可用 write 创建或修改，唯一修改方式是经确认整份覆盖，须提供完整新正文。不得声称没有文件修改工具。读取文件后本轮不能继续写入，可请用户下一轮确认完整内容。"
+            "工作区文件可用 write 创建或修改，唯一修改方式是经确认整份覆盖，须提供完整新正文。不得声称没有文件修改工具。读取文件后本轮不能继续写入，可请用户下一轮确认完整内容。"
             "偏好用 remember 写 USER.md，决定写 MEMORY.md，当天事件写 daily。仅工具返回成功才可声称已保存。"
             if allow
             else "本轮禁用工具。普通对话支持 write 整份覆盖工作区文件。"
         )
+        if allow and self.unified and session_root.scoped(store, self.sid):
+            capabilities = "当前会话的 read、write、shell 共享已授权项目根，仅用相对路径。shell 限 ls、find、grep、pwd、date。分享读取结果、新建文件需确认，禁止直接覆盖。"
         if allow and text.startswith("/执行 "):
             self.plan = Execution(text)
             if self.reviewed_plan:
@@ -841,6 +931,11 @@ class Run:
                     + dump([r["rule"] for r in self.rules])
                 )
         prompt += persona(store)
+        store.audit(
+            self.sid,
+            "注入用户档案",
+            f"称呼版本 {read_profile(store).address_revision} · {self.trace_id}",
+        )
         if hello:
             prompt += "\n这是一次日常招呼。请自然回应一两句，最多问一个问题。优先接最近的对话，结合有依据的记忆，不照搬上一条回复，也可以只是打个招呼。不要用客服话术。不要说出数据来源编号。"
             if self.hint:
@@ -939,6 +1034,18 @@ class Run:
             offered = allow
             if offer_notifications and step == 0:
                 offered = {*SPECS, "decision", "suggest_quieter_notifications"}
+                if session_root.scoped(store, self.sid):
+                    if not session_root.grant(store, self.sid):
+                        offered -= {"shell", "read", "write"}
+                if re.fullmatch(r"(?:请)?给我(?:三|3)个选项[。！!]?", text.strip()):
+                    offered = {"decision"}
+            available = [t["function"]["name"] for t in tool_set(offered)]
+            base_prompt = (
+                messages[0]["content"].split("\n此步工具：")[0] if step else prompt
+            )
+            messages[0]["content"] = (
+                base_prompt + "\n此步工具：" + ("、".join(available) or "无")
+            )
             async for kind, value in model(store, provider, messages, offered):
                 if kind == "call":
                     calls.append(value)
@@ -1030,6 +1137,8 @@ class Run:
             )
             call = calls[0]
             fn = call["function"]
+            if fn["name"] not in available and not self.plan:
+                raise ValueError("本轮未开放该工具，请核对当前模型与任务范围")
             try:
                 args = json.loads(fn["arguments"])
             except json.JSONDecodeError as exc:
@@ -1218,6 +1327,7 @@ class Run:
         kind = self.store.provider_kind(provider)
         timeout = 180 if kind == "offline" else MODEL_TIMEOUT
         outcome = "未完成"
+        started = time.monotonic()
         try:
             self.progress_at = time.monotonic()
             await continuity.until_stalled(
@@ -1258,5 +1368,10 @@ class Run:
                 ).fetchone()
                 if row and row["role"] in ("assistant", "partial") and not decided:
                     self.send("mid", self.partial_id)
+            self.store.audit(
+                self.sid,
+                "请求 " + self.trace_id + " · " + (self.provider or self.kind),
+                f"{outcome} · {int((time.monotonic()-started)*1000)} ms",
+            )
             self.send("state", "空闲")
             self.queue.put_nowait(None)

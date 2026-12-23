@@ -32,6 +32,7 @@ class Profile(BaseModel):
     look_revision: int = Field(0, ge=0)
     name: str = Field("灵儿", min_length=1, max_length=20)
     address: str = Field("", max_length=32)
+    address_revision: int = Field(0, ge=0)
     tone: str = Field("自然、清晰", max_length=100)
     avatar: str = Field("", max_length=50)
     animate: bool = True
@@ -82,11 +83,60 @@ class LookChange(BaseModel):
     picture: Picture | None = None  # 未提供新造型时回退
 
 
+class UserProfile:
+    """称呼与变更历史同文件原子保存，历史不注入模型。"""
+
+    def __init__(self, store):
+        self.store = store
+        self.path = store.memory / "identity.json"
+        if self.path.is_symlink():
+            raise ValueError("无效人格文件")
+        self.raw = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.current = Profile.model_validate(self.raw)
+        self.history = self.raw.get("address_history", [])
+
+    def save(self, p, source):
+        old = self.current
+        if "address" not in p.model_fields_set:
+            p.address = old.address
+        if (
+            "address_revision" in p.model_fields_set
+            and p.address_revision != old.address_revision
+        ):
+            raise ValueError("称呼已变化，请重新核对")
+        p.address = p.address.strip()
+        if self.store.clean(p.address) != p.address or any(
+            ord(c) < 32 for c in p.address
+        ):
+            raise ValueError("请使用不含敏感信息的称呼")
+        changed = p.address != old.address
+        p.address_revision = old.address_revision + int(changed)
+        if changed:
+            from storage import now
+
+            self.history.append(dict(before=old.address, source=source, time=now()))
+        atomic(
+            self.path,
+            json.dumps(
+                dict(p.model_dump(), address_history=self.history[-20:]),
+                ensure_ascii=False,
+            ),
+        )
+        if changed:
+            self.store.audit(None, "更新称呼", source)
+
+    def describe(self):
+        latest = self.history[-1] if self.history else {}
+        return (
+            "当前称呼："
+            + (self.current.address or "未设置")
+            + "。"
+            + ("来源 " + latest["source"] + " · " + latest["time"] if latest else "")
+        )
+
+
 def read_profile(store):
-    path = store.memory / "identity.json"
-    if path.is_symlink():
-        raise ValueError("无效人格文件")
-    return Profile.model_validate_json(path.read_text()) if path.exists() else Profile()
+    return UserProfile(store).current
 
 
 def persona(store):
@@ -186,6 +236,7 @@ def routes(app, jobs, active):
                 warnings.extend(issues)
         return dict(
             profile=p,
+            address_info=UserProfile(store).describe(),
             pictures=pics,
             costumes=costumes,
             packs={
@@ -202,7 +253,7 @@ def routes(app, jobs, active):
     async def skip():
         p = read_profile(store)
         p.welcomed = True
-        atomic(store.memory / "identity.json", p.model_dump_json())
+        UserProfile(store).save(p, "形象设置")
         store.audit(None, "形象引导", "跳过")
         return True
 
@@ -236,7 +287,10 @@ def routes(app, jobs, active):
             or store.clean(raw) != raw
         ):
             raise HTTPException(400, "请检查名称、头像、背景或敏感信息")
-        atomic(store.memory / "identity.json", raw)
+        try:
+            UserProfile(store).save(p, "设置")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         store.audit(None, "形象与称呼", "已保存")
         return True
 
@@ -379,7 +433,7 @@ def routes(app, jobs, active):
         if key == p.previous:
             p.previous = None
             p.previous_stage = None
-        atomic(store.memory / "identity.json", p.model_dump_json())
+        UserProfile(store).save(p, "形象设置")
         if is_pack:
             store.db.execute("DELETE FROM portrait_sets WHERE id=?", (key,))
             store.audit(None, "素材版本", "删除")

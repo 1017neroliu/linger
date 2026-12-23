@@ -166,6 +166,11 @@ def routes(app, jobs):
         if q.local_only:
             from recall import retrieve
             return await retrieve(db, q.query, 8, local_only=True)
+        from identity import UserProfile
+        profile=UserProfile(db)
+        address=profile.current.address
+        if address and (q.query.strip().casefold() in address.casefold() or q.query.strip() in ('称呼','我的称呼')):
+            return [dict(source='用户设置',text=profile.describe(),date='已确认',profile=True)]
         return await ranked_search(db, q.query)
 
     @app.post("/api/exclude")

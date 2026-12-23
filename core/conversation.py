@@ -104,6 +104,16 @@ def branch(db, sid, key, target, legacy=None):
 def route(store, sid, text):
     from pi_bridge import paths, workspace
 
+    if (
+        re.search(r"[一-龥]/[一-龥]", text)
+        and not re.search(r"(?:^|\s|[「“`])~?/[a-zA-Z0-9一-龥]", text)
+        and not re.search(r"/(?:home|srv|tmp|opt|var|mnt)/", text)
+    ):
+        return "", None
+    if text.startswith(("/目录 ", "/授权目录 ", "/命令 ", "/写入 ")) or re.fullmatch(
+        r"(?:ls|pwd|date|find|grep)(?:\s+.*)?", text
+    ):
+        return "", None
     if not text.startswith("/") and re.search(
         r"^(?:请|帮我)?(?:今天|明天|后天|每天|每周|以后|提醒我|请记住|记住).*(?:提醒我|别打扰|偏好|代码时|分析时)",
         text,
@@ -165,6 +175,15 @@ def route(store, sid, text):
             (sid, sid),
         ).fetchone()
         code = bool(last and last[0] == previous["sid"])
+    if previous["path"] and re.search(r"上一级目录|父目录|上层目录", text):
+        raise HTTPException(
+            400, "超出授权根目录。请用 /目录 加上一级目录的绝对路径重新授权"
+        )
+    if previous["path"] and re.search(
+        r"本目录|工作目录|当前目录|列出文件|查找文件|搜索文件|终端执行|^(?:ls|pwd|date|find|grep)\b",
+        text,
+    ):
+        code = True
     if not code and not re.search(
         r"^(?:帮我|请|那就|再)?(?:把它改|它是怎么|它怎么|帮我改|继续(?:核对|检查|开发|分析|修改|排查|测试|刚才的项目|刚才的代码)|帮我修一下|修复一下|跑下测试|看看它|看看这个|这个脚本|这里的逻辑|它有什么问题|接着改|改一下|修一下|运行测试|它的(?:入口|实现|架构|依赖)|怎么启动|怎么运行)",
         text,
@@ -203,6 +222,24 @@ def setting(text, now=None):
         return "notification_stats", {}
     if text.startswith("今天") and policy.feedback(text[2:].lstrip("，, ")):
         return "reduce_notifications", {"duration": "today"}
+    address = re.fullmatch(
+        r"(?:请|麻烦你|记住[，, ]*)?(?:以后|从现在开始|今后)?(?:请|就)?(?:叫我|称呼我为?|把(?:我的)?称呼改成|我的称呼是)\s*[「“]?([\w·.-]{1,32})[」”]?",
+        text,
+    )
+    if address and not re.match(r"什么|啥|怎么|谁|吗|什么名字", address[1]):
+        return "address", dict(address=address[1])
+    if text in ("撤销称呼修改", "恢复上一次称呼", "撤销上次称呼", "撤销称呼"):
+        return "undo_address", {}
+    if re.fullmatch(
+        r"(?:查看称呼|我的称呼(?:是什么)?|你(?:应该|该)?(?:怎么称呼我|叫我什么)|我让你叫我什么)[?？]?",
+        text,
+    ):
+        return "address_info", {}
+    if re.fullmatch(
+        r"(?:你(?:现在|到底)?(?:能用|有哪些|有什么|可以用)哪些?工具|你有哪些工具|工具清单|查看可用工具|/能力)[?？]?",
+        text,
+    ):
+        return "capability_info", {}
     if policy.feedback(text):
         return "reduce_notifications", {}
     if text in ("恢复通知节奏", "恢复原来的通知节奏", "结束临时降频"):
@@ -340,6 +377,14 @@ async def configure(run, text, *, suggestion=None):
     db = store.db
     if any(store.clean(str(v)) != str(v) for v in values.values()):
         raise ValueError("请移除敏感信息")
+    if kind == "capability_info":
+        from agent import capability_summary
+
+        return capability_summary(run)
+    if kind == "address_info":
+        from identity import UserProfile
+
+        return UserProfile(store).describe()
     if kind == "notification_stats":
         row = policy.state(db)
         now = datetime.now()
@@ -357,7 +402,7 @@ async def configure(run, text, *, suggestion=None):
 
         path = record["path"] or projects(store.root).get(record["project"])
         return (
-            "当前关联的项目范围是 " + str(path) + "。资源访问仍需逐次确认。"
+            "当前关联的项目范围是 " + str(path) + "。写回文件和扩展范围仍需确认。"
             if path
             else "原项目已不可用，请重新指定路径。"
         )
@@ -403,7 +448,23 @@ async def configure(run, text, *, suggestion=None):
                 or "暂无已安排的提醒。"
             )
         )
-    if kind == "detach":
+    if kind in ("address", "undo_address"):
+        from identity import UserProfile
+
+        profile = UserProfile(store)
+        before = profile.current.address_revision
+        if kind == "undo_address":
+            if not profile.history:
+                return "没有可撤销的称呼修改。"
+            values["address"] = profile.history[-1]["before"]
+        if values["address"] == profile.current.address:
+            return profile.describe()
+        detail = {
+            "原称呼": profile.current.address or "未设置",
+            "新称呼": values["address"] or "清空",
+            "范围": "设置、所有新旧会话和记忆检索。可说“撤销称呼修改”。",
+        }
+    elif kind == "detach":
         previous = current(db, run.sid)
         if not previous:
             return "当前没有关联的项目。"
@@ -490,9 +551,19 @@ async def configure(run, text, *, suggestion=None):
     finally:
         run.pending.pop(token, None)
         run.send("close", None)
+    if kind in ("address", "undo_address"):
+        current_profile = UserProfile(store)
+        if current_profile.current.address_revision != before:
+            raise ValueError("称呼已变化，请重新确认")
+        current_profile.save(
+            current_profile.current.model_copy(update=values), f"对话 #{run.sid}"
+        )
+        run.send("identity", None)
+        return UserProfile(store).describe()
     with db:
         db.execute("BEGIN IMMEDIATE")
         if kind == "detach":
+            run.store.session_roots.pop(run.sid, None)
             db.execute(
                 "DELETE FROM conversation_focus WHERE parent=? AND child=?",
                 (run.sid, previous["sid"]),

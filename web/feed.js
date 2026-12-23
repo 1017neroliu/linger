@@ -129,6 +129,9 @@ const daily = (() => {
     discoveryHome();
     const summary = add(area, "div", "", "dailyText");
     add(summary, "strong", "今日摘要 · " + date);
+    if(today.index_error)add(summary,"p",today.index_error+" · 请在模型用途页核对索引状态","error").role="alert";
+    if(today.memory_failed)add(summary,"p",`有 ${today.memory_failed} 条记忆候选提取失败，请到检索记忆页核对。`,"error");
+    if(today.missing_tools?.length)add(summary,"p","核心工具缺失 · "+today.missing_tools.join("、"),"error").role="alert";
     action(summary, `${today.unread} 条待处理动态`, inbox);
     add(
       summary,

@@ -53,6 +53,7 @@ class Probe(BaseModel):
 class Chat(BaseModel):
     unified: bool = False
     auto_route: bool = False
+    literal: bool = False
     server_path: bool = False
     review: plan_review.Review | None = None
     answer_only: bool = False
@@ -106,6 +107,10 @@ def create_app(root=None):
         docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifecycle(jobs)
     )
     presence = jobs.presence = Presence(app)
+    from agent import missing_tools
+
+    if missing_tools():
+        db.audit(None, "启动自检", "缺失核心工具 · " + ",".join(missing_tools()))
     routes(app, jobs)
     facts.routes(app, db)
     model_roles.routes(app, db)
@@ -418,6 +423,11 @@ def create_app(root=None):
         sid = c.sid
         text = c.text.strip()
         routing = None
+        if c.literal:
+            if c.project or c.attachments or c.review or c.resume or c.continuation or c.provider=='offline':
+                raise HTTPException(400,'按普通文本发送需要先选择聊天模型，不支持附带任务或文件')
+            c.auto_route=False
+            c.answer_only=True
         if c.provider == "auto":
             routing = model_roles.settings(db)
             if not routing["routing"] or (
@@ -446,7 +456,7 @@ def create_app(root=None):
                     raise
         elif sid and (binding["project"] if binding else "") != c.project:
             raise HTTPException(409, "切换项目请使用统一对话")
-        if c.answer_only and (c.project or c.continuation or c.resume or db.provider_kind(c.provider)=="offline" or text.startswith("/")):
+        if c.answer_only and (c.project or c.continuation or c.resume or db.provider_kind(c.provider)=="offline" or (text.startswith("/") and not c.literal)):
             raise HTTPException(400,"仅普通模型问题可禁用本轮工具")
         selected_keys=c.evidence+c.receipts
         if selected_keys and (len(selected_keys)>4 or not c.project or any(not re.fullmatch("[0-9a-f]{64}", key) for key in selected_keys)):
@@ -539,7 +549,14 @@ def create_app(root=None):
             run.project_key = c.project
             run.origin_sid = c.origin_sid
         else:
+            # 授权目录的本地指令存入项目分支，避免正文随普通聊天和记忆索引外发。
+            root_sid=None
+            if c.unified and c.auto_route and not c.attachments and (text.startswith(('/命令 ','/读取 ','/写入 ')) or re.fullmatch(r'(?:ls|pwd|date|find|grep)(?:\s+.*)?',text)):
+                focus=conversation.current(db.db,sid)
+                if focus and focus['path']:
+                    root_sid,sid=sid,focus['sid']
             run = Run(db, sid, jobs)
+            run.root_sid=root_sid
             if routing and not (
                 c.attachments
                 or c.review
@@ -552,6 +569,7 @@ def create_app(root=None):
         run.unified = c.unified and c.auto_route and not c.attachments
         run.reviewed_plan = c.review
         run.answer_only = c.answer_only
+        run.literal = c.literal
         run.continuation = c.continuation
         run.simulate = c.simulate
         if c.resume:
@@ -574,7 +592,7 @@ def create_app(root=None):
             db.audit(sid, "断点续写", "用户发起")
         else:
             mid = db.add(sid, "user", text)
-            if run.unified and not c.project and not c.simulate and not c.answer_only and not text.startswith("/") and db.provider_kind(c.provider)!="offline":
+            if run.unified and not c.project and not c.simulate and not run.root_sid and not c.answer_only and not text.startswith("/") and db.provider_kind(c.provider)!="offline":
                 from memory import candidates
                 if not agent_memory_request(text) and not conversation.setting(text):
                     candidates.enqueue(db,mid,sid,text)
