@@ -18,7 +18,7 @@ import identity
 import live
 import pi_bridge
 from pi_bridge import improvement, history as project_history, paths
-from core import workflows, experience, execution, intent, plan_review, conversation, continuity as progress
+from core import report_sources, workflows, experience, execution, intent, plan_review, conversation, continuity as progress
 from memory import graph
 from memory import facts, forget
 import stage3
@@ -105,6 +105,7 @@ def create_app(root=None):
     routes(app, jobs)
     facts.routes(app, db)
     workflows.routes(app, jobs)
+    report_sources.routes(app, db)
     experience.routes(app, db)
     execution.routes(app, db)
     intent.routes(app, db)
@@ -186,6 +187,7 @@ def create_app(root=None):
             ),
             settings=db.settings(),
             profiles=db.profiles(),
+            features=["source_reviews"],
             notes=db.notes(),
             latest=db.db.execute(
                 "SELECT coalesce(max(id),0) FROM activity_items"

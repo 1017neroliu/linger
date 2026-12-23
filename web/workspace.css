@@ -1740,3 +1740,6 @@ main:has(#approval:not([hidden])) #latestMessage { display: none; }
   :root[data-theme] main #contextUsage, main #privacy { display: none; }
   main #attachmentTray { max-height: 10cqh; }
 }
+:root[data-theme] :is(.sourceReviews, .reportSources) { overflow-wrap: anywhere; min-width: 0; }
+:root[data-theme] :is(.sourceReviews:not(:empty), .reportSources) { margin-block: var(--s3); padding: var(--s3); border: 1px solid var(--edge); border-radius: var(--round); background: var(--subtle); }
+:root[data-theme] :is(.sourceReviews, .reportSources) summary { cursor: pointer; color: var(--accent); font-weight: var(--medium); }

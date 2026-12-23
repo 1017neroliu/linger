@@ -372,6 +372,8 @@ const daily = (() => {
     const links = add(drawer, "div", "", "switches");
     for (const tab of tabs) action(links, tab, () => desk(tab));
     action(links, "任务中心", tasks);
+    const reviewBox = add(drawer, "div", "", "sourceReviews");
+    if (data?.features?.includes("source_reviews")) showReviews(reviewBox).catch(warn);
     const disc = add(drawer, "div", "", "discoveryHost");
     discovery.render(disc, "dynamic");
     const filters = add(drawer, "div", "", "inboxFilters");
@@ -1009,4 +1011,37 @@ function renderArtifact(el, source) {
     pre.replaceWith(shell, raw);
     raw.append(pre);
   }
+}
+
+async function showReviews(root, receipt = "") {
+  const cards = await api("source-reviews");
+  if (!root.isConnected) return;
+  root.replaceChildren();
+  if (receipt) add(root, "p", receipt).role = "status";
+  if (!cards.length) return;
+  const group = add(root, "details", "");
+  const pending = cards.filter(c => c.state === "待核对");
+  add(group, "summary", `研究来源变化 · ${pending.length} 项待核对`);
+  group.open = !!pending.length;
+  const historyBox = document.createElement("details");
+  add(historyBox, "summary", "已处理和稍后核对");
+  for (const c of cards) {
+    const box = add(c.state === "待核对" ? group : historyBox, "section", "", "sheet");
+    add(box, "strong", `${c.state} · ${c.affected.length} 个历史版本的来源摘录与最近采集不同`);
+    add(box, "p", c.source);
+    add(box, "small", `最近采集 ${new Date(c.observed*1000).toLocaleString()} · 核对不会改写报告`);
+    const links = add(box, "div", "", "ideaActions");
+    for (const r of c.affected) action(links, `${r.title} v${r.revision} · ${r.mentioned ? "列出链接" : "仅输入"}`, () => {
+      workspace.close();
+      showDraft(r.draft, "预览", r.revision);
+    });
+    const bar = add(box, "div", "", "ideaActions");
+    for (const choice of c.actions) action(bar, choice === "稍后" ? "稍后 1 小时" : choice, async () => {
+      try {
+        const result = await api("source-reviews", {key:c.key, snapshot:c.snapshot, action:choice});
+        await showReviews(root,result.receipt);
+      } catch (err) { await showReviews(root,err.message); }
+    });
+  }
+  if (cards.length > pending.length) group.append(historyBox);
 }

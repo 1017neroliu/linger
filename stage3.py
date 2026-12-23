@@ -201,9 +201,9 @@ def routes(app, jobs):
 
     @app.get("/api/drafts/{ident}")
     async def versions(ident: int):
-        return store.rows(
-            "SELECT * FROM versions WHERE draft=? ORDER BY revision DESC", ident
-        )
+        from core import report_sources
+
+        return report_sources.versions(store, ident)
 
     @app.post("/api/drafts/{ident}")
     async def edit(ident: int, e: Edit):

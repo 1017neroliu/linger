@@ -10,10 +10,10 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 import budget
-from . import planner
+from . import planner, report_sources
 import studio
 
-SCHEMA = """
+SCHEMA = report_sources.SCHEMA + """
 CREATE TABLE IF NOT EXISTS workflows(id INTEGER PRIMARY KEY,goal TEXT,provider TEXT,target TEXT,urls TEXT,sid INTEGER,draft INTEGER,state TEXT,created REAL,revision INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS workflow_steps(flow INTEGER,seq INTEGER,due REAL,state TEXT,attempts INTEGER DEFAULT 0,detail TEXT DEFAULT '',PRIMARY KEY(flow,seq));
 CREATE INDEX IF NOT EXISTS workflow_due ON workflow_steps(state,due);
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS research_outline(flow INTEGER PRIMARY KEY,body TEXT);
 CREATE TABLE IF NOT EXISTS analysis_checkpoints(flow INTEGER,seq INTEGER,name TEXT,version TEXT,body TEXT,PRIMARY KEY(flow,seq,name));
 CREATE TABLE IF NOT EXISTS workflow_events(id INTEGER PRIMARY KEY,flow INTEGER,seq INTEGER,stamp REAL,detail TEXT);
 """
-TABLES = {
+TABLES = report_sources.TABLES | {
     "analysis_checkpoints",
     "research_outline",
     "workflows",
@@ -184,6 +184,7 @@ async def collect(store, w, seq):
     if store.target(w["provider"]) != w["target"]:
         raise ValueError("模型配置已变化")
     pages = {}
+    observed = {}
     urls = json.loads(w["urls"])
     for attempt in range(3):
         for url in urls:
@@ -193,6 +194,7 @@ async def collect(store, w, seq):
                 text = store.clean(str(await discovery.fetch_page(url))).strip()[:2200]
                 if len(text) >= 40 and text not in pages.values():
                     pages[url] = text
+                    observed[url] = time.time()
             except (ValueError, OSError, asyncio.TimeoutError):
                 continue
         if len({urlsplit(u).hostname for u in pages}) >= 2:
@@ -271,6 +273,7 @@ async def collect(store, w, seq):
         len(prior),
         f"第 {seq} 期 · 实际采集 {prompt['采集时间']} · 未采集期次 {','.join(missed) or '无'}\n\n"
         + result,
+        (pages, observed, prior),
     )
 
 
@@ -278,7 +281,9 @@ async def execute(store, w, seq):
     db = store.db
     ident = w["id"]
     try:
-        last, version, body = await asyncio.wait_for(collect(store, w, seq), 300)
+        last, version, body, inputs = await asyncio.wait_for(
+            collect(store, w, seq), 300
+        )
         with db:
             db.execute("BEGIN IMMEDIATE")
             if not db.execute(
@@ -287,6 +292,7 @@ async def execute(store, w, seq):
             ).rowcount:
                 return
             studio.save_version(store, w["draft"], version, body, "持续研究")
+            report_sources.record(db, w, seq, version + 1, body, *inputs)
             detail = f"产物 #{w['draft']} · v{version+1}"
             db.execute(
                 "UPDATE workflow_steps SET state='完成',detail=? WHERE flow=? AND seq=?",

@@ -616,6 +616,19 @@ async function showDraft(id, tab = "预览", rev) {
     else {
       const preview = add(pane, "div", "", "preview");
       const dirty = body.value !== selected.body;
+      if (!dirty && selected.feedback === "持续研究") {
+        const sources = add(preview, "details", "", "reportSources");
+        const inputs = selected.inputs || [];
+        const changed = inputs.filter(r => r.changed).length;
+        add(sources, "summary", `本版依据 · ${inputs.length} 项` + (changed ? ` · ${changed} 项摘录有变化` : ""));
+        if (!inputs.length) add(sources, "p", "未记录来源或来源当前不可用。");
+        for (const r of inputs) {
+          const kind = r.observed == null ? "历史报告输入" : r.mentioned ? "正文列出链接" : "仅作为输入";
+          add(sources, "p", `第 ${r.seq} 期 · ${kind}${r.changed ? " · 摘录已变化" : ""}`);
+          add(sources, "div", r.source);
+          add(sources, "small", (r.observed ? new Date(r.observed * 1000).toLocaleString() + " · " : "") + r.digest.slice(0, 12));
+        }
+      }
       if (dirty)
         add(
           preview,
