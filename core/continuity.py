@@ -2,7 +2,6 @@
 
 import re
 import time
-from datetime import datetime
 from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -174,14 +173,9 @@ class Choice(BaseModel):
 
 
 def quiet(store, stamp):
-    r = store.rows("SELECT * FROM rhythm WHERE id=1")[0]
-    now = datetime.fromtimestamp(stamp)
-    return (
-        not r["cap"]
-        or (now.hour - r["start"]) % 24 < (r["end"] - r["start"]) % 24
-        or (r["day"] == now.date().isoformat() and r["count"] >= r["cap"])
-        or stamp - r["last"] < 300
-    )
+    from core import notification_policy as policy
+
+    return policy.delivery(policy.state(store.db), stamp) != "all"
 
 
 def candidates(store, stamp):

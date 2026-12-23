@@ -571,6 +571,10 @@ const daily = (() => {
     if (!today) return;
     const r = today.rhythm;
     modal("通知节奏");
+    if (r.summary) add(panel, "p", r.summary);
+    if (r.reducedUntil) {
+      add(panel, "p", `临时调整至 ${r.reducedUntil}（服务当地时间）。主动摘要每天最多一次，工作日 09:00–18:00 只提示定时提醒。下方为基础设置，关闭和静默始终优先。说“恢复通知节奏”可提前结束。`);
+    }
     const f = add(panel, "form", "");
     for (const [key, label] of [
       ["start", "静默开始（小时）"],

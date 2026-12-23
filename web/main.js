@@ -569,6 +569,8 @@ function approval(v) {
     detach: "解除当前项目关联",
     cancel_reminder: "取消这条提醒",
     disable_rule: "停用这条偏好",
+    reduce_notifications: "要不要暂时少收些通知？",
+    restore_notifications: "提前恢复通知节奏",
     cap: "调整每天主动通知次数",
     quiet: "更新每天的静默时段",
     preference: "保存这条偏好",

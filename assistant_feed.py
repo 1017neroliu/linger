@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import agent
 import recall
+from core import notification_policy as policy
 from core.experience import paused
 from core.continuity import suggestion
 import studio
@@ -210,7 +211,13 @@ def routes(app, store, active):
     @app.get("/api/today")
     async def today():
         stamp = time.time()
-        rhythm = store.rows("SELECT start,end,cap FROM rhythm")[0]
+        settings = policy.state(db)
+        rhythm = {k: settings[k] for k in ("start", "end", "cap")}
+        rhythm["summary"] = policy.history(db, settings, datetime.fromtimestamp(stamp))[0]
+        if settings["until"] > stamp:
+            rhythm["reducedUntil"] = datetime.fromtimestamp(settings["until"]).strftime(
+                "%m-%d %H:%M"
+            )
         reminders = store.rows(
             "SELECT text,due,sid,status FROM jobs WHERE kind='reminder' AND status IN ('等待中','运行中','完成') AND date(due,'unixepoch','localtime')=date(?,'unixepoch','localtime') ORDER BY due",
             stamp,
@@ -375,26 +382,28 @@ def routes(app, store, active):
 
     @app.post("/api/digest")
     async def digest():
-        t = time.time()
-        r = store.rows("SELECT * FROM rhythm")[0]
-        day = now()[:10]
-        n = r["count"] if day == r["day"] else 0
-        if (
-            n >= r["cap"]
-            or t - r["last"] < 300
-            or (datetime.now().hour - r["start"]) % 24 < (r["end"] - r["start"]) % 24
-        ):
-            return None
-        rows = store.rows(
-            "SELECT kind,count(*) amount FROM activity_items WHERE seen=0 AND later<=? AND announced=0 GROUP BY kind ORDER BY amount DESC",
-            t,
-        )
-        if not rows:
-            return None
-        db.execute(
-            "UPDATE activity_items SET announced=1 WHERE seen=0 AND later<=?", (t,)
-        )
-        db.execute("UPDATE rhythm SET count=?,last=?,day=?", (n + 1, t, day))
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            t = time.time()
+            r = policy.state(db)
+            scope = policy.delivery(r, t)
+            if scope == "none":
+                return None
+            condition = "seen=0 AND later<=? AND announced=0"
+            if scope == "reminders":
+                condition += " AND kind='提醒'"
+            rows = store.rows(
+                f"SELECT kind,count(*) amount FROM activity_items WHERE {condition} GROUP BY kind ORDER BY amount DESC",
+                t,
+            )
+            if not rows:
+                return None
+            db.execute(f"UPDATE activity_items SET announced=1 WHERE {condition}", (t,))
+            policy.record(db, datetime.fromtimestamp(t), rows)
+            if r["until"] <= t or any(row["kind"] != "提醒" for row in rows):
+                day = datetime.fromtimestamp(t).date().isoformat()
+                n = r["count"] if day == r["day"] else 0
+                db.execute("UPDATE rhythm SET count=?,last=?,day=?", (n + 1, t, day))
         summary = "、".join(f"{row['kind']} {row['amount']} 条" for row in rows)
         return dict(content=f"{sum(r['amount'] for r in rows)} 条新动态 · {summary}")
 

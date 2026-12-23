@@ -4,9 +4,13 @@ import re
 import secrets
 from datetime import datetime, timedelta
 from fastapi import HTTPException
-from core import receipts
+
+from core import notification_policy as policy, receipts
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS notification_days(
+ day TEXT PRIMARY KEY, digests INTEGER, ordinary INTEGER, work INTEGER, reminders INTEGER);
+CREATE TABLE IF NOT EXISTS reduced_notifications(id INTEGER PRIMARY KEY, until REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS conversation_projects(
  parent INTEGER NOT NULL, child INTEGER PRIMARY KEY, project TEXT, direct INTEGER,
  UNIQUE(parent,project,direct));
@@ -18,7 +22,12 @@ CREATE TRIGGER IF NOT EXISTS init_project_archive AFTER INSERT ON session_flags 
  UPDATE session_flags SET archived=new.archived WHERE sid IN (SELECT child FROM conversation_projects WHERE parent=new.sid);
 END;
 """
-TABLES = {"conversation_projects", "conversation_focus"}
+TABLES = {
+    "conversation_projects",
+    "conversation_focus",
+    "reduced_notifications",
+    "notification_days",
+}
 
 
 def parent(db, sid):
@@ -190,6 +199,14 @@ def setting(text, now=None):
     text = re.sub(
         r"^(?:灵儿|Linger)[，, ]+", "", text.strip().rstrip("。！!"), flags=re.I
     )
+    if re.fullmatch(r"(?:查看|看看)?(?:最近|近七天|这周)?(?:的)?通知统计[？?]?", text):
+        return "notification_stats", {}
+    if text.startswith("今天") and policy.feedback(text[2:].lstrip("，, ")):
+        return "reduce_notifications", {"duration": "today"}
+    if policy.feedback(text):
+        return "reduce_notifications", {}
+    if text in ("恢复通知节奏", "恢复原来的通知节奏", "结束临时降频"):
+        return "restore_notifications", {}
     text = (
         text.rstrip("?？")
         if re.match(
@@ -306,12 +323,16 @@ def setting(text, now=None):
     return None
 
 
-async def configure(run, text):
+async def configure(run, text, *, suggestion=None):
     import asyncio
     from agent import Declined, APPROVAL_TIMEOUT
     from jobs import Job
 
-    change = setting(text)
+    change = (
+        setting(text)
+        if suggestion is None
+        else policy.inferred_change(text, suggestion)
+    )
     if not change:
         return None
     kind, values = change
@@ -319,6 +340,15 @@ async def configure(run, text):
     db = store.db
     if any(store.clean(str(v)) != str(v) for v in values.values()):
         raise ValueError("请移除敏感信息")
+    if kind == "notification_stats":
+        row = policy.state(db)
+        now = datetime.now()
+        summary = policy.history(db, row, now)[0]
+        if row["until"] > now.timestamp():
+            summary += (
+                f"临时调整至 {datetime.fromtimestamp(row['until']):%m-%d %H:%M}。"
+            )
+        return summary + f"基础上限为每天 {row['cap']} 次。"
     if kind == "project_status":
         record = current(db, run.sid)
         if not record:
@@ -399,6 +429,18 @@ async def configure(run, text):
         if not before:
             return "未找到该编号的启用偏好。"
         detail = {"场景": before["scene"], "偏好": store.clean(before["rule"])}
+    elif kind in ("reduce_notifications", "restore_notifications"):
+        row = policy.state(db)
+        before = policy.snapshot(row)
+        today = values.get("duration") == "today"
+        proposed = datetime.now()
+        detail = policy.proposal(
+            db, row, proposed, kind == "restore_notifications", today
+        )
+        if isinstance(detail, str):
+            return detail
+        if suggestion is not None:
+            detail = {"根据本轮反馈": store.clean(suggestion["quote"]), **detail}
     elif kind == "cap":
         before = db.execute("SELECT cap FROM rhythm").fetchone()[0]
         detail = {
@@ -470,6 +512,24 @@ async def configure(run, text):
             ).rowcount:
                 raise ValueError("规则已变化，请重新确认")
             answer = f"已停用偏好 #{values['id']}。"
+        elif kind in ("reduce_notifications", "restore_notifications"):
+            now = datetime.now()
+            if policy.snapshot(policy.state(db)) != before:
+                raise ValueError("通知设置已变化，请重新确认")
+            if kind == "restore_notifications":
+                if before[-1] <= now.timestamp():
+                    return "临时调整已到期。"
+                db.execute("DELETE FROM reduced_notifications WHERE id=1")
+                answer = "已恢复原来的通知节奏。"
+            else:
+                if today and now.date() != proposed.date():
+                    raise ValueError("日期已变化，请重新确认")
+                until = policy.expiry(now, today)
+                db.execute(
+                    "INSERT OR REPLACE INTO reduced_notifications VALUES(1,?)",
+                    (until.timestamp(),),
+                )
+                answer = f"到 {until:%m-%d %H:%M} 前，主动摘要每天最多一次，工作日 09:00–18:00 只提示定时提醒。说“恢复通知节奏”可提前结束。"
         elif kind == "cap":
             if not db.execute(
                 "UPDATE rhythm SET cap=? WHERE cap=?", (values["cap"], before)

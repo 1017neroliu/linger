@@ -82,6 +82,8 @@ def test_auto_chat(tmp_path, monkeypatch):
                 history[-1]["provider"] == provider and history[-1]["content"] == "回答"
             )
         calls.clear()
+        await c.post("chat", json={**body, "text": "查看通知统计"})
+        assert not calls
         await c.post("chat", json={**body, "text": "如何搜索最新进展"})
         assert calls == ["ollama"]
         calls.clear()
