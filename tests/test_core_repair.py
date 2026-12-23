@@ -202,3 +202,60 @@ def test_priority_and_privacy(tmp_path):
         "测试工具",
     ]
     s.db.close()
+
+
+def test_isolated_tasks(tmp_path, monkeypatch):
+    from core import task_runtime
+
+    assert (
+        task_runtime.temporary("临时工具按行去重\n甲\n甲\n乙")
+        == "共 3 行，去重后 2 行\n甲\n乙"
+    )
+    assert task_runtime.decide("不要联网搜索")[0] == "直接回答"
+    s = Store(tmp_path)
+    s.add(1, "user", "个人历史")
+    text = "并行分析两种日程方案"
+    s.add(1, "user", text)
+    run = agent.Run(s, 1, Jobs(s))
+    run.unified = True
+    calls = []
+
+    async def fake(store, provider, messages, allow, **kwargs):
+        assert not allow
+        calls.append(messages)
+        if kwargs:
+            assert len(messages) == 2 and "个人历史" not in str(messages)
+            assert kwargs["max_tokens"] == 384
+            yield "text", "未审阅材料"
+        else:
+            assert "未审阅材料" in str(messages)
+            yield "text", "审阅后回答"
+
+    monkeypatch.setattr(agent, "model", fake)
+    asyncio.run(run.start("ollama", text))
+    assert len(calls) == 3 and run.answer == "审阅后回答"
+    assert not s.rows("SELECT * FROM messages WHERE content='未审阅材料'")
+    s.db.close()
+
+
+def test_explicit_search_cancel(tmp_path, monkeypatch):
+    from core.task_runtime import perform
+
+    s = Store(tmp_path)
+    run = agent.Run(s, 1, Jobs(s))
+
+    def invalid(*args):
+        raise AssertionError("拒绝后不应联网")
+
+    monkeypatch.setattr(agent, "execute", invalid)
+
+    async def check():
+        task = asyncio.create_task(perform(run, "请搜索最新开源数据库进展"))
+        while (e := await run.queue.get())["kind"] != "approval":
+            pass
+        run.pending[e["value"]["token"]].set_result(False)
+        with pytest.raises(agent.Declined):
+            await task
+
+    asyncio.run(check())
+    s.db.close()
