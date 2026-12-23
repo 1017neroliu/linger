@@ -264,6 +264,11 @@ def test_pipeline_extract_search_card_dedupe_expire_ignore(tmp_path, monkeypatch
         assert state["configured"] and state["enabled"]
         assert state["usage"]["searches"] == 0
 
+        assert (await post('discovery/run'))['searches']==0
+        pending=(await get('discovery'))['interests']
+        assert len(pending)==3 and all(r['status']=='pending' for r in pending)
+        for r in pending:
+            await post(f"discovery/interests/{r['id']}",action='confirm')
         result = await post("discovery/run")
         assert result["ok"] and result["created"] == 3, result
         # 搜索词只含提炼主题词，不含聊天原文，且未包含敏感主题
@@ -414,6 +419,7 @@ def test_local_activity_requires_confirmed_city_and_official_source(tmp_path, mo
         r = await post("discovery/run")
         assert r["searches"] == 0
         assert (await get("discovery"))["cards"] == []
+        await post("discovery/interests/1",action="confirm")
         # 确认城市后推送
         await setup_config(get, post, city="上海")
         await post("discovery/run")
@@ -564,6 +570,8 @@ def test_source_merge_at_cap(tmp_path, monkeypatch):
         store.db.execute("INSERT INTO sessions VALUES(1,'示例')")
         store.add(1, "user", text)
         await setup_config(get, post, daily_cards=1)
+        assert (await post('discovery/run'))['searches']==0
+        await post('discovery/interests/1',action='confirm')
         await post("discovery/run")
         (card,) = (await get("discovery"))["cards"]
         assert len(card["sources"]) == 2 and card["url"].endswith("/1")

@@ -143,6 +143,10 @@ async def check(root):
             assert (await p.evaluate("api('discovery')"))["usage"]["searches"] == 0
             await block.get_by_text("立即刷新").click()
             await p.locator("article").get_by_text("批准一次", exact=True).click()
+            await p.wait_for_function("async()=> (await api('discovery')).interests.some(i=>i.status==='pending')")
+            await p.evaluate("api('discovery/interests/1',{action:'confirm'})")
+            await block.get_by_text("立即刷新").click()
+            await p.locator("article").get_by_text("批准一次", exact=True).click()
             await block.locator(".researchProgress", has_text="检索 1 次").wait_for()
             await p.keyboard.press("Escape")
             await p.click("#inbox")

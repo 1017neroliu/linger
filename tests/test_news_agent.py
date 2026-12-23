@@ -149,6 +149,8 @@ def test_planner_search_read_replan_and_stop(tmp_path, monkeypatch):
         await post(
             "discovery/config", enabled=True, content_mode="personal", city="上海"
         )
+        assert (await post('discovery/run'))['searches']==0
+        await post('discovery/interests/1',action='confirm')
         result = await post("discovery/run")
         assert result["generated"] == 1
         assert calls == [
@@ -276,6 +278,8 @@ def test_saved_searxng_survives_news_mode(tmp_path, monkeypatch):
         await post("discovery/run")
         assert not calls
         await post("discovery/config", **options)
+        assert (await post('discovery/run'))['searches']==0
+        await post('discovery/interests/1',action='confirm')
         await post("discovery/run")
         assert calls == [("searxng", "摄影 教程 最新")]
         assert not (await get("discovery"))["cards"]
@@ -320,6 +324,8 @@ def test_local_plan_after_invalid_output(tmp_path, monkeypatch):
         await post(
             "discovery/config", enabled=True, content_mode="personal", daily_searches=2
         )
+        assert (await post('discovery/run'))['searches']==0
+        await post('discovery/interests/1',action='confirm')
         result = await post("discovery/run")
         assert result["searches"] == 2 and not result["generated"]
         assert queries == [
@@ -426,7 +432,9 @@ def test_rescan_recounts_real_mentions_and_respects_clear(tmp_path, monkeypatch)
         await post("discovery/run")
         assert not (await get("discovery"))["interests"]
         result = await post("discovery/run?rescan=true")
-        assert result["searches"] == 1
+        assert result['searches']==0
+        await post('discovery/interests/1',action='confirm')
+        assert (await post('discovery/run'))['searches']==1
         (topic,) = (await get("discovery"))["interests"]
         assert topic["mentions"] == 2
         assert (await c.post("discovery/run?rescan=true", json={})).status_code == 409
@@ -493,10 +501,9 @@ def test_local_ai_calendar_and_trends(tmp_path, monkeypatch):
         )
         await post("discovery/tags", tags=["AI"])
         result = await post("discovery/run")
-        assert result["created"] == 4 and result["searches"] == 3
+        assert result["created"] == 3 and result["searches"] == 3
         cards = (await get("discovery"))["cards"]
         assert {x["topic"] for x in cards} == {
-            "本地要闻",
             "节气出行",
             "AI",
             "实时热搜",
@@ -511,7 +518,7 @@ def test_local_ai_calendar_and_trends(tmp_path, monkeypatch):
             "UPDATE discovery_cards SET day=?,ends_at=CASE WHEN topic='节气出行' THEN ? ELSE ends_at END",
             (yesterday, yesterday),
         )
-        assert len((await get("discovery"))["cards"]) == 2
+        assert len((await get("discovery"))["cards"]) == 1
 
     asyncio.run(scenario(tmp_path, check))
 
