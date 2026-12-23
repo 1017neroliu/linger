@@ -106,6 +106,7 @@ const workspace = (() => {
     "settings/profile": "appearance",
     "settings/poses": "appearance",
     "settings/models": "models",
+    "settings/model-roles": "models",
     "settings/technical": "models",
     "settings/budget": "models",
     "settings/images": "models",
@@ -201,6 +202,7 @@ const workspace = (() => {
     const id = {
       "settings/profile": "personal",
       "settings/models": "config",
+      "settings/model-roles": "modelRoles",
       "settings/extensions": "extensions",
       "settings/search": "lookup",
       "settings/memory": "memory",

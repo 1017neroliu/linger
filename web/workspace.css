@@ -1740,6 +1740,36 @@ main:has(#approval:not([hidden])) #latestMessage { display: none; }
   :root[data-theme] main #contextUsage, main #privacy { display: none; }
   main #attachmentTray { max-height: 10cqh; }
 }
+
+/* 模型用途沿用设置页主题和控件尺寸。 */
+:root[data-theme] .roleForm { display: grid; gap: var(--s3); margin-top: var(--s4); }
+:root[data-theme] .roleRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr));
+  gap: var(--s3);
+  padding-block: var(--s3);
+  border-bottom: 1px solid var(--edge);
+}
+:root[data-theme] .roleRow > div, :root[data-theme] .roleRow select { min-width: 0; max-width: 100%; }
+:root[data-theme] .roleRow :is(p, small) { color: var(--muted); line-height: 1.65; margin: var(--s1) 0 0; overflow-wrap: anywhere; }
+:root[data-theme] .roleForm > button { justify-self: start; }
+:root[data-theme] .memoryDraft { padding: var(--s3); background: var(--wash); border-inline-start: 3px solid var(--accent); overflow-wrap: anywhere; }
+:root[data-theme] .roleConsent { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--label); line-height: 1.55; margin-top: var(--s2); }
+:root[data-theme] .roleConsent input { width: 1.1em; height: 1.1em; flex: none; margin-top: .2em; accent-color: var(--accent); }
+:root[data-theme] #autoModel {
+  flex: none;
+  margin-inline-start: auto;
+  border: 1px solid var(--edge);
+  border-radius: var(--pill);
+  padding: var(--s2) var(--s3);
+  font-size: var(--label);
+  color: var(--muted);
+}
+:root[data-theme] #autoModel[aria-pressed="true"] {
+  background: var(--wash);
+  border-color: var(--accent);
+  color: var(--accent);
+}
 :root[data-theme] :is(.sourceReviews, .reportSources) { overflow-wrap: anywhere; min-width: 0; }
 :root[data-theme] :is(.sourceReviews:not(:empty), .reportSources) { margin-block: var(--s3); padding: var(--s3); border: 1px solid var(--edge); border-radius: var(--round); background: var(--subtle); }
 :root[data-theme] :is(.sourceReviews, .reportSources) summary { cursor: pointer; color: var(--accent); font-weight: var(--medium); }

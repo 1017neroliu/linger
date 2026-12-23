@@ -470,7 +470,7 @@ async function desk(tab = currentTab, technical = false) {
       card(
         right,
         day.day,
-        `${day.calls} 次请求 · ${day.estimated} 次估算 · ¥${day.cost.toFixed(5)}`,
+        `${day.calls} 次请求 · ${day.tokens} tokens · ${day.estimated} 次估算 · ${day.cost?"¥"+day.cost.toFixed(5):"未计费或未定价"}`,
       );
     const usage = add(right, "details", "");
     add(usage, "summary", "高级 · 今日用量明细");

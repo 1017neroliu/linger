@@ -36,6 +36,7 @@
     <script defer src="/feed.js"></script>
     <script defer src="/discovery.js"></script>
     <link rel="stylesheet" href="/workspace.css" />
+    <script defer src="/model-roles.js"></script>
     <script defer src="/workspace.js"></script>
   </head>
   <body>
@@ -82,6 +83,7 @@
           aria-label="对话，查看形象与运行状态"
           aria-haspopup="dialog"
         ><img id="topPortrait" alt="" />对话</button>
+        <button id="autoModel" type="button" aria-pressed="false" aria-label="智能路由" title="按任务难度自动选择回答模型" hidden>自动</button>
         <select
           id="provider"
           aria-label="选择模型"
@@ -330,6 +332,7 @@
           <h3>模型与密钥</h3>
           <button class="settingsBack">全部设置</button>
           <button id="config">选择模型与管理密钥</button>
+          <button id="modelRoles">其他模型 · 按用途分配</button>
           <button id="technical">服务地址与连接测试</button>
           <button id="budget">用量与预算</button>
         </section>

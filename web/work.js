@@ -255,6 +255,28 @@ $("#lookup").onclick = () => {
   }
   asOf.onchange = loadFacts;
   facts.ontoggle = () => { if (facts.open) loadFacts(); };
+  const candidates=add(panel,"div","");
+  if(data.model_roles?.auto_extract!==undefined)api("memory/candidates").then(rows=>{
+    if(!rows.length||!candidates.isConnected)return;
+    add(candidates,"strong",`待核记忆 · ${rows.length}`);
+    for(const r of rows){
+      const box=card(candidates,`${r.state} · 消息 #${r.mid} · ${new Date(r.created*1000).toLocaleString()}`,r.text);
+      if(r.state==="失败")action(box,"重新提取",async()=>{await api(`memory/candidates/${r.mid}/retry`,{});box.remove()});
+      else {
+        add(box,"p",r.confidence+" · "+r.proposal.summary);
+        const edit=add(box,"form","","factForm");
+        for(const [k,label] of [["subject","主体"],["attribute","属性"],["scope","范围"]])field(edit,label,k,r.proposal[k]).maxLength=60;
+        submit(edit,"确认登记原文",async values=>{
+          const start=new Date().toLocaleDateString('sv-SE');
+          const old=(await api("facts?when="+start)).find(f=>["subject","attribute","scope"].every(k=>f[k]===values[k].trim()));
+          if(!confirm(old?`确认替代「${old.内容}」？同日版本将被覆盖。`:"按以上字段登记原文，作为已确认事实？"))return;
+          await api("facts",{...values,source:r.source,candidate:r.mid,start,previous:old?.id||0});
+          box.remove();await loadFacts();
+        });
+      }
+      action(box,"拒绝",async()=>{await api(`memory/candidates/${r.mid}/reject`,{});box.remove()});
+    }
+  });
   const status = add(panel, "small", "");
   api("recall/status").then((s) => (status.textContent = s.mode));
   const form = add(panel, "form", ""),
@@ -268,10 +290,12 @@ $("#lookup").onclick = () => {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const rows = await api("recall", { query: q.value });
+    status.textContent = (await api("recall/status")).mode;
     out.replaceChildren();
     if (!rows.length) add(out, "p", "没有匹配的记忆");
     for (const r of rows) {
       const row = add(out, "div", "", "row");
+      if (r.profile) {add(row,"strong","用户设置 · 已确认");add(row,"p",r.text);continue;}
       add(
         row,
         "strong",
@@ -287,12 +311,14 @@ $("#lookup").onclick = () => {
       );
       add(row, "pre", r.text);
       action(row, "建立关联", () => linkEditor(row,r));
-      action(row, "登记事实", () => {
+      const register = (draft) => {
         if (row.querySelector("form")) return;
         const edit = add(row, "form", "", "factForm");
         for (const [key, label] of [["subject", "主体"], ["attribute", "属性"], ["scope", "适用范围"]]) {
           field(edit, label, key).maxLength = 60;
         }
+        if (draft) for (const key of ["subject", "attribute", "scope"])
+          edit.elements[key].value = draft[key];
         field(edit, "生效日期", "start", new Date().toLocaleDateString("sv-SE"), "date");
         const weight = field(edit, "重要度（1 至 5）", "importance", 3, "number");
         weight.min = 1;
@@ -311,7 +337,10 @@ $("#lookup").onclick = () => {
           facts.scrollIntoView({ block: "nearest" });
         });
         edit.elements.subject.focus();
-      });
+      };
+      action(row, "登记事实", () => register());
+      if (data.model_roles?.mem && data.model_roles.mem !== "off")
+        memoryDraft(row, r, register);
       if (r.source.startsWith("会话")) {
         action(row, "删除这条发言", async () => {
           const impact = await api("memory/preview", { digest: r.digest });

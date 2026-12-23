@@ -33,8 +33,12 @@ function providerSource(value = provider.value) {
   return value === "offline" ? "离线回答" : serviceName(value);
 }
 function switchNotice(value) {
+  if (value === "offline" && usesEmbedding(data?.model_roles?.embed))
+    return "已切换至离线指令 · 已授权的向量索引和检索服务仍会运行";
   if (value === "offline")
-    return "已切换至离线指令 · 不调用模型，历史与记忆保留在本机";
+    return data?.model_roles?.rerank && data.model_roles.rerank !== "off"
+      ? "已切换至离线指令 · 使用 /回忆 时仍会请求已授权的 Rerank 服务"
+      : "已切换至离线指令 · 不调用聊天模型";
   return `已切换至 ${serviceName(value)} · 上下文与记忆继续保留，下一轮将发送给新模型`;
 }
 const LOST_SOURCE = "原模型配置已删除或失效，已切换为离线指令 · 历史与记忆保留在本机";
@@ -252,7 +256,7 @@ function message(role, text) {
     if (role === "tool" && /^项目交接 · 会话 #\d+/.test(text)) {
       add(el, "span", text);
       action(el, "查看项目对话", () => openSession(Number(text.match(/#(\d+)/)[1])));
-    } else if (role === "tool" && /^(执行计划|执行回执|研究计划) · /.test(text)) {
+    } else if (role === "tool" && /^(执行计划|执行回执|研究计划|模型路由) · /.test(text)) {
       el.textContent = text;
     } else if (role === "tool" && text.startsWith("Pi · ")) {
       el.textContent = text.replace(/project_(read|write|edit|ls|find|grep) · /, (_, tool) =>
@@ -360,7 +364,22 @@ function streamReply(source = "") {
 function currentProject() {
   return data?.sessions.find(s => s.id === sid)?.project || "";
 }
+let automatic = false;
+function syncRouting(enabled) {
+  const roles = data?.model_roles;
+  automatic = !!(enabled && roles?.routing && provider.value === roles.main);
+  $("#autoModel").hidden = !roles?.routing;
+  $("#autoModel").setAttribute("aria-pressed", String(automatic));
+}
+$("#autoModel").onclick = () => {
+  if (controller || !data.model_roles.routing) return;
+  if (!automatic) provider.value = data.model_roles.main;
+  syncRouting(!automatic);
+  mode(false);
+};
 function mode(announce = true) {
+  syncRouting(automatic && !announce);
+  if (sid) localStorage.setItem(`linger.auto.${sid}`, String(automatic));
   const savedKey = `linger.provider.${sid}`;
   const previous = localStorage.getItem(savedKey);
   const kind = providerKind();
@@ -373,6 +392,19 @@ function mode(announce = true) {
     openai: "历史、记忆与工具结果将发往所选云端模型",
     ollama: "Ollama · 使用本机模型服务",
   }[kind];
+  if (automatic) {
+    const roles = data.model_roles;
+    const cloud = [roles.router, roles.main, roles.fast, roles.expert].some(id => providerKind(id) === "openai");
+    $("#privacy").textContent = cloud ? "智能路由 · 本轮问题或对话上下文可能发送到所选云端模型" : "智能路由 · 按任务难度选择本机模型";
+  }
+  if (usesEmbedding(data?.model_roles?.embed)) $("#privacy").textContent += " · 向量服务会收到可检索记忆和查询";
+  if (data?.model_roles?.rerank && data.model_roles.rerank !== "off")
+    $("#privacy").textContent += " · 回忆时向 Rerank 服务发送候选片段";
+  if (!simple && data?.model_roles?.auto_extract) $("#privacy").textContent += " · 自动提取候选已授权";
+  if (!simple && data?.model_roles?.compress) {
+    const mem = data.model_roles.mem;
+    $("#privacy").textContent += ` · 长对话摘录和问题片段发给${providerKind(mem) === "openai" ? "云端" : "本机"}记忆模型 ${serviceName(mem)}`;
+  }
   daily.render();
   if (simulate && !simple)
     $("#privacy").textContent = "模拟网络断开中 · 在模型设置关闭模拟后重试";
@@ -464,7 +496,11 @@ async function refresh() {
     ["offline", "离线指令", "offline"],
     ["ollama", `Ollama · ${data.settings.find((c) => c.provider === "ollama")?.model || ""}`.trim(), "ollama"],
     ["openai", `OpenAI · ${data.settings.find((c) => c.provider === "openai")?.model || ""}`.trim(), "openai"],
-    ...(data.profiles || []).map((p) => [
+    ...(data.profiles || []).filter(p=>{
+      const id=`profile:${p.id}`, roles=data.model_roles||{};
+      const dedicated=[roles.mem,roles.embed,roles.rerank].includes(id);
+      return !dedicated || [roles.main,roles.fast,roles.expert].includes(id);
+    }).map((p) => [
       `profile:${p.id}`,
       `${p.name} · ${p.model}`,
       p.kind,
@@ -479,6 +515,7 @@ async function refresh() {
   const fallback = entries.some(([v]) => v === current) ? current : "offline";
   provider.value = fallback;
   if (fallback !== current) mode();
+  else syncRouting(automatic);
 }
 async function openSession(id) {
   if (controller) return;
@@ -495,11 +532,13 @@ async function openSession(id) {
   if (reading) readAloud("", reading);
   sid = id;
   localStorage.setItem("linger.last", String(id));
-  const saved =
+  const main = data.model_roles?.main ?? "session";
+  const saved = !id && main !== "session" ? main :
     localStorage.getItem(`linger.provider.${id}`) ?? localStorage.provider;
   const validSaved = !!saved && [...provider.options].some((o) => o.value === saved);
   const dropped = !!saved && !validSaved;
   provider.value = validSaved ? saved : "offline";
+  syncRouting(!id || localStorage.getItem(`linger.auto.${id}`) === "true");
   mode(false);
   showContext();
   $("#hide").click();
@@ -691,6 +730,7 @@ function approval(v) {
 function busy(on) {
   $("#chatLook").disabled =
     $("#new").disabled =
+    $("#autoModel").disabled =
     provider.disabled =
     $("#config").disabled =
       on;
@@ -862,13 +902,15 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
     buf = "",
     finished = false;
   let answerSource = providerSource(provider.value);
+  const useRouter = automatic && typed && !plain && !handoff && !resume && !continuation && !review && !sentAttachments.length && !text.startsWith("/");
   try {
     const res = await api(
       "chat",
       {
         sid,
         text,
-        provider: provider.value,
+        provider: useRouter ? "auto" : provider.value,
+        routing_revision: useRouter ? data.model_roles.revision : undefined,
         unified: true,
         auto_route: !!typed, literal,
         project: handoff?.key || "",
@@ -897,6 +939,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
           sid = v;
           localStorage.setItem("linger.last", String(sid));
           localStorage.setItem(`linger.provider.${sid}`, provider.value);
+          localStorage.setItem(`linger.auto.${sid}`, String(automatic));
           if (!data.sessions.some((s) => s.id === sid)) {
             data.sessions.unshift({
               id: sid,
@@ -920,6 +963,8 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
           for(const link of document.querySelectorAll('link[rel=stylesheet]'))if(new URL(link.href).pathname==="/"+v)link.href="/"+v+"?v="+Date.now();
         } else if (kind === "identity") {
           applyIdentity(await api("profile"));
+        } else if (kind === "route") {
+          answerSource = v.source;
         } else if (kind === "local") {
           answerSource = "离线回答";
         } else if (kind === "state") {
@@ -1215,6 +1260,7 @@ function openModels(advanced) {
     dialog.close();
     await refresh();
   };
+  action(panel, "其他模型 · 按用途分配", openModelRoles);
   profileManager(panel);
 }
 function profileManager(panel) {
@@ -1223,7 +1269,7 @@ function profileManager(panel) {
   add(
     section,
     "p",
-    "可添加多个 OpenAI 兼容接口或本机 Ollama 模型，在对话顶部随时切换。切换模型不会清空当前会话，历史与记忆继续保留；图片识别仅 OpenAI 兼容模型且仅最新一条消息。密钥仅保存在本机加密存储中。",
+    "可添加 OpenAI 兼容接口、本机 Ollama、Embedding 或 Rerank 模型。聊天模型可在对话顶部切换，向量与重排模型在「按用途分配」中启用。密钥仅在本机加密保存。",
   );
   const form = add(section, "form", "", "profileForm");
   const name = field(form, "配置名称", "profileName", "", "text");
@@ -1231,6 +1277,8 @@ function profileManager(panel) {
   field(form, "服务类型", "profileKind", "openai", [
     ["openai", "OpenAI 兼容"],
     ["ollama", "本机 Ollama"],
+    ["embedding", "Embedding · 向量检索"],
+    ["rerank", "Rerank · 独立重排"],
   ]);
   const model = field(form, "模型名称", "profileModel", "", "text");
   model.maxLength = 100;
@@ -1245,17 +1293,20 @@ function profileManager(panel) {
   const key = field(form, "服务密钥", "profileKey", "", "password", false);
   key.autocomplete = "new-password";
   key.placeholder = "留空保留原密钥";
+  const rankHint = add(form,"small","可填 https://服务地址/v1 或完整 /rerank 地址。本机支持 http://127.0.0.1:端口/v1。保存后请到「按用途分配」选择并测试。");
+  const clearKey=field(form,"删除已保存的服务密钥","clearRankKey","","checkbox",false);
   const report = add(form, "p", "", "profileReport");
   report.role = "status";
-  let editing = null;
+  let editing = null, editingKind = null;
   const actions = add(form, "div", "", "profileActions");
-  const submitBtn = action(actions, "添加模型", () => form.requestSubmit(), false);
+  const submitBtn = add(actions, "button", "添加模型");
   submitBtn.type = "submit";
-  submitBtn.classList.remove("primary");
   const reset = action(actions, "重置", () => fill(null));
   reset.hidden = true;
   function fill(profile) {
     editing = profile ? profile.id : null;
+    editingKind=profile?.kind;
+    clearKey.checked=false;
     form.elements.profileName.value = profile?.name || "";
     form.elements.profileKind.value = profile?.kind || "openai";
     form.elements.profileModel.value = profile?.model || "";
@@ -1276,11 +1327,26 @@ function profileManager(panel) {
   }
   function syncKind() {
     const kind = form.elements.profileKind.value;
-    form.elements.profileBase.required = kind === "openai";
-    form.elements.profileBase.closest("label").hidden = kind !== "openai";
-    form.elements.profileKey.closest("label").hidden = kind !== "openai";
+    base.required = kind !== "ollama";
+    base.closest("label").hidden = kind === "ollama";
+    key.closest("label").hidden = kind === "ollama";
+    const retrieval = ["embedding", "rerank"].includes(kind);
+    rankHint.hidden = !retrieval;
+    rankHint.textContent = `可填 https://服务地址/v1 或完整 /${kind === "embedding" ? "embeddings" : "rerank"} 地址。本机支持 http://127.0.0.1:端口/v1。`;
+    clearKey.closest("label").hidden = !retrieval || !editing;
+    base.placeholder=retrieval?"https://your-service.example/v1":"https://api.openai.com/v1";
+    if (retrieval) key.placeholder="可选，10 至 512 位，留空保留原密钥";
+    for (const option of form.elements.profileKind.options)
+      option.disabled=!!editing && option.value!==editingKind && (retrieval || ["embedding","rerank"].includes(option.value));
   }
-  form.elements.profileKind.onchange = syncKind;
+  form.elements.profileKind.onchange = () => {
+    if (!editing) {
+      base.value=form.elements.profileKind.value==="openai"?"https://api.openai.com/v1":"";
+      key.value="";
+      key.placeholder="请输入服务密钥";
+    }
+    syncKind();
+  };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const kind = form.elements.profileKind.value;
@@ -1290,7 +1356,7 @@ function profileManager(panel) {
       kind,
       model: form.elements.profileModel.value.trim(),
       base_url:
-        kind === "openai" ? form.elements.profileBase.value.trim() : undefined,
+        kind !== "ollama" ? form.elements.profileBase.value.trim() : undefined,
       key:
         kind === "openai" && form.elements.profileKey.value
           ? form.elements.profileKey.value
@@ -1300,6 +1366,21 @@ function profileManager(panel) {
     };
     submitBtn.disabled = true;
     try {
+      if (kind==="rerank" || kind==="embedding") {
+        body.key=clearKey.checked?"":key.value||null;
+        delete body.kind;
+        const saved=await api(`${kind}/models`,body);
+        await refresh();
+        if(!section.isConnected)return;
+        openModelRoles();
+        const select=panel.querySelector(kind === "embedding" ? "[name=embed]" : "[name=rerank]");
+        select.value=`${kind}:${saved.id}`;
+        select.dispatchEvent(new Event("change"));
+        select.focus();
+        select.scrollIntoView({block:"center"});
+        panel.querySelector('.roleForm .profileReport').textContent="档案已保存。可先测试连接，再点击「保存用途」启用。";
+        return;
+      }
       const result = await api("models", body);
       data.profiles = result.profiles;
       await refresh();
@@ -1315,7 +1396,20 @@ function profileManager(panel) {
   const list = add(section, "div", "", "profileList");
   function draw() {
     list.replaceChildren();
-    if (!data.profiles?.length) {
+    const services=[...(data.embedding_profiles||[]).map(p=>({...p,kind:"embedding"})),...(data.rerank_profiles||[]).map(p=>({...p,kind:"rerank"}))];
+    for (const profile of services) {
+      const card=add(list,"div","","profileCard");
+      add(card,"strong",profile.name);
+      add(card,"small",` ${profile.kind==="embedding"?"Embedding":"Rerank"} · ${profile.model} · ${profile.base_url} · ${profile.has_key?"已保存密钥":"无密钥"}`);
+      const bar=add(card,"div","","ideaActions");
+      action(bar,"编辑",()=>{fill(profile);name.focus();});
+      action(bar,"删除",async()=>{
+        if(!confirm(`删除检索档案「${profile.name}」？关联的用途将停用。`)) return;
+        await api(`${profile.kind}/models/${profile.id}/delete`,{});
+        await refresh(); fill(null);draw();mode(false);
+      });
+    }
+    if (!data.profiles?.length && !services.length) {
       add(list, "p", "尚未添加自定义模型", "emptyState");
       return;
     }
@@ -1333,11 +1427,12 @@ function profileManager(panel) {
         );
       const bar = add(card, "div", "", "ideaActions");
       const inUse = provider.value === `profile:${profile.id}`;
+      const selectable=Array.from(provider.options).some(o=>o.value===`profile:${profile.id}`);
       action(bar, inUse ? "正在使用" : "切换使用", () => {
         provider.value = `profile:${profile.id}`;
         mode();
         dialog.close();
-      }).disabled = inUse;
+      }).disabled = inUse || !selectable;
       action(bar, "编辑", () => {
         fill(profile);
         form.elements.profileName.focus();
@@ -1346,6 +1441,7 @@ function profileManager(panel) {
         if (!confirm(`删除模型配置「${profile.name}」？正在使用该配置的对话将需要重新选择模型。`))
           return;
         const inUse = provider.value === `profile:${profile.id}`;
+      const selectable=Array.from(provider.options).some(o=>o.value===`profile:${profile.id}`);
         try {
           data.profiles = await api(`models/${profile.id}/delete`, {});
           await refresh();
