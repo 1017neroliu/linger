@@ -597,6 +597,7 @@ function approval(v) {
   }[v.tool];
   add(box, "strong", verb + " · 60 秒内未确认将拒绝");
   const shown = { ...v.args };
+  if (v.operation) shown["操作号"] = v.operation;
   if(v.model) shown["执行模型"] = v.model;
   if(v.sources) shown["本次分享的摘录"] = v.sources;
   for (const k of ["arguments", "steps"])
@@ -993,9 +994,25 @@ dialog.onclose = () => {
 $("#audit").onclick = async () => {
   modal("操作记录");
   const marker = add(panel, "p", "正在读取操作记录…");
-  const rows = await api("audit");
+  const [rows, receipts] = await Promise.all([api("audit"), data?.features?.includes("action_receipts") ? api("action-receipts") : []]);
   if (!marker.isConnected) return;
   marker.remove();
+  if (receipts.length) {
+    const history = add(panel, "details", "");
+    add(history,"summary",`本地操作回执 · 最近 ${receipts.length} 条`);
+    history.open = receipts.some(r => r.state === "待核");
+    for (const r of receipts) {
+      const box = add(history,"div","","sheet");
+      add(box,"strong",`${r.state} · ${r.receipt || r.filename}`);
+      add(box,"small",`${new Date(r.stamp * 1000).toLocaleString()} · ${r.id}`);
+      if (r.kind === "write") {
+        const status = add(box,"p","");
+        action(box,"只读核对文件",async () => {
+          status.textContent = (await api(`action-receipts/${r.id}/check`)).message;
+        });
+      }
+    }
+  }
   if (!rows.length) add(panel, "p", "暂无操作记录");
   for (const r of rows) {
     const el = add(panel, "div", "", "row auditRow");

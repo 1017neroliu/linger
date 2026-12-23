@@ -1,6 +1,7 @@
 """普通聊天中的显式本地计划。只有用户输入能指定能力和文件范围。"""
 
 import re
+from core import receipts
 
 LABELS = {
     "时间": "time",
@@ -97,14 +98,14 @@ class Execution:
         ]
 
 
-SCHEMA = """
+SCHEMA = receipts.SCHEMA + """
 CREATE TABLE IF NOT EXISTS execution_runs(
  scope TEXT PRIMARY KEY,sid INTEGER,goal_mid INTEGER,mode TEXT,steps TEXT,state TEXT,created TEXT);
 CREATE TABLE IF NOT EXISTS execution_links(parent TEXT PRIMARY KEY,child TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS execution_trace(
  scope TEXT,step INTEGER,tool TEXT,state TEXT,receipt TEXT,PRIMARY KEY(scope,step));
 """
-TABLES = {"execution_links", "execution_runs", "execution_trace"}
+TABLES = {"action_receipts", "execution_links", "execution_runs", "execution_trace"}
 
 
 class Trace:

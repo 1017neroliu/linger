@@ -11,7 +11,7 @@ import followup
 import httpx
 
 import budget
-from core import experience, model_roles
+from core import experience, model_roles, receipts
 from core.research import Research
 from core.execution import Execution, Trace
 import studio
@@ -407,6 +407,11 @@ class Run:
                 if self.trace:
                     self.trace.update("等待确认")
                 before = revision(store, args) if tool == "write" else None
+                operation = (
+                    receipts.operation_id()
+                    if tool in ("schedule", "artifact", "write")
+                    else None
+                )
                 self.send(
                     "approval",
                     dict(
@@ -414,6 +419,7 @@ class Run:
                         tool=tool,
                         args=args,
                         overwrite=before is not None,
+                        operation=operation,
                         **(
                             {"model": store.provider_source(self.provider)}
                             if self.plan
@@ -461,7 +467,14 @@ class Run:
                     or "无匹配结果"
                 )
             elif tool == "artifact":
-                result = studio.from_chat(store, self.sid, **args)
+                result = receipts.apply(
+                    store.db,
+                    operation,
+                    self.sid,
+                    tool,
+                    args,
+                    lambda: studio.from_chat(store, self.sid, **args),
+                )
                 self.record("tool", result)
             elif tool == "watch":
                 store.db.execute("BEGIN IMMEDIATE")
@@ -482,10 +495,18 @@ class Run:
                 result = "已开启巡检，首轮记录基线，后续变化进入收件箱。"
                 self.record("tool", result)
             elif tool == "schedule":
-                created = self.jobs.create(job)
-                result = f"已创建任务，可在任务中心查看或取消，结果进入收件箱 · #{created['id']}"
+
+                def schedule():
+                    created = self.jobs.create(job)
+                    return f"已创建任务，可在任务中心查看或取消，结果进入收件箱 · #{created['id']}"
+
+                result = receipts.apply(
+                    store.db, operation, self.sid, tool, job.model_dump(), schedule
+                )
                 self.record("tool", result)
-            elif tool in ("write", "remember"):
+            elif tool == "write":
+                result = await receipts.write(store, operation, self.sid, args, execute)
+            elif tool == "remember":
                 result = store.clean(await execute(store, tool, args))
             else:
                 result = store.clean(

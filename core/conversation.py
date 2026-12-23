@@ -4,6 +4,7 @@ import re
 import secrets
 from datetime import datetime, timedelta
 from fastapi import HTTPException
+from core import receipts
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS conversation_projects(
@@ -437,7 +438,8 @@ async def configure(run, text):
     decision = asyncio.get_running_loop().create_future()
     run.pending[token] = decision
     run.send("state", "等待确认")
-    run.send("approval", dict(token=token, tool=kind, args=detail))
+    operation = receipts.operation_id() if kind in ("reminder", "repeat") else None
+    run.send("approval", dict(token=token, tool=kind, args=detail, operation=operation))
     try:
         if not await asyncio.wait_for(decision, APPROVAL_TIMEOUT):
             raise Declined("已取消，没有更改")
@@ -491,15 +493,23 @@ async def configure(run, text):
             )
             answer = f"已记下{values['scene']}偏好：{values['rule']}。"
         else:
+            if not operation:
+                raise ValueError("未知对话设置")
+            previous = receipts.begin(db, operation, run.sid, kind, values)
+            if previous is not None:
+                return previous
             if kind == "repeat" and store.rows(
                 "SELECT id FROM jobs WHERE kind='reminder' AND cron=? AND text=? AND status IN ('等待中','运行中')",
                 values["cron"],
                 values["text"],
             ):
-                return "已有相同的重复提醒，没有重复创建。"
+                return receipts.finish(
+                    db, operation, "已有相同的重复提醒，没有重复创建。"
+                )
             result = run.jobs.create(Job(sid=run.sid, kind="reminder", **values))
             answer = (
                 f"已安排提醒 #{result['id']}，{detail['提醒时间']}，{values['text']}。"
             )
+            receipts.finish(db, operation, f"已安排提醒 #{result['id']}")
         store.audit(run.sid, "对话设置 · " + kind, "已确认")
     return answer

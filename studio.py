@@ -303,14 +303,12 @@ def export(row):
 
 
 def from_chat(store, sid, title, format, body):
-    store.db.execute("BEGIN IMMEDIATE")
-    try:
-        draft = store.db.execute(
-            "INSERT INTO drafts(sid,title,format) VALUES(?,?,?)", (sid, title, format)
-        ).lastrowid
-        save_version(store, draft, 0, body, "对话生成")
-    except Exception:
-        store.db.rollback()
-        raise
-    store.db.commit()
+    if not store.db.in_transaction:
+        with store.db:
+            store.db.execute("BEGIN IMMEDIATE")
+            return from_chat(store, sid, title, format, body)
+    draft = store.db.execute(
+        "INSERT INTO drafts(sid,title,format) VALUES(?,?,?)", (sid, title, format)
+    ).lastrowid
+    save_version(store, draft, 0, body, "对话生成")
     return f"已保存产物 #{draft}，可在工作台预览与导出"

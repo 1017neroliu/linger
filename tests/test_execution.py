@@ -184,7 +184,15 @@ def test_legacy_backup_and_rule_versions(tmp_path):
     new = maintenance.export(s, password)
     key = maintenance.vault(password, new[8:24])
     doc = json.loads(key.decrypt(new[24:]))
-    for table in ("pi_budget", "skill_use", "preference_history"):
+    for table in (
+        "pi_budget",
+        "skill_use",
+        "preference_history",
+        "capability_checks",
+        "action_receipts",
+        "source_reviews",
+        "report_inputs",
+    ):
         doc["data"].pop(table)
     old = new[:24] + key.encrypt(json.dumps(doc).encode())
     s.db.close()
