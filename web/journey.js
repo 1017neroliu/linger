@@ -284,7 +284,7 @@ async function recoveryDesk() {
   add(
     container,
     "p",
-    "输入 /改进 加问题描述，可请 Pi 为记忆模块生成单文件候选。写回前需通过固定回归并确认差异。应用或恢复后请在空闲时重启服务。",
+    "输入 /改进 加问题描述，可请 Pi 为记忆模块或界面样式生成单文件候选。写回前需通过固定回归并确认差异。应用或恢复后请在空闲时重启服务。",
   );
   const [info, points] = await Promise.all([
     api("experience"),
@@ -303,7 +303,7 @@ async function recoveryDesk() {
   for (const point of points) {
     const box = card(
       container,
-      point.file,
+      point.file + (point.reason ? " · " + point.reason : ""),
       new Date(point.stamp * 1000).toLocaleString() + " · " + point.candidate,
     );
     if (!point.available) {
@@ -320,6 +320,7 @@ async function recoveryDesk() {
       )
         return;
       await api("recovery", point);
+      if(point.file.endsWith(".css"))for(const link of document.querySelectorAll('link[rel=stylesheet]'))if(new URL(link.href).pathname==="/"+point.file.slice(4))link.href=new URL(link.href).pathname+"?v="+Date.now();
       await recoveryDesk();
     });
   }

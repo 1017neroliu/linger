@@ -175,7 +175,7 @@ class PiRun(agent.Run):
                         ),
                         **(
                             {
-                                "受控改进": "仅允许单个记忆模块修改，固定回归后另行审批"
+                                "受控改进": "仅允许单个记忆模块或样式文件修改，固定回归后另行审批"
                             }
                             if self.improve
                             else {}
@@ -267,7 +267,7 @@ class PiRun(agent.Run):
                         [r["rule"] for r in self.rules]
                     )
                 if self.improve:
-                    prompt += "\n仅修改 recall.py、memory/context.py 或 memory/semantic.py 中的一个已有文件，不修改测试或审批。说明复现条件、预期和风险。"
+                    prompt += "\n仅修改 recall.py、memory/context.py、memory/semantic.py、web/style.css、web/workspace.css 或 web/themes.css 中的一个已有文件，不修改测试或审批。说明复现条件、预期和风险。"
                 budget.pi_guard(self.store)
                 await command(proc, type="prompt", message=prompt)
             elif kind == "turn_start":
@@ -400,6 +400,7 @@ class PiRun(agent.Run):
         budget.pi_guard(self.store)
         self.turn = progress.begin(self)
         self.improve = text.startswith("/改进 ")
+        self.improve_reason = text if self.improve else ""
         if self.improve and (self.path_target or self.root != workspace.BASE):
             raise ValueError("请先选择灵儿自身项目")
         self.rules = experience.rules(self.store, text, coding=True)

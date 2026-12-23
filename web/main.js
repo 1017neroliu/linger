@@ -616,6 +616,15 @@ function approval(v) {
   for (const k of ["arguments", "steps"])
     if (shown[k]) shown[k] = JSON.parse(shown[k]);
   for (const [k, value] of Object.entries(shown)) {
+    if(k==="界面预览" && Array.isArray(value)){
+      value.forEach((src,i)=>{
+        if(typeof src!=="string"||!src.startsWith("data:image/jpeg;base64,"))return;
+        const caption=["原版桌面","原版手机","候选桌面","候选手机"][i];
+        add(box,"strong",caption);
+        const img=add(box,"img","");img.src=src;img.alt=caption;img.style.maxWidth="100%";
+      });
+      continue;
+    }
     const label =
       {
         text: "内容",
@@ -907,6 +916,8 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
             renderTray();
             syncRequired();
           }
+        } else if (kind === "refresh_style") {
+          for(const link of document.querySelectorAll('link[rel=stylesheet]'))if(new URL(link.href).pathname==="/"+v)link.href="/"+v+"?v="+Date.now();
         } else if (kind === "identity") {
           applyIdentity(await api("profile"));
         } else if (kind === "local") {

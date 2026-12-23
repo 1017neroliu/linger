@@ -10,9 +10,13 @@ import time
 from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
-from . import workspace
+from . import workspace, ui_review
 
-FILES = {Path("recall.py"), Path("memory/context.py"), Path("memory/semantic.py")}
+FILES = ui_review.FILES | {
+    Path("recall.py"),
+    Path("memory/context.py"),
+    Path("memory/semantic.py"),
+}
 
 
 def digest(text):
@@ -174,41 +178,57 @@ async def evaluate(run, temp, originals):
         or changes[0][0] not in FILES
         or changes[0][0] not in originals
     ):
-        raise ValueError(
-            "仅支持对现有 recall.py、memory/context.py 或 memory/semantic.py 的单文件改进"
-        )
+        raise ValueError("只允许改动一个已支持的记忆模块或界面样式文件")
     rel, new = changes[0]
     old = originals[rel]
     patch = workspace.diff(rel, old, new)
     if len(patch) > 64000 or run.store.clean(patch) != patch:
         raise ValueError("差异过大或包含敏感内容")
+    ui = rel in ui_review.FILES
     await run.approve(
         "pi_verify",
         文件=str(rel),
-        范围="在断网只读副本中运行原版和候选版记忆、阶段一测试。测试通过后另行审批差异。",
+        范围="断网静态页面对比桌面和手机截图，检查布局。应用前另行确认。"
+        if ui
+        else "在断网只读副本中运行原版和候选版记忆、阶段一测试。测试通过后另行审批差异。",
     )
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         for name, text in originals.items():
             (base / name).parent.mkdir(parents=True, exist_ok=True)
             (base / name).write_bytes(text.encode())
-        run.record("tool", "Pi · 固定基线回归")
-        baseline = await verify(base)
-        (base / rel).write_bytes(new.encode())
-        run.record("tool", "Pi · 候选回归")
-        candidate = await verify(base)
-        if (
-            candidate["命中"] < max(54, baseline["命中"])
-            or candidate["正确拒答"] < max(57, baseline["正确拒答"])
-            or candidate["P95毫秒"] > max(100, baseline["P95毫秒"] * 2)
-        ):
-            raise ValueError("候选质量未达标或相对基线退化，未写入。" + str(candidate))
+        preview = {}
+        if ui:
+            images = await ui_review.render(base)
+            (base / rel).write_bytes(new.encode())
+            after = await ui_review.render(base)
+            if images == after:
+                raise ValueError("当前静态预览未检测到变化，未应用")
+            preview = {"界面预览": images + after}
+            baseline = candidate = {"布局": "桌面与手机静态检查通过"}
+        else:
+            run.record("tool", "Pi · 固定基线回归")
+            baseline = await verify(base)
+            (base / rel).write_bytes(new.encode())
+            run.record("tool", "Pi · 候选回归")
+            candidate = await verify(base)
+            if (
+                candidate["命中"] < max(54, baseline["命中"])
+                or candidate["正确拒答"] < max(57, baseline["正确拒答"])
+                or candidate["P95毫秒"] > max(100, baseline["P95毫秒"] * 2)
+            ):
+                raise ValueError(
+                    "候选质量未达标或相对基线退化，未写入。" + str(candidate)
+                )
     await run.approve(
         "pi_edit",
         文件=str(rel),
         原版=baseline,
         候选=candidate,
-        说明="合成语料命中与正确拒答各 60 题，不能证明真实效果提升。确认后保存恢复点并写入，不自动重启。",
+        **preview,
+        说明="仅静态首页截图。确认将修改样式文件，验证失败自动尝试回滚。"
+        if ui
+        else "合成语料命中与正确拒答各 60 题，不能证明真实效果提升。确认后保存恢复点并写入，不自动重启。",
         变更=patch,
     )
     for path, value in originals.items():
@@ -221,6 +241,7 @@ async def evaluate(run, temp, originals):
         json.dump(
             dict(
                 file=str(rel),
+                reason=run.store.clean(getattr(run, "improve_reason", ""))[:240],
                 old=old,
                 new=digest(new),
                 stamp=time.time(),
@@ -231,7 +252,24 @@ async def evaluate(run, temp, originals):
         )
         f.flush()
         os.fsync(f.fileno())
-    workspace.apply(run.root, rel, run.store.root, old, new)
+    if ui:
+
+        async def check():
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                for name in ui_review.FILES | {Path("web/index.html")}:
+                    value = workspace.current(run.root, name, run.store.root)
+                    if value != (new if name == rel else originals[name]):
+                        raise ValueError("页面版本已变化")
+                    (folder / name).parent.mkdir(exist_ok=True, parents=True)
+                    (folder / name).write_bytes(value.encode())
+                if await ui_review.render(folder) != after:
+                    raise ValueError("应用后画面与确认稿不一致")
+
+        await ui_review.publish(run, rel, old, new, check)
+        run.send("refresh_style", str(rel.name))
+    else:
+        workspace.apply(run.root, rel, run.store.root, old, new)
     run.store.audit(run.sid, "自我改进 " + key, "已应用")
     run.record("tool", f"Pi · 已写入 {rel} · 恢复点 {key}")
 
@@ -258,6 +296,7 @@ def routes(app, store, active):
                     dict(
                         key=path.stem,
                         file=str(rel),
+                        reason=store.clean(entry.get("reason", ""))[:240],
                         stamp=entry["stamp"],
                         candidate=str(entry["candidate"]),
                         version=entry["new"],

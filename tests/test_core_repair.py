@@ -238,6 +238,76 @@ def test_isolated_tasks(tmp_path, monkeypatch):
     s.db.close()
 
 
+def test_style_preview_and_rollback(tmp_path, monkeypatch):
+    from pi_bridge import improvement, workspace, ui_review, PiRun
+    from pathlib import Path
+
+    original = {
+        f: (workspace.BASE / f).read_text()
+        for f in ui_review.FILES | {Path("web/index.html")}
+    }
+    base = tmp_path / "base"
+    temp = tmp_path / "copy"
+    rel = Path("web/style.css")
+    for folder in (base, temp):
+        (folder / "web").mkdir(parents=True)
+        for f, value in original.items():
+            (folder / f).write_text(value)
+    candidate = original[rel] + "\nbody,main {background: #9c1234 !important;}\n"
+    (temp / rel).write_text(candidate)
+    monkeypatch.setattr(workspace, "BASE", base)
+    s = Store(tmp_path / "data")
+    run = PiRun(s, 1, base, "c" * 32)
+    seen = []
+
+    async def approve(tool, **kw):
+        seen.append(tool)
+        if tool == "pi_edit":
+            assert (
+                len(kw["界面预览"]) == 4 and (base / rel).read_text() == original[rel]
+            )
+
+    monkeypatch.setattr(run, "approve", approve)
+    asyncio.run(improvement.evaluate(run, temp, original))
+    assert seen == ["pi_verify", "pi_edit"] and (base / rel).read_text() == candidate
+
+    async def fail():
+        raise ValueError("故障")
+
+    with pytest.raises(ValueError, match="故障"):
+        asyncio.run(ui_review.publish(run, rel, candidate, candidate + "\n", fail))
+    assert (base / rel).read_text() == candidate
+    s.db.close()
+
+
+def test_quality_gate():
+    from quality_gate import AREAS, DIMENSIONS, compare
+
+    def report(build, score):
+        return dict(
+            suite="dummy",
+            build=build,
+            cases=[
+                dict(
+                    id=str(i),
+                    area=area,
+                    verified=True,
+                    critical=False,
+                    scores={k: score for k in DIMENSIONS},
+                )
+                for i, area in enumerate(sorted(AREAS))
+            ],
+        )
+
+    a, b = report("before", 2), report("after", 2)
+    assert compare(a, b)["eligible"]
+    b["cases"][0]["scores"]["evidence"] = 1
+    assert not compare(a, b)["eligible"]
+    b["cases"][0]["critical"] = True
+    with pytest.raises(ValueError):
+        compare(a, b)
+
+
 def test_explicit_search_cancel(tmp_path, monkeypatch):
     from core.task_runtime import perform
 
