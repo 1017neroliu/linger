@@ -101,10 +101,20 @@ async def maintain(store):
     folder = os.getenv("LINGER_EMBED_DIR")
     if not folder or os.getenv("LINGER_RECALL") == "legacy":
         return
-    store.embedding_status = "正在加载本机语义模型"
+    from core.model_roles import selected
+
     try:
-        encoder = await asyncio.to_thread(Encoder, Path(folder))
         while True:
+            if selected(store, "embed") != "auto":
+                store.encoder = None
+                store.embedding_status = "本机关键词检索 · 未启用语义模型"
+                await asyncio.sleep(5)
+                continue
+            if store.encoder is None:
+                store.embedding_status = "正在加载本机语义模型"
+                encoder = await asyncio.to_thread(Encoder, Path(folder))
+            else:
+                encoder = store.encoder
             await fill(store, encoder)
             store.encoder = encoder
             store.embedding_status = "本机混合检索 · 新记录优先使用关键词"
@@ -144,7 +154,7 @@ def nearest(store, query, encoder):
             yield doc
 
 
-def merge(keyword, semantic):
+def merge(keyword, semantic, limit=8):
     scores = {}
     docs = {}
     for results in (keyword, semantic):
@@ -152,4 +162,4 @@ def merge(keyword, semantic):
             key = doc["digest"]
             docs[key] = doc
             scores[key] = scores.get(key, 0) + 1 / (60 + rank)
-    return [docs[k] for k in sorted(scores, key=scores.get, reverse=True)[:8]]
+    return [docs[k] for k in sorted(scores, key=scores.get, reverse=True)[:limit]]

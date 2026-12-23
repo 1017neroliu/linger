@@ -86,7 +86,7 @@ def legacy_search(store, query):
     return [d for _, d in sorted(hits, key=lambda x: -x[0])[:8]]
 
 
-def search(store, query):
+def search(store, query, *, limit=8, hybrid=True):
     from memory.index import candidates
 
     if os.getenv("LINGER_RECALL") == "legacy":
@@ -100,14 +100,188 @@ def search(store, query):
         score = sum(n * v.get(w, 0) for w, n in q.items()) - rank / (1 - rank)
         hits.append((score, doc))
     keyword = [doc for _, doc in sorted(hits, key=lambda x: -x[0])[:40]]
-    if store.encoder:
+    if hybrid and store.encoder:
         from memory import semantic
 
         try:
             return semantic.merge(
-                keyword, semantic.nearest(store, query, store.encoder)
+                keyword, semantic.nearest(store, query, store.encoder), limit
             )
         except Exception:
             store.encoder = None
             store.embedding_status = "本机语义查询失败，已退回关键词检索"
-    return keyword[:8]
+    return keyword[:limit]
+
+
+def mode(store) -> str:
+    from core.model_roles import selected
+
+    base = retrieval_mode(store)
+    if selected(store, "rerank") == "off" or os.getenv("LINGER_RECALL") == "legacy":
+        return base
+    return base + " · " + (store.rerank_status or "已启用 Rerank")
+
+
+def retrieval_mode(store) -> str:
+    from core.model_roles import selected
+
+    provider = selected(store, "embed")
+    if os.getenv("LINGER_RECALL") == "legacy" or provider == "keyword":
+        return "本机关键词检索"
+    if provider == "auto":
+        return store.embedding_status
+    from memory import embeddings
+
+    state = embeddings.status(store)
+    if state["enabled"]:
+        parts = [
+            f"Embedding 已索引 {state['ready']}/{state['total']} 条 · {state['dimension']} 维"
+        ]
+        if state["error"]:
+            parts.append(state["error"])
+        parts.append("已回退关键词" if store.embedding_block else state["query"])
+        return " · ".join(parts)
+    return (
+        store.rerank_warning
+        or "关键词检索 · Ollama 向量重排 · " + store.model_config(provider)["model"]
+    )
+
+
+def cosine_order(rows, vectors, limit=8):
+    if not isinstance(vectors, list) or len(vectors) != len(rows) + 1:
+        raise ValueError("向量数量不符")
+
+    def unit(v):
+        if (
+            not isinstance(v, list)
+            or not 1 <= len(v) <= 16384
+            or not all(type(x) in (int, float) and math.isfinite(x) for x in v)
+        ):
+            raise ValueError("向量格式不可用")
+        norm = math.hypot(*v)
+        if not norm or not math.isfinite(norm):
+            raise ValueError("向量长度不可用")
+        return [x / norm for x in v]
+
+    q = unit(vectors[0])
+    scores = [sum(a * b for a, b in zip(q, unit(v), strict=True)) for v in vectors[1:]]
+    return [
+        rows[i]
+        for i in sorted(range(len(rows)), key=scores.__getitem__, reverse=True)[:limit]
+    ]
+
+
+async def retrieve(store, query: str, limit: int, *, local_only=False) -> list[dict]:
+    """按配置召回。项目交接预览不发送查询到外部向量服务。"""
+    import asyncio
+    import httpx
+    import budget
+    from core.model_roles import selected, target
+    from memory import index
+
+    provider = selected(store, "embed")
+    if provider == "auto" or os.getenv("LINGER_RECALL") == "legacy":
+        return search(store, query, limit=limit)
+    from memory import embeddings
+
+    binding = embeddings.active(store)
+    if binding:
+        if local_only:
+            return search(store, query, limit=limit, hybrid=False)
+        return await embeddings.search(store, binding, query, limit)
+    rows = search(store, query, limit=max(16, limit), hybrid=False)
+    if provider == "keyword" or len(rows) < 2:
+        return rows[:limit]
+    binding = target(store, provider)
+    body = dict(
+        model=store.model_config(provider)["model"],
+        input=[query] + [row["text"][:550] for row in rows],
+    )
+
+    async def embed():
+        if selected(store, "embed") != provider or target(store, provider) != binding:
+            raise ValueError("重排模型已变化")
+        async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
+            reservation = budget.Reservation(store, provider, {**body, "max_tokens": 0})
+            response = await client.post("http://127.0.0.1:11434/api/embed", json=body)
+            response.raise_for_status()
+            result = response.json()
+            if not isinstance(result, dict):
+                raise ValueError("无效向量响应")
+            reservation.settle(dict(total_tokens=result.get("prompt_eval_count")))
+            return cosine_order(rows, result.get("embeddings"), limit)
+
+    try:
+        hits = await asyncio.wait_for(embed(), 7)
+        store.rerank_warning = ""
+    except (
+        asyncio.TimeoutError,
+        httpx.HTTPError,
+        ValueError,
+        OverflowError,
+        TypeError,
+    ):
+        store.rerank_warning = "向量重排不可用或预算不足，已使用关键词检索"
+        hits = rows[:limit]
+    if selected(store, "embed") != provider or target(store, provider) != binding:
+        return search(store, query, hybrid=False)
+    try:
+        index.evidence(store, [r["digest"] for r in hits])
+    except ValueError:
+        return search(store, query, hybrid=False)
+    return hits
+
+
+async def ranked_search(store, query: str) -> list[dict]:
+    """独立精排在召回之后执行，关闭时保留现有检索行为。"""
+    import asyncio
+    import httpx
+    from core.model_roles import selected
+    from memory import index, rerank
+
+    provider = selected(store, "rerank")
+    if provider == "off" or os.getenv("LINGER_RECALL") == "legacy":
+        return await retrieve(store, query, 8)
+
+    def current():
+        return store.db.execute(
+            "SELECT target FROM model_roles WHERE role='rerank'"
+        ).fetchone()
+
+    binding = current()[0]
+    rows = await retrieve(store, query, 30)
+    if len(rows) < 2:
+        store.rerank_status = "候选不足两条，未请求 Rerank"
+        return rows
+
+    def unchanged():
+        return selected(store, "rerank") == provider and current()[0] == binding
+
+    async def rank():
+        if not unchanged():
+            raise ValueError("重排设置已变化")
+        docs = index.evidence(store, [r["digest"] for r in rows])
+        return await rerank.request(store, provider, query, [d["内容"] for d in docs])
+
+    try:
+        order = await asyncio.wait_for(rank(), 7)
+        ranked = [rows[i] for i in order]
+        status = f"Rerank 精排 · {len(rows)} 条候选，返回 {len(ranked)} 条"
+    except (
+        ValueError,
+        httpx.HTTPError,
+        asyncio.TimeoutError,
+        OverflowError,
+        TypeError,
+    ):
+        ranked = rows[:8]
+        status = "Rerank 不可用或预算不足，已保留召回排序"
+    if not unchanged():
+        return search(store, query, hybrid=False)
+    store.rerank_status = status
+    try:
+        index.evidence(store, [r["digest"] for r in ranked])
+    except ValueError:
+        store.rerank_status = "来源已变化，已重新检索"
+        return search(store, query, hybrid=False)
+    return ranked

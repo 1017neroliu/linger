@@ -8,8 +8,8 @@ from pydantic import BaseModel, Field
 import connectors
 import runtime
 from jobs import Job
-from recall import search
-from memory import index, semantic
+from recall import ranked_search
+from memory import candidates, index, semantic, embeddings
 
 
 class Server(BaseModel):
@@ -23,6 +23,7 @@ class Retry(BaseModel):
 
 
 class Query(BaseModel):
+    local_only: bool = False
     query: str = Field(min_length=1, max_length=200)
 
 
@@ -42,7 +43,9 @@ def lifecycle(jobs):
         app.state.restarting = False
         task = asyncio.create_task(runtime.supervise(app, jobs, log))
         app.state.scheduler = task
+        extraction=asyncio.create_task(candidates.maintain(jobs.store))
         indexing = asyncio.create_task(index.maintain(jobs.store))
+        vector_worker = asyncio.create_task(embeddings.maintain(jobs.store))
         embedding = asyncio.create_task(semantic.maintain(jobs.store))
         discovery = getattr(app.state, "discovery", None)
         discovery_task = (
@@ -52,9 +55,11 @@ def lifecycle(jobs):
             yield
         finally:
             task.cancel()
+            extraction.cancel()
             indexing.cancel()
             embedding.cancel()
-            await asyncio.gather(task, indexing, embedding, return_exceptions=True)
+            vector_worker.cancel()
+            await asyncio.gather(task, extraction, indexing, embedding, vector_worker, return_exceptions=True)
             if discovery_task:
                 discovery_task.cancel()
                 await asyncio.gather(discovery_task, return_exceptions=True)
@@ -72,6 +77,7 @@ def lifecycle(jobs):
 
 def routes(app, jobs):
     db = jobs.store
+    candidates.routes(app,db)
 
     @app.get("/api/jobs")
     async def items():
@@ -150,13 +156,17 @@ def routes(app, jobs):
 
     @app.get("/api/recall/status")
     async def recall_status():
-        return {"mode": getattr(db, "index_warning", "") or db.embedding_status,
+        from recall import mode
+        return {"mode": getattr(db, "index_warning", "") or mode(db),
                 "pending": db.db.execute("SELECT count(*) FROM recall_queue").fetchone()[0]}
 
     @app.post("/api/recall")
     async def recall(q: Query):
         await index.drain(db)
-        return search(db, q.query)
+        if q.local_only:
+            from recall import retrieve
+            return await retrieve(db, q.query, 8, local_only=True)
+        return await ranked_search(db, q.query)
 
     @app.post("/api/exclude")
     async def exclude(item: Exclude):

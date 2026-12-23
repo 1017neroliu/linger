@@ -10,7 +10,6 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl
 
-import agent
 import assistant_feed
 import discovery
 import json
@@ -18,13 +17,13 @@ import identity
 import live
 import pi_bridge
 from pi_bridge import improvement, history as project_history, paths
-from core import report_sources, workflows, experience, execution, intent, plan_review, conversation, continuity as progress
-from memory import graph
+from core import capabilities, report_sources, model_roles, workflows, experience, execution, intent, plan_review, conversation, continuity as progress
+from memory import graph, rerank, embeddings, service_profiles
 from memory import facts, forget
 import stage3
 import stage4
 import studio
-from agent import Run, dump
+from agent import Run, dump, memory_request as agent_memory_request
 from jobs import Jobs
 from presence import Presence
 from stage2 import lifecycle, routes
@@ -45,6 +44,8 @@ MODEL_PROVIDER = r"^(?:openai|ollama|profile:[1-9]\d*)$"
 
 
 class Probe(BaseModel):
+    capability: Literal["chat","schema","tools"] = "chat"
+    revision: str = ""
     provider: str = Field(pattern=PROVIDER)
     simulate: bool = False
 
@@ -61,7 +62,10 @@ class Chat(BaseModel):
     evidence: list[str] = Field(default_factory=list, max_length=4)
     project: str = Field(default="", pattern=r"^(?:[a-f0-9]{16})?$")
     simulate: bool = False
-    provider: str = Field(pattern=PROVIDER)
+    provider: str = Field(
+        pattern=r"^(?:auto|main|offline|openai|ollama|profile:[1-9]\d*)$"
+    )
+    routing_revision: str = Field(default="", max_length=64)
     text: str = Field(default="", max_length=8000)
     sid: int = 0
     resume: int = Field(0, ge=0)
@@ -104,6 +108,9 @@ def create_app(root=None):
     presence = jobs.presence = Presence(app)
     routes(app, jobs)
     facts.routes(app, db)
+    model_roles.routes(app, db)
+    rerank.routes(app, db)
+    embeddings.routes(app, db)
     workflows.routes(app, jobs)
     report_sources.routes(app, db)
     experience.routes(app, db)
@@ -138,7 +145,9 @@ def create_app(root=None):
             )
         ):
             return Response(status_code=403)
+        request.state.trace=secrets.token_hex(6)
         response = await call_next(request)
+        response.headers['X-Linger-Request']=request.state.trace
         response.headers.update(
             {
                 "Cache-Control": "no-store",
@@ -187,7 +196,10 @@ def create_app(root=None):
             ),
             settings=db.settings(),
             profiles=db.profiles(),
-            features=["source_reviews"],
+            rerank_profiles=rerank.profiles(db),
+            embedding_profiles=service_profiles.profiles(db,"embedding"),
+            model_roles=model_roles.settings(db),
+            features=["source_reviews", "capability_checks"],
             notes=db.notes(),
             latest=db.db.execute(
                 "SELECT coalesce(max(id),0) FROM activity_items"
@@ -294,6 +306,10 @@ def create_app(root=None):
             raise HTTPException(404, str(exc)) from exc
         return db.profiles()
 
+    @app.get("/api/model-capabilities")
+    async def checked_capabilities():
+        return capabilities.listing(db)
+
     @app.post("/api/probe")
     async def probe(p: Probe):
         if db.provider_kind(p.provider) in (None, "offline"):
@@ -301,22 +317,13 @@ def create_app(root=None):
         if p.simulate:
             raise HTTPException(503, "模拟网络断开，未请求模型。关闭模拟后可重新测试")
 
-        async def check():
-            received = False
-            async for kind, value in agent.model(
-                db,
-                p.provider,
-                [dict(role="user", content="只回复 OK")],
-                False,
-                probe=True,
-            ):
-                if kind == "text" and value.strip():
-                    received = True
-            if not received:
-                raise ValueError("模型没有返回正文，请检查模型名和流式接口")
-
+        if p.revision and p.revision != model_roles.settings(db)["revision"]:
+            raise HTTPException(409, "模型已变化，请刷新后测试")
         try:
-            await asyncio.wait_for(check(), 25)
+            with capabilities.checking(db, p.provider, p.capability):
+                await asyncio.wait_for(
+                    capabilities.probe(db, p.provider, p.capability), 25
+                )
         except asyncio.TimeoutError as exc:
             raise HTTPException(504, "网络超时，25 秒内未完成测试") from exc
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
@@ -326,7 +333,13 @@ def create_app(root=None):
                 else "模型响应格式异常，请检查兼容接口"
             )
             raise HTTPException(502, db.clean(detail)) from exc
-        return {"message": "连接成功，已收到模型正文"}
+        return {
+            "message": {
+                "chat": "连接成功，已收到模型正文",
+                "tools": "工具调用格式正确，未执行工具",
+                "schema": "结构化输出格式正确",
+            }[p.capability]
+        }
 
     @app.get("/api/audit")
     async def audit():
@@ -400,9 +413,21 @@ def create_app(root=None):
         raise HTTPException(409, "确认已失效")
 
     @app.post("/api/chat")
-    async def chat(c: Chat):
+    async def chat(c: Chat, request: Request):
         sid = c.sid
         text = c.text.strip()
+        routing = None
+        if c.provider == "auto":
+            routing = model_roles.settings(db)
+            if not routing["routing"] or (
+                c.routing_revision and c.routing_revision != routing["revision"]
+            ):
+                raise HTTPException(409, "智能路由未开启或配置已变化，请刷新后核对")
+            c.provider = routing["main"]
+        if c.provider == "main":
+            c.provider = model_roles.selected(db, "main")
+            if c.provider == "session":
+                raise HTTPException(409, "请先指定主力模型或传入具体会话模型")
         if db.provider_kind(c.provider) is None:
             raise HTTPException(400, "模型配置不存在")
         if sid and conversation.parent(db.db,sid)!=sid:
@@ -413,7 +438,11 @@ def create_app(root=None):
             if c.origin_sid or c.server_path:
                 raise HTTPException(400,"不支持旧版会话交接参数")
             if c.auto_route and not (c.answer_only or c.project or c.resume or c.attachments or c.review or c.continuation):
-                c.project,routed=conversation.route(db,sid,text)
+                try:
+                    c.project,routed=conversation.route(db,sid,text)
+                except HTTPException as exc:
+                    db.audit(sid or None,"请求 "+request.state.trace+" · 路由",db.clean(str(exc.detail))[:160])
+                    raise
         elif sid and (binding["project"] if binding else "") != c.project:
             raise HTTPException(409, "切换项目请使用统一对话")
         if c.answer_only and (c.project or c.continuation or c.resume or db.provider_kind(c.provider)=="offline" or text.startswith("/")):
@@ -510,6 +539,15 @@ def create_app(root=None):
             run.origin_sid = c.origin_sid
         else:
             run = Run(db, sid, jobs)
+            if routing and not (
+                c.attachments
+                or c.review
+                or c.resume
+                or c.continuation
+                or c.answer_only
+                or text.startswith("/")
+            ):
+                run.routing = routing
         run.unified = c.unified and c.auto_route and not c.attachments
         run.reviewed_plan = c.review
         run.answer_only = c.answer_only
@@ -535,12 +573,17 @@ def create_app(root=None):
             db.audit(sid, "断点续写", "用户发起")
         else:
             mid = db.add(sid, "user", text)
+            if run.unified and not c.project and not c.simulate and not c.answer_only and not text.startswith("/") and db.provider_kind(c.provider)!="offline":
+                from memory import candidates
+                if not agent_memory_request(text) and not conversation.setting(text):
+                    candidates.enqueue(db,mid,sid,text)
             for row in pending:
                 db.db.execute("UPDATE attachments SET sid=? WHERE id=?", (sid, row["id"]))
                 db.db.execute(
                     "INSERT OR IGNORE INTO message_attachments VALUES(?,?)",
                     (mid, row["id"]),
                 )
+        run.trace_id=request.state.trace
         active[visible_sid] = run
 
         async def stream():

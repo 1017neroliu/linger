@@ -24,6 +24,7 @@ class Fact(BaseModel):
     source: str = Field(pattern="^[a-f0-9]{64}$")
     importance: int = Field(default=3, ge=1, le=5)
     previous: int = Field(default=0, ge=0)
+    candidate: int = Field(default=0, ge=0)
 
 
 def current(store, when):
@@ -60,6 +61,15 @@ def routes(app, store):
             index.evidence(store, [f.source])
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
+        if f.candidate:
+            from memory import candidates
+
+            row = store.db.execute(
+                "SELECT * FROM memory_candidates WHERE mid=? AND source=? AND state='候选'",
+                (f.candidate, f.source),
+            ).fetchone()
+            if not row or not candidates.valid(store, row):
+                raise HTTPException(409, "候选已失效")
         latest = store.db.execute(
             "SELECT * FROM memory_facts WHERE subject=? AND attribute=? AND scope=? ORDER BY start DESC LIMIT 1",
             fields,
@@ -68,11 +78,18 @@ def routes(app, store):
             raise HTTPException(409, "已有同范围记录，请重新核对后确认替代")
         if latest and latest["start"] > f.start.isoformat():
             raise HTTPException(409, "生效时间早于最近版本")
-        store.db.execute(
-            "INSERT OR REPLACE INTO memory_facts(subject,attribute,scope,start,source,importance) VALUES(?,?,?,?,?,?)",
-            (*fields, f.start.isoformat(), f.source, f.importance),
-        )
-        store.audit(None, "登记事实", "已确认")
+        with store.db:
+            store.db.execute("BEGIN IMMEDIATE")
+            store.db.execute(
+                "INSERT OR REPLACE INTO memory_facts(subject,attribute,scope,start,source,importance) VALUES(?,?,?,?,?,?)",
+                (*fields, f.start.isoformat(), f.source, f.importance),
+            )
+            if f.candidate:
+                store.db.execute(
+                    "UPDATE memory_candidates SET state='已确认',proposal='' WHERE mid=?",
+                    (f.candidate,),
+                )
+            store.audit(None, "登记事实", "已确认")
         return True
 
     @app.post("/api/facts/{ident}/remove")

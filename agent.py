@@ -11,7 +11,7 @@ import followup
 import httpx
 
 import budget
-from core import experience
+from core import experience, model_roles
 from core.research import Research
 from core.execution import Execution, Trace
 import studio
@@ -85,7 +85,7 @@ def dump(value):
 
 
 async def model(
-    store, provider, messages, allow_tools, *, probe=False, response_format=None
+    store, provider, messages, allow_tools, *, probe=False, response_format=None, max_tokens=2048
 ):
     config = store.model_config(provider)
     kind = config["kind"]
@@ -98,7 +98,7 @@ async def model(
         endpoint = config["base_url"] + "/chat/completions"
         headers["Authorization"] = "Bearer " + config["secret"]
     body = dict(
-        model=name, messages=messages, stream=True, max_tokens=32 if probe else 2048
+        model=name, messages=messages, stream=True, max_tokens=32 if probe else max_tokens
     )
     if response_format:
         body["response_format"] = response_format
@@ -272,6 +272,8 @@ class Run:
         self.reviewed_plan = None
         self.answer_only = False
         self.unified = False
+        self.routing = None
+        self.fast_reply = False
         self.partial_id = None
         self.resuming = False
         self.simulate = False
@@ -372,12 +374,12 @@ class Run:
                         )
             # 已注入的记忆可直接引用。仅向云端额外发送旧会话或归档时需授权。
             if tool == "recall" and (self.kind == "openai" or local_plan):
-                from recall import search
+                from recall import ranked_search
                 from memory.index import drain
 
                 await drain(store)
 
-                hits = search(store, args["query"])
+                hits = await ranked_search(store, args["query"])
                 visible = [
                     h
                     for h in hits
@@ -491,7 +493,7 @@ class Run:
                         execute(
                             store, tool, args, lambda msg: self.record("tool", msg)
                         ),
-                        45 if tool == "browse" else 12,
+                        {"browse": 45, "recall": 18}.get(tool, 12),
                     )
                 )
             if tool in ("browse", "fetch", "search", "mcp", "read") and re.search(
@@ -570,6 +572,11 @@ class Run:
                 self.answer = await self.tool("remember", request)
                 self.send("text", self.answer)
                 return
+        if self.routing and not self.readonly and not self.resuming:
+            from core.model_router import choose
+
+            provider = self.provider = await choose(self, text, self.routing)
+            self.kind = store.provider_kind(provider)
         summary, recent = store.context(self.sid)
         if self.readonly:
             recent.append(dict(role="user", content=text))
@@ -629,6 +636,17 @@ class Run:
             self.answer = reply or "（空文件）"
             self.send("text", self.answer)
             return
+        if (
+            summary
+            and self.unified
+            and not self.readonly
+            and not self.resuming
+            and not self.answer_only
+            and not text.startswith("/")
+            and not hello
+            and not skill
+        ):
+            summary = await model_roles.compress(self, text, summary)
         from memory.context import select_notes
 
         self.note_context = (
@@ -709,7 +727,8 @@ class Run:
                         ),
                     )
         allow = (
-            not self.answer_only
+            not self.fast_reply
+            and not self.answer_only
             and not hello
             and not self.readonly
             and not skill
@@ -874,6 +893,11 @@ class Run:
             start = len(self.answer)
             pending = ""
             self.send("state", "思考中")
+            if (
+                self.routing
+                and model_roles.settings(store)["revision"] != self.routing["revision"]
+            ):
+                raise ValueError("模型用途已变化，请核对后重新发送")
             async for kind, value in model(store, provider, messages, allow):
                 if kind == "call":
                     calls.append(value)

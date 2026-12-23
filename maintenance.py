@@ -78,6 +78,10 @@ def inspect(root):
             if not re.fullmatch(r"https://[^@?#\s]+", url):
                 issues.append("模型地址异常，请恢复可信 HTTPS 地址")
         queries = ["SELECT secret FROM config WHERE secret!=''"]
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='rerank_profiles'").fetchone():
+            queries.append("SELECT secret FROM rerank_profiles WHERE secret!=''")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='embedding_profiles'").fetchone():
+            queries.append("SELECT secret FROM embedding_profiles WHERE secret!=''")
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='model_profiles'"
         ).fetchone():
@@ -148,7 +152,7 @@ def export(store, password, include=False):
         for row in data["config"]:
             if not include:
                 row["secret"] = ""
-        for row in data.get("model_profiles", []):
+        for row in data.get("model_profiles", []) + data.get("rerank_profiles", []) + data.get("embedding_profiles", []):
             if not include:
                 row["secret"] = ""
     finally:
@@ -182,6 +186,11 @@ def restore(blob, password, target, *, ledger=()):
             data = doc["data"]
             allowed = set(tables(db))
             optional = {
+                "model_roles",
+                "memory_candidates",
+                "capability_checks",
+                "rerank_profiles",
+                "embedding_profiles",
                 "pi_sessions",
                 "pi_paths",
                 "pi_budget",
@@ -240,6 +249,8 @@ def restore(blob, password, target, *, ledger=()):
             replay(store, ledger)
             # 恢复到另一台设备后必须重新确认定时联网和模型选择。
             db.execute("UPDATE discovery_config SET enabled=0")
+            db.execute("DELETE FROM capability_checks")
+            db.execute("DELETE FROM model_roles WHERE role IN ('compress','router','rerank','embed','extract')")
             db.execute("UPDATE workflows SET state='暂停' WHERE state='等待'")
             workflows.recover(db)
             db.execute("DELETE FROM peers")

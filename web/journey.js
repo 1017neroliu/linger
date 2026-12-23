@@ -659,7 +659,7 @@ async function projectHandoff(text, key) {
   );
   const loading = add(root, "p", "正在查找相关记忆和本项目写入回执…");
   const [hits, receipts] = await Promise.all([
-    api("recall", { query: goal.slice(0, 200) }),
+    api("recall", { query: goal.slice(0, 200), local_only: true }),
     api(`projects/${key}/receipts`),
   ]);
   if (

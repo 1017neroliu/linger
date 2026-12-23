@@ -252,7 +252,7 @@ async def execute(store, tool, args, report=None):
 
         return await call(store, **args)
     if tool == "recall":
-        from recall import search
+        from recall import ranked_search
         from memory.index import drain
 
         await drain(store)
@@ -260,7 +260,7 @@ async def execute(store, tool, args, report=None):
         return (
             "\n".join(
                 f"[{hit['source']}] {hit['text'][:550]}"
-                for hit in search(store, args["query"])
+                for hit in await ranked_search(store, args["query"])
             )
             or "无匹配结果"
         )

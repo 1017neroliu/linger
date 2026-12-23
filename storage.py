@@ -10,8 +10,8 @@ from cryptography.fernet import Fernet
 
 import budget
 import skills
-from core import experience, execution, conversation, continuity as progress
-from memory import graph
+from core import capabilities, model_roles, experience, execution, conversation, continuity as progress
+from memory import candidates, graph, service_profiles, embeddings
 from memory import context, facts, forget, index, semantic
 
 
@@ -100,15 +100,20 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
             self.db.execute(
                 "ALTER TABLE config ADD COLUMN base_url TEXT NOT NULL DEFAULT 'https://api.openai.com/v1'"
             )
+        self.db.executescript(service_profiles.SCHEMA)
         key = self.root / "vault.key"
         if not key.exists():
             if self.db.execute(
-                "SELECT 1 FROM config WHERE secret!='' UNION ALL SELECT 1 FROM integrations"
+                "SELECT 1 FROM config WHERE secret!='' UNION ALL SELECT 1 FROM integrations "
+                "UNION ALL SELECT 1 FROM embedding_profiles WHERE secret!='' "
+                "UNION ALL SELECT 1 FROM rerank_profiles WHERE secret!='' "
+                "UNION ALL SELECT 1 FROM model_profiles WHERE secret!=''"
             ).fetchone():
                 raise ValueError("请恢复原 vault.key")
             atomic(key, Fernet.generate_key().decode())
         self.cipher = Fernet(key.read_bytes())
         self.secret = self.key()
+        self.rerank_status = ""
         self._profile_secrets = []
         self.reload_profile_secrets()
         self.image_key = self.root / "workers.enc"
@@ -144,6 +149,11 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         index.init(self.db)
         self.db.executescript(context.SCHEMA + semantic.SCHEMA + facts.SCHEMA + forget.SCHEMA)
         self.db.executescript(experience.SCHEMA + execution.SCHEMA + progress.SCHEMA + graph.SCHEMA + conversation.SCHEMA)
+        self.db.executescript(candidates.SCHEMA + model_roles.SCHEMA + embeddings.SCHEMA + capabilities.SCHEMA)
+        self.embedding_error = ""
+        self.embedding_block = ""
+        self.vector_generation = 0
+        self.rerank_warning = ""
         self.encoder = None
         self.embedding_status = "本机关键词检索 · 未启用语义模型"
 
@@ -164,7 +174,7 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
 
     def reload_profile_secrets(self):
         values = []
-        for row in self.db.execute("SELECT secret FROM model_profiles"):
+        for row in self.db.execute("SELECT secret FROM model_profiles UNION ALL SELECT secret FROM rerank_profiles UNION ALL SELECT secret FROM embedding_profiles"):
             if row["secret"]:
                 try:
                     values.append(self.cipher.decrypt(row["secret"].encode()).decode())

@@ -63,6 +63,10 @@ def report(store):
     return dict(limits=limits, days=daily, tasks=tasks, pi=pi)
 
 
+class BudgetExceeded(ValueError):
+    """请求未获预算预留。"""
+
+
 class Reservation:
     def __init__(self, store, provider, body):
         self.store = store
@@ -85,11 +89,11 @@ class Reservation:
             ).fetchone()[0]
             total += pi_tokens
             if pi_tokens and limits["money"]:
-                raise ValueError("今日 Pi 费用未知，无法执行统一金额上限，未发起请求")
+                raise BudgetExceeded("今日 Pi 费用未知，无法执行统一金额上限，未发起请求")
         per_task = limits["per_task"]
         self.rate = (
             limits["rate"] / 1_000_000
-            if store.provider_kind(provider) == "openai"
+            if store.provider_kind(provider) == "openai" or provider.startswith(("rerank:","embedding:"))
             else 0
         )
         self.tokens = (
@@ -110,7 +114,7 @@ class Reservation:
             )
         ):
             store.audit(None, "模型预算", "已暂停")
-            raise ValueError(
+            raise BudgetExceeded(
                 f"预算不足，本次预计需预留 {self.tokens} tokens，已暂停请求。请查看工作台的用量与预算。"
             )
         self.id = store.db.execute(
