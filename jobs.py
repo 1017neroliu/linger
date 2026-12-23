@@ -82,17 +82,24 @@ class Jobs:
         workflows.recover(self.store.db)
         store = self.store
         for j in store.rows("SELECT * FROM jobs WHERE status='运行中'"):
-            store.db.execute("UPDATE jobs SET status='中断' WHERE id=?", (j["id"],))
-            item = store.notify(
-                j["sid"],
-                "任务中断",
-                j["text"],
-                "服务中断，请检查上次执行结果后决定是否重试。",
-            )
-            store.db.execute(
-                "INSERT INTO activity_links(item,job,runs) VALUES(?,?,?)",
-                (item, j["id"], j["runs"]),
-            )
+            with store.db as db:
+                db.execute("BEGIN IMMEDIATE")
+                if not db.execute(
+                    "UPDATE jobs SET status='中断' WHERE id=? AND status='运行中'",
+                    (j["id"],),
+                ).rowcount:
+                    continue
+                item = store.notify(
+                    j["sid"],
+                    "任务中断",
+                    j["text"],
+                    "服务中断，请检查上次执行结果后决定是否重试。",
+                )
+                db.execute(
+                    "INSERT INTO activity_links(item,job,runs) VALUES(?,?,?)",
+                    (item, j["id"], j["runs"]),
+                )
+                store.audit(j["sid"], f"任务 #{j['id']}", "中断")
 
     def target(self, provider):
         return self.store.target(provider)
@@ -266,85 +273,73 @@ class Jobs:
                 partial = self.store.clean("".join(j["parts"]))
                 result += f"\n已收到 {len(partial)} 字符，以下是未完成的内容，未保存为正式版本。\n{partial}"
             if j["kind"] == "watch":
-                self.store.db.execute(
-                    "UPDATE jobs SET result=?,due=?,status='等待中',runs=runs+1 WHERE id=? AND status='运行中'",
-                    (
-                        "检查失败，保留上次值：" + result,
-                        next_due(j["cron"], time.time()),
-                        j["id"],
-                    ),
-                )
-                item = self.store.notify(
-                    j["sid"],
-                    "巡检超时" if isinstance(exc, asyncio.TimeoutError) else "巡检失败",
-                    j["text"],
+                self.commit_result(
+                    j,
                     result,
+                    next_due(j["cron"], time.time()),
+                    "巡检超时" if isinstance(exc, asyncio.TimeoutError) else "巡检失败",
                 )
-                self.link(j, item)
-                self.store.audit(j["sid"], "巡检失败", f"#{j['id']}")
                 return
             due, status = None, "失败"
         finally:
             self.progress.pop(j["id"], None)
-        # 执行状态与结果消息一起提交，避免重启时两者不一致。
-        self.store.db.execute("BEGIN IMMEDIATE")
         try:
-            before = (
-                self.store.db.execute("SELECT max(id) FROM activity_items").fetchone()[
-                    0
-                ]
-                or 0
-            )
-            self.finish(j, result, due, status)
+            self.commit_result(j, result, due, status)
         except ValueError as exc:
-            self.store.db.rollback()
-            self.finish(j, str(exc), None, "失败")
-        except Exception:
-            self.store.db.rollback()
-            raise
-        else:
-            self.store.db.commit()
-        for row in self.store.rows("SELECT id FROM activity_items WHERE id>?", before):
-            self.link(j, row["id"])
+            self.commit_result(j, str(exc), None, "失败")
 
-        if (
-            self.presence
-            and self.store.db.execute(
-                "SELECT 1 FROM activity_items WHERE id>? LIMIT 1",
-                (before,),
-            ).fetchone()
-        ):
+    def commit_result(self, j, result, due, status):
+        # 在同一事务中关联通知，避免按全局最大编号推断任务归属。
+        with self.store.db as db:
+            db.execute("BEGIN IMMEDIATE")
+            if status in ("巡检失败", "巡检超时"):
+                if not db.execute(
+                    "UPDATE jobs SET result=?,due=?,status='等待中',runs=runs+1 WHERE id=? AND status='运行中' AND runs=?",
+                    ("检查失败，保留上次值：" + result, due, j["id"], j["runs"]),
+                ).rowcount:
+                    return
+                item = self.store.notify(j["sid"], status, j["text"], result)
+            else:
+                item = self.finish(j, result, due, status)
+                if item is False:
+                    return
+            if item is not None:
+                self.link(j, item)
+            self.store.audit(j["sid"], f"任务 #{j['id']}", status)
+        if item is not None and self.presence:
             self.presence.publish(dict(state="delivery", tool=""))
 
     def link(self, j, item):
         self.store.db.execute(
-            "INSERT OR REPLACE INTO activity_links(item,job,runs) VALUES(?,?,?)",
+            "INSERT INTO activity_links(item,job,runs) VALUES(?,?,?)",
             (item, j["id"], j["runs"] + 1),
         )
 
     def finish(self, j, result, due, status):
         ident = j["id"]
         if not self.store.db.execute(
-            "UPDATE jobs SET status=?,due=?,result=?,runs=runs+1 WHERE id=? AND status='运行中'",
-            (status, due, result, ident),
+            "UPDATE jobs SET status=?,due=?,result=?,runs=runs+1 WHERE id=? AND status='运行中' AND runs=?",
+            (status, due, result, ident, j["runs"]),
         ).rowcount:
-            return
+            return False
         if status != "失败":
             self.store.db.execute("DELETE FROM job_parts WHERE job=?", (ident,))
         if status != "失败" and j["kind"] == "watch":
-            studio.finish_watch(self.store, j, result)
-            return
+            return studio.finish_watch(self.store, j, result)
         if status != "失败" and j["kind"] == "curate" and result == "没有新增条目":
             return
-        if status != "失败" and studio.finish_draft(self.store, j, result):
-            return
+        if (
+            status != "失败"
+            and (item := studio.finish_draft(self.store, j, result)) is not None
+        ):
+            return item
         if not (
             j["quiet"] and j["runs"] and result == j["result"] and status != "失败"
         ):
             label = {"reminder": "提醒", "curate": "记忆整理"}.get(
                 j["kind"], "后台分析 · " + j["provider"]
             )
-            self.store.notify(
+            return self.store.notify(
                 j["sid"],
                 label
                 if status != "失败"
@@ -354,7 +349,6 @@ class Jobs:
                 j["text"][:65],
                 result,
             )
-        self.store.audit(j["sid"], f"任务 #{ident}", status)
 
     async def tracked(self, j):
         key = j["id"]

@@ -210,8 +210,7 @@ def finish_watch(store, j, result):
     if result is None:
         return
     if "metrics" in j:
-        host_metrics.finish(store, j, result)
-        return
+        return host_metrics.finish(store, j, result)
     same = result == w["baseline"]
     if not w["url"] and w["selector"].startswith("@weekend:"):
         store.db.execute(
@@ -222,7 +221,7 @@ def finish_watch(store, j, result):
             store.db.execute(
                 "UPDATE watches SET baseline=? WHERE job=?", (result, j["id"])
             )
-            store.notify(
+            return store.notify(
                 j["sid"],
                 "巡检",
                 j["text"],
@@ -247,7 +246,7 @@ def finish_watch(store, j, result):
         return
     store.db.execute("UPDATE watches SET baseline=? WHERE job=?", (result, j["id"]))
     if not same and w["baseline"] is not None:
-        store.notify(
+        return store.notify(
             j["sid"],
             "巡检",
             j["text"],
@@ -269,10 +268,11 @@ def save_version(store, draft, revision, body, feedback):
         "INSERT INTO versions VALUES(?,?,?,?,?)",
         (draft, version, body, feedback, now()),
     )
-    store.notify(
+    item = store.notify(
         row["sid"], "目标进展" if row["goal"] else "产物更新", row["title"], body, draft
     )
     store.audit(row["sid"], f"产物 #{draft}", f"保存 v{version}")
+    return item
 
 
 def finish_draft(store, j, body):
@@ -280,11 +280,10 @@ def finish_draft(store, j, body):
         "SELECT * FROM writing WHERE job=?", (j["id"],)
     ).fetchone()
     if not pending:
-        return False
-    save_version(
+        return None
+    return save_version(
         store, pending["draft"], pending["revision"], body, pending["feedback"]
     )
-    return True
 
 
 def export(row):

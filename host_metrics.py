@@ -114,7 +114,7 @@ def finish(store, j, result):
     )
     store.db.execute("UPDATE watches SET baseline=? WHERE job=?", (result, j["id"]))
     if changes:
-        store.notify(
+        item = store.notify(
             j["sid"],
             "巡检",
             j["text"],
@@ -124,3 +124,4 @@ def finish(store, j, result):
             + result,
         )
         store.audit(j["sid"], f"巡检 #{j['id']}", "资源状态变化")
+        return item
