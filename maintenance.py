@@ -200,6 +200,8 @@ def restore(blob, password, target, *, ledger=()):
                 "memory_facts",
                 "memory_removed",
                 "memory_anchors",
+                "turn_topics",
+                "proactive_sent",
                 "discovery_config",
                 "discovery_state",
                 "discovery_interests",

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
+from core import proactive
 import connectors
 import runtime
 from jobs import Job
@@ -44,6 +45,7 @@ def lifecycle(jobs):
         task = asyncio.create_task(runtime.supervise(app, jobs, log))
         app.state.scheduler = task
         extraction=asyncio.create_task(candidates.maintain(jobs.store))
+        proactive_task = asyncio.create_task(proactive.maintain(app, jobs))
         indexing = asyncio.create_task(index.maintain(jobs.store))
         vector_worker = asyncio.create_task(embeddings.maintain(jobs.store))
         embedding = asyncio.create_task(semantic.maintain(jobs.store))
@@ -55,11 +57,12 @@ def lifecycle(jobs):
             yield
         finally:
             task.cancel()
+            proactive_task.cancel()
             extraction.cancel()
             indexing.cancel()
             embedding.cancel()
             vector_worker.cancel()
-            await asyncio.gather(task, extraction, indexing, embedding, vector_worker, return_exceptions=True)
+            await asyncio.gather(task, proactive_task, extraction, indexing, embedding, vector_worker, return_exceptions=True)
             if discovery_task:
                 discovery_task.cancel()
                 await asyncio.gather(discovery_task, return_exceptions=True)

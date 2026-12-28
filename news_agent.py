@@ -57,7 +57,7 @@ PLAN = {
 }
 PROMPT = (
     "你是灵儿的每日检索规划助手。只从 topics 选择主题 id 和 angle，不生成搜索词或网址。"
-    "先覆盖用户手动关注的标签和最近有明确意图的主题。根据主题语义选择方向，不要假设用户只关心某个领域。"
+    "先覆盖近期对话中的主题，手动标签只补充空缺。根据主题语义选择方向，不要假设用户只关心某个领域。"
     "local_only 为真才附加常住城市；已包含目的地的主题保持原地点。"
     "第一轮尽量覆盖不同主题。后续参考已核验网页的标题与摘录，跳过已推过的内容，"
     "无结果或资料不足时换方向补搜，重要事件可补一个官方来源。资料足够则返回空 items。"
@@ -541,14 +541,12 @@ class NewsAgent:
                 if (ident, angle) not in tried and (ident, angle) not in actions:
                     actions.append((ident, angle))
             if turn == 1:
-                # 防止规划模型遗漏全部手动标签。每个标签首轮只查一个方向。
+                # 按已核验的对话权重安排首轮，模型遗漏时也为自动主题保留预算。
                 first = {ident: angle for ident, angle in reversed(actions)}
-                for ident, t in topics.items():
-                    if t["manual"] or (
-                        first and t["last_seen"] == date.today().isoformat()
-                    ):
-                        first.setdefault(ident, "latest")
-                actions = [(ident, first[ident]) for ident in topics if ident in first]
+                actions = [
+                    (ident, first.get(ident, "events" if t["kind"] in ("activity", "place") else "news"))
+                    for ident, t in topics.items()
+                ]
             if not actions:
                 if found:
                     break

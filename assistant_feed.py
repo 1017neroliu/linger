@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import agent
 import recall
-from core import notification_policy as policy
+from core import proactive, notification_policy as policy
 from core.experience import paused
 from core.continuity import suggestion
 import studio
@@ -395,6 +395,18 @@ def routes(app, store, active):
             condition = "seen=0 AND later<=? AND announced=0"
             if scope == "reminders":
                 condition += " AND kind='提醒'"
+            previews = []
+            # 已到期的任务和用户安排的提醒优先，候选留待下一次可用额度。
+            if (
+                scope == "all"
+                and not active
+                and app.state.proactive_ready
+                and not db.execute(
+                    f"SELECT 1 FROM activity_items WHERE {condition} LIMIT 1", (t,)
+                ).fetchone()
+            ):
+                previews = proactive.deliver(store, t, app.state.proactive_ready)
+                app.state.proactive_ready = ""
             rows = store.rows(
                 f"SELECT kind,count(*) amount FROM activity_items WHERE {condition} GROUP BY kind ORDER BY amount DESC",
                 t,
@@ -407,6 +419,8 @@ def routes(app, store, active):
                 day = datetime.fromtimestamp(t).date().isoformat()
                 n = r["count"] if day == r["day"] else 0
                 db.execute("UPDATE rhythm SET count=?,last=?,day=?", (n + 1, t, day))
+        if previews:
+            return dict(content="\n".join(previews))
         summary = "、".join(f"{row['kind']} {row['amount']} 条" for row in rows)
         return dict(content=f"{sum(r['amount'] for r in rows)} 条新动态 · {summary}")
 

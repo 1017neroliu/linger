@@ -128,6 +128,8 @@ def create_app(root=None):
     stage3.routes(app, jobs)
     active = {}
     app.state.active_chats = active
+    app.state.turn_finished = asyncio.Event()
+    app.state.proactive_ready = ""
     forget.routes(app, db, active)
     improvement.routes(app, db, active)
     project_history.routes(app, db)
@@ -624,6 +626,8 @@ def create_app(root=None):
                     outcome = "done"
             finally:
                 presence.update(run, outcome)
+                if outcome == "done" and not c.project and not text.startswith("/"):
+                    app.state.turn_finished.set()
                 task.cancel()
                 if task.done():
                     active.pop(visible_sid, None)

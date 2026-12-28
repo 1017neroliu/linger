@@ -119,7 +119,8 @@ class DiscoveryFailed(ValueError):
 
 
 def init(store):
-    store.db.executescript(SCHEMA)
+    from memory import turn_topics
+    store.db.executescript(SCHEMA + turn_topics.SCHEMA)
     if "ticket_date" not in {
         r[1] for r in store.db.execute("PRAGMA table_info(discovery_cards)")
     }:
@@ -412,14 +413,33 @@ def parse_date(value, ref=None):
     return None
 
 
-def manual_tag(row):
-    return any(e.get("manual") for e in json.loads(row["evidence"] or "[]"))
+def manual_until(row):
+    for proof in json.loads(row["evidence"] or "[]"):
+        if proof.get("manual"):
+            # 旧标签没有单独的时间戳，按创建日计算，不被后续自动提及续期。
+            if proof.get("expires"):
+                return proof["expires"]
+            try:
+                created = date.fromisoformat(row["created"][:10])
+            except (ValueError, TypeError, KeyError, IndexError):
+                return "0001-01-01"
+            return (created + timedelta(days=30)).isoformat()
+    return ""
+
+
+def manual_tag(row, ref=None):
+    return manual_until(row) > (ref or date.today()).isoformat()
+
+
+def manual_proof(topic):
+    return dict(manual=True, source="手动关注", quote=topic, sid=0, mid=0,
+                expires=(date.today() + timedelta(days=30)).isoformat())
 
 
 def effective_score(row, ref=None):
-    if manual_tag(row):
-        return float(row["score"])
     ref = ref or date.today()
+    if manual_until(row) and all(e.get("manual") for e in json.loads(row["evidence"])):
+        return min(0.6, float(row["score"])) if manual_tag(row, ref) else 0.0
     try:
         last = date.fromisoformat(str(row["last_seen"])[:10])
     except ValueError:
@@ -733,10 +753,10 @@ async def extract_interests(store, provider, rescan=False):
             source=src["source"],
             seen=src.get("seen", date.today().isoformat()),
         )
-        if not any(
-            e.get("quote") == quote and e.get("mid") == ev["mid"] for e in evidence
-        ):
-            evidence.append(ev)
+        if any(e.get("mid") == ev["mid"] and (ev["mid"] or e.get("quote") == quote)
+               and not e.get("manual") for e in evidence):
+            continue
+        evidence.append(ev)
         if existing and manual_tag(existing):
             kind = existing["kind"]
             evidence = [e for e in evidence if not e.get("manual")][-4:] + [
@@ -939,7 +959,7 @@ def active_interests(store):
                 r, manual=manual_tag(r), effective=score, evidence=agent.dump(evidence)
             )
         )
-    # 多日持续推进优先。手动关注仅在没有合格近期话题时兜底。
+    # 多日持续推进优先，手动关注仅补充剩余名额。
     recent = []
     manual = []
     today = date.today()
@@ -981,14 +1001,15 @@ def active_interests(store):
             item["evidence"] = agent.dump([e for e in proofs if e.get("manual")])
             manual.append(item)
     history = json.loads(state_get(store, "searched_topics", "{}"))
-    return sorted(
-        recent or manual,
+    ranked = sorted(
+        recent + manual,
         key=lambda r: (
             -r.get("days", 0),
             history.get(str(r["id"]), 0),
             -r["effective"],
         ),
-    )[:5]
+    )
+    return ranked[:min(5, len(recent) + 1) if recent else 5]
 
 
 def query_for(store, cfg, interest):
@@ -1385,7 +1406,7 @@ async def personal_cards(store, cfg, provider, interests, results, worker):
         if interest.get("days"):
             reason = f"近七天有 {interest['days']} 天讨论「{topic}」，最近一次在 {interest['age']} 天前。依据：{proof['source']}"
         else:
-            reason = f"手动关注「{topic}」· 暂无已确认的近期话题"
+            reason = f"手动关注「{topic}」· 补充近期兴趣"
         card = dict(
             topic=interest["topic"],
             interest=interest["id"],
@@ -1850,6 +1871,10 @@ def check_tag(store, topic):
     return topic
 
 
+class LocalTopic(BaseModel):
+    topic: str = Field(min_length=2, max_length=24)
+
+
 class FollowTopic(BaseModel):
     topic: str = Field(min_length=2, max_length=20)
     kind: Literal["domain", "entity", "activity", "place"] = "domain"
@@ -1919,6 +1944,8 @@ def state(store):
             continue
         proofs = []
         for e in json.loads(r["evidence"] or "[]"):
+            if e.get("manual") and not manual_tag(r):
+                continue
             if mode == "news" and not e.get("manual"):
                 continue
             if valid_evidence(
@@ -1938,6 +1965,7 @@ def state(store):
                 if r["status"] == "active" and effective_score(r) < 0.3
                 else r["status"],
                 manual=manual_tag(r),
+                manual_until=manual_until(r),
                 mentions=r["mentions"],
                 score=round(effective_score(r), 2),
                 evidence=proofs[:3],
@@ -2018,6 +2046,22 @@ def routes(app, jobs):
     @app.get("/api/discovery")
     async def get_state():
         return dict(state(store), progress=disc.progress)
+
+    @app.get("/api/discovery/local-topics")
+    async def local_topics():
+        from memory.turn_topics import aggregate
+        return [dict(topic=g["topic"], mid=g["mid"], sid=g["sid"], mentions=len(g["mids"]),
+                     due=g["due"], choices=json.loads(g["choices"]))
+                for g in aggregate(store, time.time())[:20]]
+
+    @app.post("/api/discovery/local-topics/{mid}/dismiss")
+    async def dismiss_local(mid: int, body: LocalTopic):
+        row = store.db.execute("SELECT key FROM turn_topics WHERE mid=? AND topic=?", (mid, body.topic)).fetchone()
+        if not row:
+            raise HTTPException(409, "本机主题已变化，请刷新")
+        store.db.execute("DELETE FROM turn_topics WHERE key=? AND mid<=?", (row[0], mid))
+        store.audit(None, "纠正本机兴趣", f"已清理至消息 {mid}")
+        return await local_topics()
 
     @app.get("/api/discovery/cards/{ident}/cover")
     async def cover(ident: int):
@@ -2158,6 +2202,7 @@ def routes(app, jobs):
     async def clear():
         disc.require_idle()
         memory = list(dict(memory_sources(store)))
+        store.db.execute("DELETE FROM turn_topics")
         store.db.execute("DELETE FROM discovery_interests")
         store.db.execute("DELETE FROM discovery_cards")
         article_media.prune(store)
@@ -2193,19 +2238,17 @@ def routes(app, jobs):
             for key, topic in tags.items():
                 store.db.execute("DELETE FROM discovery_muted WHERE topic=?", (key,))
                 row = known.get(key)
-                if row and manual_tag(row):
-                    continue
-                proof = dict(manual=True, source="手动关注", quote=topic, sid=0, mid=0)
+                proof = manual_proof(topic)
                 if row:
-                    evidence = json.loads(row["evidence"])[-4:] + [proof]
+                    evidence = [e for e in json.loads(row["evidence"]) if not e.get("manual")][-4:] + [proof]
                     store.db.execute(
-                        "UPDATE discovery_interests SET evidence=?,score=max(score,3),updated=? WHERE id=?",
+                        "UPDATE discovery_interests SET evidence=?,updated=? WHERE id=?",
                         (agent.dump(evidence), stamp, row["id"]),
                     )
                 else:
                     store.db.execute(
                         """INSERT INTO discovery_interests(topic,kind,level,confidence,score,mentions,evidence,status,created,updated,last_seen)
-                        VALUES(?,'entity','high','high',3,1,?,'active',?,?,?)""",
+                        VALUES(?,'entity','low','high',0.6,0,?,'active',?,?,?)""",
                         (topic, agent.dump([proof]), stamp, stamp, stamp[:10]),
                     )
         return state(store)
@@ -2220,11 +2263,11 @@ def routes(app, jobs):
         ):
             raise HTTPException(409, "该主题已存在，请在兴趣列表中确认或恢复。")
         stamp = now()
-        proof = dict(manual=True, source="手动关注", quote=topic, sid=0, mid=0)
+        proof = manual_proof(topic)
         store.db.execute("DELETE FROM discovery_muted WHERE topic=?", (norm(topic),))
         store.db.execute(
             """INSERT INTO discovery_interests(topic,kind,level,confidence,score,mentions,evidence,status,created,updated,last_seen)
-                       VALUES(?,?,'high','high',3,1,?,'active',?,?,?)""",
+                       VALUES(?,?,'low','high',0.6,0,?,'active',?,?,?)""",
             (topic, body.kind, agent.dump([proof]), stamp, stamp, stamp[:10]),
         )
         return state(store)
