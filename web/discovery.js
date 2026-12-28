@@ -401,7 +401,7 @@ const discovery = (() => {
         )
         .slice(0, 6))
         add(tags, "span", it.topic).title = it.manual
-          ? "手动关注"
+          ? `手动补充至 ${it.manual_until}`
           : "从日常对话或记忆提取";
     }
     const cards = home
@@ -464,7 +464,7 @@ const discovery = (() => {
     add(
       form,
       "p",
-      "标签可选。直接写下想持续关注的话题，多个标签用逗号、顿号或换行分隔。每个标签 2 至 20 字。",
+      "标签可选。优先推荐近期对话中的兴趣。手动标签补充关注 30 天，再次添加可续期，多个标签用逗号、顿号或换行分隔。每个标签 2 至 20 字。",
     );
     const input = field(form, "添加关注", "tags", "", "textarea");
     input.placeholder = "例如：观鸟、爵士乐、木工入门";
@@ -497,12 +497,30 @@ const discovery = (() => {
       paint(data);
       await load();
     });
+    const local = add(root, "div", "");
+    function paintLocal(items) {
+      local.replaceChildren();
+      if (!items.length) return;
+      add(local, "h3", "近期对话 · 仅在本机使用");
+      add(local, "small", "展开查看准备好的建议。移除会清理这个主题已有的本机候选，保留原话和联网设置。");
+      for (const item of items) {
+        const details = add(local, "details", "");
+        add(details, "summary", `${item.topic} · 提到 ${item.mentions} 次`);
+        add(details, "small", `会话 ${item.sid} · 消息 ${item.mid}${item.due ? " · " + item.due : ""}`);
+        for (const choice of item.choices) add(details, "p", `${choice.kind} · ${choice.text}`);
+        action(details, "移除本机候选", async () => {
+          if (await confirmChange("移除本机候选", `清理「${item.topic}」已有的候选？`, "确认移除"))
+            paintLocal(await api(`discovery/local-topics/${item.mid}/dismiss`, { topic: item.topic }));
+        });
+      }
+    }
+    paintLocal(await api("discovery/local-topics"));
     const list = add(root, "div", "");
     function paint(data) {
       list.replaceChildren();
       for (const [manual, label] of [
-        [true, "持续关注"],
         [false, "从对话与记忆提取"],
+        [true, "手动补充 · 30 天"],
       ]) {
         add(list, "h3", label);
         const group = add(list, "div", "", "interestTags");
@@ -510,6 +528,7 @@ const discovery = (() => {
           (i) => Boolean(i.manual) === manual,
         )) {
           const chip = add(group, "span", it.topic);
+          if (it.manual_until) chip.append(manual ? ` · ${it.manual_until} 到期` : " · 手动关注已到期");
           if (it.status !== "active")
             chip.append(
               ` · ${{ pending: "待确认", paused: "已暂停", inactive: "不活跃" }[it.status]}`,

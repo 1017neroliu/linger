@@ -57,6 +57,13 @@ const server = spawn("./run.sh", [], {
     await text("挑选伙伴形象");
     await wait("#lookText");
     await wait("#actor.snowPack[data-pose=idle]");
+    await page.evaluate(() => setMood("background", "curate"));
+    await wait('#rail[data-action="organize"] #actor[data-pose="typing"]');
+    await page.evaluate(() => setMood("waiting"));
+    await wait('#rail[data-action="confirm"] #actor[data-pose="waiting"]');
+    await page.evaluate(() => setMood("notifying"));
+    await wait('#rail[data-action="notice"] #actor[data-pose="look-around"]');
+    await page.evaluate(() => setMood("idle"));
     const layers = await page
       .locator("#actor > [data-pose]")
       .evaluateAll(async (imgs) => {
@@ -179,7 +186,7 @@ const server = spawn("./run.sh", [], {
     const firstSnow = await snowFrame();
     await page.waitForTimeout(160);
     assert.notEqual(await snowFrame(), firstSnow, "雪层逐帧变化");
-    // 检查逐帧驱动的视线、惯性、眨眼、随机手势和输入反应。
+    // 检查逐帧驱动的视线、惯性、眨眼、空闲伸展和输入反应。
     await wait("#actor[data-gesture]");
     await page.waitForFunction(
       () =>

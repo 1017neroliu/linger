@@ -198,7 +198,16 @@ async def check(root):
             await p.wait_for_selector("dialog[open]", state="hidden")
             saved = await p.evaluate("api('discovery')")
             assert saved["interests"][0]["topic"] == "天文观测"
+            from memory import turn_topics
+            import time
+            s.add(1, "user", "表弟正在找工作")
+            turn_topics.ingest(s, time.time())
             await block.get_by_text("＋ 兴趣标签", exact=True).click()
+            await p.locator(".tagEditor summary", has_text="表弟找工作").click()
+            await p.locator(".tagEditor details p", has_text="看看简历").wait_for()
+            await p.get_by_text("移除本机候选", exact=True).click()
+            await p.click("#dangerAccept")
+            await p.locator(".tagEditor summary", has_text="表弟找工作").wait_for(state="detached")
             await p.fill('article [name="tags"]', "海洋生态，探戈、海洋生态")
             await p.get_by_text("保存标签", exact=True).click()
             await p.locator(".tagEditor .interestTags span", has_text="探戈").wait_for()

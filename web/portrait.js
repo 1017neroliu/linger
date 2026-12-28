@@ -245,6 +245,10 @@ const portrait = (() => {
       (["working", "background"].includes(state) && verbs[key]) ||
       states[state];
     for (const el of [rail, orb]) el.dataset.state = state;
+    rail.dataset.action = ({
+      waiting: "confirm", notifying: "notice", thinking: "think",
+      speaking: "speak", typing: "reply", rest: "rest", idle: "standby",
+    })[state] || (state === "background" && key === "curate" ? "organize" : state);
     updatePose();
     snowPortrait.update();
     liveActor.refresh();
@@ -340,7 +344,7 @@ const portrait = (() => {
         return;
       if (
         !controller &&
-        remote === "idle" &&
+        ["idle", "background", "typing"].includes(remote) &&
         !end &&
         ["done", "error", "notifying"].includes(rail.dataset.state)
       )

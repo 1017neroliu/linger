@@ -22,7 +22,6 @@ const liveActor = (() => {
     until = 0,
     nextBlink = 0,
     blinkAt = -1000,
-    firstStretch = true,
     mic = null,
     beat = 0,
     step = 0,
@@ -174,20 +173,16 @@ const liveActor = (() => {
       nextBlink = t + rand(2150, 3750);
     }
     const blink = Math.max(0, 1 - Math.abs(t - blinkAt - 86) / 86);
-    if (
-      !free ||
-      focus ||
-      mood ||
-      (profile.pose?.idle && profile.pose.idle !== "natural")
-    ) {
-      gesture = "";
-      nextIdle = t + 2800;
-      firstStretch = true;
+    // 任务动作优先。安静停留一段时间后只伸展一次，回到待机才重新计时。
+    const action = rail.dataset.action;
+    if (!free || focus || mood || (profile.pose?.idle && profile.pose.idle !== "natural")) {
+      gesture = { confirm: "tilt", notice: "peek", organize: "attentive" }[action] || "";
+      until = t + 300;
+      nextIdle = t + 6000;
     } else if (t >= nextIdle) {
-      gesture = firstStretch ? "tilt" : "stretch";
-      firstStretch = !firstStretch;
-      until = t + rand(2100, 2800);
-      nextIdle = t + (firstStretch ? 7400 : 3600);
+      gesture = "stretch";
+      until = t + 2400;
+      nextIdle = Infinity;
     }
     const g = t < until ? gesture : "";
     const expression = mood || "neutral",
@@ -195,7 +190,7 @@ const liveActor = (() => {
     if (actor.dataset.expression !== expression)
       actor.dataset.expression = expression;
     if (actor.dataset.gesture !== movement) actor.dataset.gesture = movement;
-    const glance = work && Math.sin(t / 1220) < 0.7;
+    const glance = action === "organize" || work && Math.sin(t / 1220) < 0.7;
     const tx =
       g === "tilt" && !look
         ? Math.sin((until - t) * 0.003) * 0.96
@@ -350,8 +345,7 @@ const liveActor = (() => {
     cancelAnimationFrame(raf);
     if (active) {
       last = performance.now();
-      nextIdle = last + 2800;
-      firstStretch = true;
+      nextIdle = last + 6000;
       nextBlink = last + rand(700, 2600);
       raf = requestAnimationFrame(loop);
     } else {
@@ -383,8 +377,7 @@ const liveActor = (() => {
   }
   function mount(p) {
     profile = p;
-    nextIdle = performance.now() + 2600;
-    firstStretch = true;
+    nextIdle = performance.now() + 6000;
     until = 0;
     gesture = "";
     const find = (sel) => actor.querySelector(sel),

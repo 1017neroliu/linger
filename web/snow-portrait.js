@@ -26,7 +26,7 @@ const snowPortrait = (() => {
     listening: 6,
     speaking: 6,
     waiting: 7,
-    notifying: 7,
+    notifying: 3,
     error: 8,
     offline: 8,
     done: 9,
@@ -98,8 +98,9 @@ const snowPortrait = (() => {
   }
   function update() {
     if (!actor.classList.contains("snowPack")) return;
-    // 空闲期间始终展示主图，只有状态变化才切换姿态。
+    // 待确认、提醒与整理记忆各使用独立姿态。
     let id = mapping[rail.dataset.state] || 1;
+    if (rail.dataset.action === "organize") id = 5;
     if (id === 5 && style.reply === "listen") id = 6;
     show(id);
   }

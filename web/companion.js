@@ -1,6 +1,6 @@
 const states = {
-  idle: "空闲",
-  rest: "休息",
+  idle: "待机",
+  rest: "空闲",
   warming: "启动中",
   thinking: "思考中",
   working: "工作中",
