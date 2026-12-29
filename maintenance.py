@@ -191,6 +191,7 @@ def restore(blob, password, target, *, ledger=()):
             optional = {
                 "model_roles",
                 "memory_candidates",
+                "memory_summaries",
                 "capability_checks",
                 "rerank_profiles",
                 "embedding_profiles",
@@ -255,7 +256,8 @@ def restore(blob, password, target, *, ledger=()):
             # 恢复到另一台设备后必须重新确认定时联网和模型选择。
             db.execute("UPDATE discovery_config SET enabled=0")
             db.execute("DELETE FROM capability_checks")
-            db.execute("DELETE FROM model_roles WHERE role IN ('compress','router','rerank','embed','extract')")
+            db.execute("DELETE FROM model_roles WHERE role IN ('compress','router','rerank','embed','extract','batch_extract','auto_save')")
+            db.execute("DELETE FROM memory_candidates WHERE state IN ('排队','待总结','已处理','总结失败')")
             db.execute("UPDATE workflows SET state='暂停' WHERE state='等待'")
             workflows.recover(db)
             db.execute("DELETE FROM peers")

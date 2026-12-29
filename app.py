@@ -19,7 +19,7 @@ import pi_bridge
 from pi_bridge import improvement, history as project_history, paths
 from core import capabilities, receipts, report_sources, model_roles, workflows, experience, execution, intent, plan_review, conversation, continuity as progress
 from memory import graph, rerank, embeddings, service_profiles
-from memory import facts, forget
+from memory import facts, forget, summaries
 import stage3
 import stage4
 import studio
@@ -113,6 +113,7 @@ def create_app(root=None):
         db.audit(None, "启动自检", "缺失核心工具 · " + ",".join(missing_tools()))
     routes(app, jobs)
     facts.routes(app, db)
+    summaries.routes(app, db)
     model_roles.routes(app, db)
     rerank.routes(app, db)
     embeddings.routes(app, db)

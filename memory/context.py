@@ -96,13 +96,19 @@ def build(store, sid, limit):
                 bucket = important if re.search(PRIORITY, line) else other
                 bucket.append(f"#{item['id']} {line[:240]}")
     room = limit - sum(len(m["content"]) for m in recent)
-    return store.clean(
-        ("\n".join(important + other) or "早期内容已压缩")[: min(room, 3000)]
-    ), recent
+    return (
+        store.clean(
+            ("\n".join(important + other) or "早期内容已压缩")[: min(room, 3000)]
+        ),
+        recent,
+    )
 
 
 def select_notes(notes, question):
     """在本来允许使用的三份记忆内优先保留题目相关项，保留短文原样。"""
+    from memory.personal import subjects, matches
+
+    wanted = subjects(question)
     words = set(terms(question))
     result = {}
     for name, body in notes.items():
@@ -113,6 +119,7 @@ def select_notes(notes, question):
         ranked = sorted(
             enumerate(lines),
             key=lambda pair: (
+                bool(wanted and matches(wanted, pair[1])),
                 sum(len(w) ** 2 for w in words.intersection(terms(pair[1]))),
                 bool(re.search(PRIORITY, pair[1])),
                 pair[0],

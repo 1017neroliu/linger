@@ -159,12 +159,15 @@ def routes(app, jobs):
 
     @app.get("/api/recall/status")
     async def recall_status():
-        from recall import mode
-        return {"mode": getattr(db, "index_warning", "") or mode(db),
-                "pending": db.db.execute("SELECT count(*) FROM recall_queue").fetchone()[0]}
+        from recall import health
+        return health(db)
 
     @app.post("/api/recall")
     async def recall(q: Query):
+        from memory import personal
+
+        if personal.personal_search(q.query):
+            return personal.search_hits(db, q.query, 8)
         await index.drain(db)
         if q.local_only:
             from recall import retrieve
@@ -172,14 +175,29 @@ def routes(app, jobs):
         from identity import UserProfile
         profile=UserProfile(db)
         address=profile.current.address
-        if address and (q.query.strip().casefold() in address.casefold() or q.query.strip() in ('称呼','我的称呼')):
+        if address and (q.query.strip().casefold() == address.casefold() or q.query.strip() in ('称呼','我的称呼')):
             return [dict(source='用户设置',text=profile.describe(),date='已确认',profile=True)]
-        return await ranked_search(db, q.query)
+        from memory import summaries
+        hits = await ranked_search(db, q.query)
+        return (summaries.search(db, q.query) + hits)[:8]
 
     @app.post("/api/exclude")
     async def exclude(item: Exclude):
+        from recall import signature
+
+        row = db.db.execute(
+            "SELECT * FROM recall_docs WHERE digest=? AND file IS NOT NULL",
+            (item.digest,),
+        ).fetchone()
+        if row and (doc := index.resolve(db, row, {})):
+            # 即使尚未建成锚点，按文件与正文的排除也应跨行号变化保留。
+            db.db.execute(
+                "INSERT OR IGNORE INTO excluded VALUES(?)",
+                (signature(row["file"], doc["text"]),),
+            )
         db.db.execute("INSERT OR IGNORE INTO excluded VALUES(?)", (item.digest,))
         from core import experience
+
         experience.invalidate(db)
         db.audit(None, "记忆检索", "排除来源")
         return True

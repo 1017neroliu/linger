@@ -30,8 +30,8 @@ function modelDestination(id) {
   return `${item.model} · ${item.base_url || "本机 Ollama"}`;
 }
 
-function openModelRoles() {
-  modal("其他模型 · 按用途分配", "settings/model-roles");
+function openModelRoles({ focusMemory = false } = {}) {
+  modal(focusMemory ? "模型用途与自动总结" : "其他模型 · 按用途分配", "settings/model-roles");
   const roles = data.model_roles;
   if (!roles)
     return add(
@@ -113,11 +113,12 @@ function openModelRoles() {
   ]);
   role(
     "mem",
-    "手动提取仅发送确认的单条片段。下面的自动处理需分别授权，登记需另行确认，调用可能计费。",
+    "在整理记忆页核对并选择历史资料。后台处理与自动保存分开授权，模型调用可能计费。",
     [["off", "关闭 · 手动登记"], ...models],
   );
+  const memoryRow = form.lastElementChild;
   const extra = add(
-    form.lastElementChild.firstElementChild,
+    memoryRow.firstElementChild,
     "label",
     "",
     "roleConsent",
@@ -130,16 +131,24 @@ function openModelRoles() {
     extra.parentElement,
     "label",
     "",
-    "candidateConsent",
+    "candidateConsent roleConsent",
   );
   const extract = add(candidateLabel, "input", "");
   extract.type = "checkbox";
   extract.checked = !!roles.auto_extract;
-  candidateLabel.append("后台提取新增发言中的记忆候选，确认后才登记");
+  candidateLabel.append("后台总结新增的普通聊天，生成待确认记忆");
+  const saveLabel = add(extra.parentElement, "label", "", "candidateConsent roleConsent");
+  const autoSave = add(saveLabel, "input", "");
+  autoSave.type = "checkbox";
+  autoSave.checked = !!roles.auto_save;
+  saveLabel.append("允许自动保存跨天重复、无已知冲突的偏好原句");
+  extract.onchange = () => sync();
   const sync = () => {
     compress.disabled = form.elements.mem.value === "off";
     extract.disabled = compress.disabled;
     if (compress.disabled) extract.checked = false;
+    autoSave.disabled = !extract.checked;
+    if (autoSave.disabled) autoSave.checked = false;
     if (compress.disabled) compress.checked = false;
   };
   form.elements.mem.addEventListener("change", () => {
@@ -310,16 +319,29 @@ function openModelRoles() {
   const syncCapabilities = data.features?.includes("capability_checks")
     ? capabilityPanel(models, () => revision)
     : () => {};
-  submit(form, "保存用途", async (values) => {
+  const saveRoles = submit(form, focusMemory ? "保存自动总结设置" : "保存用途", async (values) => {
     values.compress = compress.checked;
     values.auto_extract = extract.checked;
+    values.batch_extract = extract.checked;
+    values.auto_save = autoSave.checked;
     if (
       extract.checked &&
-      (!data.model_roles.auto_extract || data.model_roles.mem !== values.mem) &&
+      (!data.model_roles.batch_extract ||
+        data.model_roles.mem !== values.mem) &&
       !(await confirmChange(
         "允许后台提取记忆候选？",
-        `${modelDestination(values.mem)}\n只处理之后新增的符合条件的普通发言，每条前 550 字。失败最多补试两次，可能计费。候选在检索记忆页核对。`,
+        `${modelDestination(values.mem)}\n授权后会将新增普通发言分批发送给上方模型，每批最多 12 条，同时参考近 14 天已处理的最多 12 条发言，每条前 550 字。可能包含个人信息。失败最多补试两次，可能计费。历史资料须手动选择。`,
         "同意提取",
+      ))
+    )
+      return;
+    if (
+      values.auto_save &&
+      (!data.model_roles.auto_save || data.model_roles.mem !== values.mem) &&
+      !(await confirmChange(
+        "允许自动保存偏好？",
+        "至少两个不同日期出现相同原句、且未检测到冲突时，允许把它保存到用户档案并用于后续对话。可以在记忆手册撤回。其他总结仍需确认。",
+        "允许自动保存",
       ))
     )
       return;
@@ -407,11 +429,26 @@ function openModelRoles() {
         );
         mode(false);
       }
-      status.textContent = "用途已保存。已有对话保留原模型。";
+      status.textContent = focusMemory
+        ? (result.batch_extract ? "后台总结已开启，新发言将自动整理。" : "后台总结已关闭。")
+        : "用途已保存。已有对话保留原模型。";
     } catch (e) {
       status.textContent = e.message;
     }
   });
+  if (focusMemory) {
+    const group = document.createElement("section");
+    group.className = "memorySettings";
+    add(group, "h3", "聊天自动总结");
+    group.append(memoryRow, saveRoles, status);
+    add(group, "p", "只处理开启后的新发言。要总结以前的聊天，请返回整理记忆，点击「立即整理」。");
+    action(group, "返回整理记忆", () => desk("整理"));
+    form.prepend(group);
+    panel.insertBefore(form, intro);
+    requestAnimationFrame(() => {
+      if (group.isConnected) group.scrollIntoView({ block: "start" });
+    });
+  }
 }
 $("#modelRoles").onclick = openModelRoles;
 

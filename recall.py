@@ -40,7 +40,7 @@ def sources(store):
                     ),
                 )
     for m in store.rows(
-        "SELECT id,sid,content,created FROM messages LEFT JOIN message_time USING(id) WHERE role='user' AND content NOT LIKE '/%' AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid) ORDER BY id DESC"
+        "SELECT id,sid,content,created FROM messages LEFT JOIN message_time USING(id) WHERE role='user' AND content NOT LIKE '/%' AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid) AND NOT EXISTS(SELECT 1 FROM peers p WHERE p.sid=messages.sid) ORDER BY id DESC"
     ):
         yield (
             f"会话 {m['sid']} · 消息 {m['id']}",
@@ -51,6 +51,26 @@ def sources(store):
 
 def signature(source, text):
     return hashlib.sha256((source + "\n" + text).encode()).hexdigest()
+
+
+def text_match(query, text):
+    # 短词要求完整匹配。长中文查询至少覆盖六成相邻词组，不能凭一个常见字召回。
+    words = re.findall(r"[a-z0-9_]+|[\u3400-\u9fff]+", query.casefold())
+    body = text.casefold()
+    identifiers = [word for word in words if word.isascii()]
+    if identifiers:
+        # 空格分隔的关键词保持并集，连字符标识符要求整体命中。
+        if re.fullmatch(r"[a-z0-9_]+(?:-[a-z0-9_]+)+", query.strip(), re.I):
+            return query.strip().casefold() in body
+        return any(
+            re.search(r"(?<![a-z0-9_])" + re.escape(word) + r"(?![a-z0-9_])", body)
+            for word in identifiers
+        )
+    groups = {w for w in words if len(w) == 1}
+    groups.update(word[i : i + 2] for word in words for i in range(len(word) - 1))
+    return bool(groups) and sum(g in body for g in groups) >= math.ceil(
+        len(groups) * 0.6
+    )
 
 
 def legacy_search(store, query):
@@ -66,7 +86,7 @@ def legacy_search(store, query):
     hidden = {r["digest"] for r in store.rows("SELECT digest FROM excluded")}
     for source, text, date in sources(store):
         key = signature(source, text)
-        if key in hidden:
+        if key in hidden or signature(source.split(":")[0], text) in hidden:
             continue
         words = list(terms(text))
         idx = db.execute(
@@ -79,6 +99,8 @@ def legacy_search(store, query):
         (" OR ".join(f'"{w}"' for w in q),),
     ):
         doc = docs[idx]
+        if not text_match(query, doc["text"]):
+            continue
         v = vector(terms(doc["text"]))
         score = sum(n * v.get(w, 0) for w, n in q.items()) - rank / (1 - rank)
         hits.append((score, doc))
@@ -89,6 +111,9 @@ def legacy_search(store, query):
 def search(store, query, *, limit=8, hybrid=True):
     from memory.index import candidates
 
+    from memory import personal
+    if personal.personal_search(query):
+        return personal.search_hits(store, query, limit)
     if os.getenv("LINGER_RECALL") == "legacy":
         return legacy_search(store, query)
     q = vector(list(terms(query))[:64])
@@ -96,6 +121,8 @@ def search(store, query, *, limit=8, hybrid=True):
         return []
     hits = []
     for doc, rank in candidates(store, q):
+        if not text_match(query, doc["text"]):
+            continue
         v = vector(terms(doc["text"]))
         score = sum(n * v.get(w, 0) for w, n in q.items()) - rank / (1 - rank)
         hits.append((score, doc))
@@ -111,6 +138,80 @@ def search(store, query, *, limit=8, hybrid=True):
             store.encoder = None
             store.embedding_status = "本机语义查询失败，已退回关键词检索"
     return keyword[:limit]
+
+
+def health(store):
+    from memory import embeddings
+    from core.model_roles import selected
+
+    state = embeddings.status(store)
+    provider = selected(store, "embed")
+    total = state["total"]
+    ready = state.get("ready")
+    if provider == "auto" and store.encoder is not None:
+        ready = store.db.execute(
+            "SELECT count(*) FROM recall_embeddings WHERE version=?",
+            (store.encoder.version,),
+        ).fetchone()[0]
+    pending = store.db.execute("SELECT count(*) FROM recall_queue").fetchone()[0]
+    warning = getattr(store, "index_warning", "")
+    reason = state.get("error") or store.embedding_block or store.rerank_warning or ""
+    rank_warning = (
+        store.rerank_status
+        if selected(store, "rerank") != "off" and "不可用" in store.rerank_status
+        else ""
+    )
+    if provider == "auto" and (
+        "失败" in store.embedding_status or "不可用" in store.embedding_status
+    ):
+        reason = store.embedding_status
+    degraded = bool(
+        store.embedding_block
+        or store.rerank_warning
+        or (state["enabled"] and not ready)
+        or (provider == "auto" and reason)
+    )
+    counts = f"文字索引 {total} 条" + (
+        f" · 语义索引 {ready}/{total} 条" if ready is not None else ""
+    )
+    if pending:
+        counts += f" · 待更新 {pending} 条"
+    label = (
+        "语义索引暂停"
+        if state.get("error")
+        else "检索降级"
+        if reason or warning or rank_warning
+        else ""
+    )
+    if state["enabled"] and not ready and total and not label:
+        label = "语义索引构建中"
+    if degraded and label:
+        label += "，已降级为文字匹配"
+    elif state.get("error") and ready:
+        label += "，仅部分语义索引可用"
+    alert = (
+        " · ".join(v for v in (label, warning, reason, rank_warning, counts) if v)
+        if label
+        else ""
+    )
+    empty = (
+        "当前文字匹配无结果，语义检索不可用，不能据此判断是否记过。"
+        if degraded
+        else "已检索范围内没有匹配的记忆。"
+    )
+    if state.get("error"):
+        empty = "语义索引暂停。" + empty
+    if warning or pending or (ready is not None and ready < total and not degraded):
+        empty += " 索引尚未全部更新。"
+    return dict(
+        total=total,
+        ready=ready,
+        pending=pending,
+        degraded=bool(degraded or warning or rank_warning),
+        alert=alert,
+        empty=empty,
+        mode=alert or counts + " · " + mode(store),
+    )
 
 
 def mode(store) -> str:
@@ -179,6 +280,9 @@ async def retrieve(store, query: str, limit: int, *, local_only=False) -> list[d
     from core.model_roles import selected, target
     from memory import index
 
+    from memory import personal
+    if personal.personal_search(query):
+        return personal.search_hits(store, query, limit)
     provider = selected(store, "embed")
     if provider == "auto" or os.getenv("LINGER_RECALL") == "legacy":
         return search(store, query, limit=limit)
@@ -239,6 +343,9 @@ async def ranked_search(store, query: str) -> list[dict]:
     from core.model_roles import selected
     from memory import index, rerank
 
+    from memory import personal
+    if personal.personal_search(query):
+        return personal.search_hits(store, query, 8)
     provider = selected(store, "rerank")
     if provider == "off" or os.getenv("LINGER_RECALL") == "legacy":
         return await retrieve(store, query, 8)

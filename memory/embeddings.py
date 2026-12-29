@@ -14,11 +14,16 @@ from pydantic import BaseModel, Field
 import budget
 from memory import index, semantic, service_profiles
 
-SCHEMA = """CREATE TABLE IF NOT EXISTS recall_service_vectors(
+PAUSE_SCHEMA = """CREATE TABLE IF NOT EXISTS recall_pause(
+ id INTEGER PRIMARY KEY CHECK(id=1),version TEXT NOT NULL,error TEXT NOT NULL,blocked INTEGER NOT NULL);"""
+SCHEMA = (
+    PAUSE_SCHEMA
+    + """CREATE TABLE IF NOT EXISTS recall_service_vectors(
  doc INTEGER PRIMARY KEY, digest TEXT NOT NULL, version TEXT NOT NULL, value BLOB NOT NULL);
 CREATE TRIGGER IF NOT EXISTS recall_service_delete AFTER DELETE ON recall_docs BEGIN
  DELETE FROM recall_service_vectors WHERE doc=old.id;
 END;"""
+)
 
 
 class DimensionChanged(ValueError):
@@ -115,6 +120,23 @@ async def request(store, provider: str, texts: list[str]) -> list[array]:
         return vectors
 
 
+def save_pause(store, binding):
+    # 只记录固定的原因类别。沿用当前索引版本，重启不自动重试已暂停的外部调用。
+    store.db.execute(
+        "INSERT OR REPLACE INTO recall_pause VALUES(1,?,?,?)",
+        (binding[1], store.embedding_error, bool(store.embedding_block)),
+    )
+
+
+def restore_pause(store):
+    row = store.db.execute(
+        "SELECT error,blocked FROM recall_pause JOIN model_roles ON version=target WHERE role='embed'"
+    ).fetchone()
+    if row and active(store):
+        store.embedding_error = row[0]
+        store.embedding_block = row[0] if row[1] else ""
+
+
 def status(store) -> dict:
     binding = active(store)
     total = store.db.execute("SELECT count(*) FROM recall_docs").fetchone()[0]
@@ -200,6 +222,7 @@ async def maintain(store):
                         store.embedding_block
                         or "本批索引失败，已暂停新增。可手动继续索引"
                     )
+                    save_pause(store, binding)
         await asyncio.sleep(3)
 
 
@@ -289,6 +312,7 @@ async def search(store, binding, query, limit):
             reason = block_reason(exc)
             if reason:
                 store.embedding_block = store.embedding_error = reason
+                save_pause(store, binding)
             store.rerank_warning = "向量查询不可用，已回退关键词"
         return fallback()
 
@@ -296,6 +320,7 @@ async def search(store, binding, query, limit):
 def restart_index(store, *, retry: bool):
     if not retry:
         store.db.execute("DELETE FROM recall_service_vectors")
+    store.db.execute("DELETE FROM recall_pause")
     store.vector_generation += 1
     store.embedding_block = store.embedding_error = store.rerank_warning = ""
     store.audit(None, "向量索引", "继续" if retry else "重建")

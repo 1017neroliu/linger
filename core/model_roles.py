@@ -39,6 +39,8 @@ class Roles(BaseModel):
     expert: str = Field(default="off", max_length=32)
     compress: bool = False
     auto_extract: bool = False
+    batch_extract: bool = False
+    auto_save: bool = False
     revision: str
 
 
@@ -107,13 +109,24 @@ def settings(store) -> dict:
         and roles["main"] not in ("session", "offline")
         and (roles["fast"] != "off" or roles["expert"] != "off")
     )
+
+    def authorized(name):
+        return roles["mem"] != "off" and any(
+            r["role"] == name
+            and r["provider"] == roles["mem"]
+            and r["target"] == target(store, roles["mem"])
+            for r in saved
+        )
+
     return dict(
         **roles,
         routing=routing,
         compress=compress,
-        auto_extract=any(
-            r["role"] == "extract" and r["provider"] == roles["mem"] for r in saved
-        ),
+        auto_extract=authorized("extract"),
+        batch_extract=authorized("extract") and authorized("batch_extract"),
+        auto_save=authorized("extract")
+        and authorized("batch_extract")
+        and authorized("auto_save"),
         revision=revision,
         invalid=invalid,
     )
@@ -136,6 +149,7 @@ def save(store, req: Roles) -> dict:
             and not req.rerank_consent
         ):
             raise HTTPException(403, "请确认向重排服务发送查询及候选记忆")
+        previous_mem = selected(store, "mem")
         before = selected(store, "embed")
         db.execute("DELETE FROM model_roles")
         for role, default in DEFAULTS.items():
@@ -198,8 +212,19 @@ def save(store, req: Roles) -> dict:
                 "INSERT INTO model_roles VALUES(?,?,?)",
                 (role, provider, target(store, provider)),
             )
+        if (
+            req.auto_save
+            and not req.batch_extract
+            or req.batch_extract
+            and not req.auto_extract
+        ):
+            raise HTTPException(400, "请先授权后台批量提取")
         if not req.auto_extract:
             db.execute("DELETE FROM memory_candidates WHERE state='排队'")
+        if not req.batch_extract or req.mem != previous_mem:
+            db.execute(
+                "DELETE FROM memory_candidates WHERE state IN ('待总结','已处理','总结失败')"
+            )
         if req.auto_extract:
             if req.mem == "off":
                 raise HTTPException(400, "请先选择记忆模型")
@@ -207,6 +232,15 @@ def save(store, req: Roles) -> dict:
                 "INSERT INTO model_roles VALUES('extract',?,?)",
                 (req.mem, target(store, req.mem)),
             )
+        for name, enabled in [
+            ("batch_extract", req.batch_extract),
+            ("auto_save", req.auto_save),
+        ]:
+            if enabled:
+                db.execute(
+                    "INSERT INTO model_roles VALUES(?,?,?)",
+                    (name, req.mem, target(store, req.mem)),
+                )
         if req.compress:
             if req.mem == "off":
                 raise HTTPException(400, "请先选择记忆模型")
@@ -216,6 +250,7 @@ def save(store, req: Roles) -> dict:
             )
         if before != req.embed:
             db.execute("DELETE FROM recall_service_vectors")
+            db.execute("DELETE FROM recall_pause")
             store.vector_generation += 1
             store.embedding_error = store.embedding_block = ""
         store.audit(None, "模型用途", "已保存")

@@ -114,7 +114,8 @@ def batch(store):
         db.execute(f"DELETE FROM recall_docs WHERE mid IN ({marks})", ids)
         for mid, sid, body in db.execute(
             f"""SELECT id,sid,content FROM messages WHERE id IN ({marks})
-            AND role='user' AND content NOT LIKE '/%' AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid)""",
+            AND role='user' AND content NOT LIKE '/%' AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid)
+            AND NOT EXISTS(SELECT 1 FROM peers p WHERE p.sid=messages.sid)""",
             ids,
         ):
             insert(db, f"会话 {sid} · 消息 {mid}", store.clean(body), mid=mid)
@@ -200,6 +201,10 @@ def files(store):
                 text = store.clean(line)
                 body_hash = signature(name, text)
                 key = signature(f"{name}:{i}", text)
+                if db.execute(
+                    "SELECT 1 FROM excluded WHERE digest=?", (body_hash,)
+                ).fetchone():
+                    continue
                 previous = anchors.get(body_hash, [])
                 if counts[line] == 1 and len(previous) == 1 and previous[0] != key:
                     db.execute(
@@ -250,7 +255,8 @@ def resolve(store, row, cache):
     if row["mid"] is not None:
         msg = store.db.execute(
             """SELECT content,created,sid FROM messages LEFT JOIN message_time USING(id)
-            WHERE id=? AND role='user' AND content NOT LIKE '/%' AND NOT EXISTS (SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid)""",
+            WHERE id=? AND role='user' AND content NOT LIKE '/%' AND NOT EXISTS (SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid)
+            AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.sid=messages.sid)""",
             (row["mid"],),
         ).fetchone()
         if not msg or row["source"] != f"会话 {msg['sid']} · 消息 {row['mid']}":
@@ -273,6 +279,13 @@ def resolve(store, row, cache):
     if store.db.execute(
         "SELECT 1 FROM excluded WHERE digest=?", (row["digest"],)
     ).fetchone():
+        return None
+    if (
+        row["file"]
+        and store.db.execute(
+            "SELECT 1 FROM excluded WHERE digest=?", (signature(row["file"], text),)
+        ).fetchone()
+    ):
         return None
     if signature(row["source"], text) != row["digest"]:
         return None

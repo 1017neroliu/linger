@@ -336,6 +336,35 @@ async function desk(tab = currentTab, technical = false) {
     }
   } else if (tab === "整理") {
     add(left, "h3", "整理长期记忆");
+    const aiEnabled = data.model_roles?.mem && data.model_roles.mem !== "off";
+    add(
+      left,
+      "p",
+      aiEnabled
+        ? `记忆模型 · ${modelDestination(data.model_roles.mem)}。先在本机选择来源，确认后才发送。`
+        : "未启用记忆模型。当前仅能在本机整理标记行，不会自动总结聊天。",
+    );
+    add(
+      left,
+      "p",
+      data.model_roles?.batch_extract
+        ? data.model_roles.auto_save
+          ? "后台总结已开启 · 跨日重复偏好可自动保存"
+          : "后台总结已开启 · 保存前需确认"
+        : data.model_roles?.auto_extract
+          ? "沿用旧版单条提取授权，重新保存模型用途可切换到批量总结。"
+          : "后台总结未开启。长对话精简不会写入记忆。",
+    );
+    const configureMemory = () => openModelRoles({ focusMemory: true });
+    action(left, "模型用途与自动总结", configureMemory);
+    const report = add(left, "div", "", "reviewReport");
+    report.role = "status";
+    const summaries = add(right, "div", "");
+    const reload = () => renderSummaries(summaries);
+    await reload();
+    if (aiEnabled)
+      action(left, "立即整理", () => reviewSources(report, reload), true);
+    add(left, "h3", "本机标记行整理");
     add(
       left,
       "p",
@@ -343,7 +372,7 @@ async function desk(tab = currentTab, technical = false) {
     );
     const run = action(
       left,
-      "立即整理",
+      aiEnabled ? "仅整理标记行" : "立即整理",
       async () => {
         run.disabled = true;
         run.textContent = "正在整理…";
@@ -391,7 +420,7 @@ async function desk(tab = currentTab, technical = false) {
           } else warn(e);
         } finally {
           run.disabled = false;
-          run.textContent = "立即整理";
+          run.textContent = aiEnabled ? "仅整理标记行" : "立即整理";
         }
       },
       true,
@@ -400,7 +429,8 @@ async function desk(tab = currentTab, technical = false) {
     status.id = "reviewStatus";
     status.setAttribute("role", "status");
     action(left, "查看长期记忆", () => openNotes("MEMORY.md"));
-    add(left, "p", "定期整理仅扫描日记。可用【截至 2027-01-01】标明有效期。");
+    add(left, "p", "定期整理只扫描日记中的标记行。要从日常聊天中提取记忆，请单独设置后台总结。");
+    action(left, "设置聊天自动总结", configureMemory);
     const w = state.watches.find((x) => x.kind === "curate");
     if (w) {
       add(left, "p", "定期整理 · " + describeCron(w.cron));
@@ -653,3 +683,223 @@ async function showDraft(id, tab = "预览", rev) {
 }
 
 $("#library").onclick = () => desk("产物");
+
+function summaryFile(file) {
+  return file === "USER.md"
+    ? "用户档案"
+    : file === "MEMORY.md"
+      ? "长期记忆"
+      : "日记 · " + file.slice(0, 10);
+}
+
+async function renderSummaries(host, filter = "", initial = null, onChange = null) {
+  const rows = initial || (await api("memory/summaries"));
+  if (!host.isConnected) return;
+  host.replaceChildren();
+  const visible = rows.filter(
+    (r) =>
+      !filter ||
+      (filter === "pending" ? r.state === "待确认" : r.file === filter),
+  );
+  if (!visible.length && filter) return;
+  const pending = visible.filter((r) => r.state === "待确认").length;
+  add(
+    host,
+    "h3",
+    `记忆总结 · 待确认 ${pending} 条 · 已保存 ${visible.length - pending} 条`,
+  );
+  if (!filter) {
+    const queue = await api("memory/review-status");
+    add(
+      host,
+      "p",
+      `后台排队 ${queue.waiting} 条 · 已处理 ${queue.done} 条 · 失败 ${queue.failed} 条`,
+    );
+    if (queue.failed)
+      action(host, "重试失败的总结", async () => {
+        if (
+          !(await confirmChange(
+            "重新发送失败的发言？",
+            "仅使用已授权的记忆模型，可能产生费用。",
+            "重试",
+          ))
+        )
+          return;
+        await api("memory/review-retry", {});
+        await renderSummaries(host);
+      });
+    action(host, "刷新总结", () => renderSummaries(host));
+    if (!visible.length)
+      add(
+        host,
+        "p",
+        data.model_roles?.mem === "off"
+          ? "还没有总结，配置记忆模型后可以整理历史资料。"
+          : "还没有总结。点击立即整理可从历史发言和笔记生成草稿。",
+      );
+  }
+  for (const r of visible.sort(
+    (a, b) => (filter && filter !== "pending" ? -1 : 1) * (Number(b.state === "待确认") - Number(a.state === "待确认")),
+  )) {
+    const box = card(
+      host,
+      `${r.state} · ${summaryFile(r.file)} · ${r.topic}`,
+      r.summary,
+    );
+    add(box, "small", `${r.origin} · ${r.stamp.slice(0, 10)}`);
+    if (r.prior)
+      add(box, "p", `已有同主题记录，保存将替代「${r.prior}」`, "error");
+    const evidence = add(box, "details", "");
+    add(evidence, "summary", `查看 ${r.sources.length} 条原文依据`);
+    for (const d of r.sources) {
+      add(evidence, "strong", d.label + " · " + d.day);
+      add(evidence, "p", d.text);
+    }
+    const apply = async (op, summary = "") => {
+      await api(`memory/summaries/${r.id}`, {
+        version: r.version,
+        action: op,
+        summary,
+        previous: r.previous,
+      });
+      if (initial) {
+        const next = await api("memory/summaries");
+        initial.splice(0, initial.length, ...next);
+      }
+      if (onChange) return onChange();
+      await renderSummaries(host, filter, initial);
+    };
+    if (r.state === "待确认") {
+      const form = add(box, "form", "");
+      const edit = field(form, "核对总结", "summary", r.summary, "textarea");
+      edit.maxLength = 240;
+      submit(form, "确认保存到" + summaryFile(r.file), async (values) => {
+        if (
+          r.previous &&
+          !(await confirmChange(
+            "确认替代同主题记忆？",
+            `${r.prior}\n→ ${values.summary}`,
+            "保存新版本",
+          ))
+        )
+          return;
+        await apply("accept", values.summary);
+      });
+      action(box, "拒绝此条", () => apply("reject"));
+    } else
+      action(box, "撤回总结", async () => {
+        if (
+          await confirmChange(
+            "撤回这条总结？",
+            "停止在后续对话中引用，保留原始资料。",
+            "撤回",
+          )
+        )
+          await apply("revoke");
+      });
+  }
+}
+
+async function reviewSources(host, reload, page = 0) {
+  host.textContent = "正在本机筛选可用来源…";
+  const plan = await api(`memory/review?page=${page}`);
+  if (!host.isConnected) return;
+  host.replaceChildren();
+  if (plan.revision !== data.model_roles.revision) {
+    host.textContent = "模型用途已变化，请重新打开设置。";
+    return;
+  }
+  add(
+    host,
+    "strong",
+    `第 ${page + 1} 批 · 检查 ${plan.scanned} 条 · 可选 ${plan.rows.length} 条`,
+  );
+  add(
+    host,
+    "p",
+    "每批最多 24 条普通发言、6 条档案或长期笔记、6 条日记。排除私聊、归档、项目、附件及识别出的敏感片段。请核对下方实际发送内容。",
+  );
+  const list = add(host, "div", "");
+  list.style.maxHeight = "38vh";
+  list.style.overflowY = "auto";
+  const checks = plan.rows.map((d) => {
+    const label = add(list, "label", "", "sheet");
+    label.style.display = "block";
+    const input = add(label, "input", "");
+    input.type = "checkbox";
+    input.checked = true;
+    add(label, "strong", d.label + " · " + d.day);
+    add(label, "p", d.text);
+    return input;
+  });
+  if (!checks.length)
+    add(
+      host,
+      "p",
+      "没有可发送的资料，未调用模型。可换一批，或检查是否有可检索的普通对话及笔记。",
+    );
+  if (page) action(host, "上一批", () => reviewSources(host, reload, page - 1));
+  if (plan.more)
+    action(host, "下一批", () => reviewSources(host, reload, page + 1));
+  if (!checks.length) return;
+  action(host, "全选或清空", () => {
+    const next = checks.some((c) => !c.checked);
+    checks.forEach((c) => (c.checked = next));
+  });
+  const status = add(host, "p", "");
+  host.scrollIntoView({ block: "nearest" });
+  action(
+    host,
+    "总结选中资料",
+    async () => {
+      const sources = plan.rows
+        .filter((d, i) => checks[i].checked)
+        .map((d) => d.key);
+      if (!sources.length) {
+        status.textContent = "请至少选择一条资料。";
+        return;
+      }
+      if (
+        !(await confirmChange(
+          "将选中的原文发送给记忆模型？",
+          `${modelDestination(plan.provider)}\n本次发送 ${sources.length} 条，每条最多 550 字，可能产生费用。只生成待确认草稿，不改动手写内容。`,
+          "发送并总结",
+        ))
+      )
+        return;
+      const controls = host.querySelectorAll("button,input");
+      for (const el of controls) el.disabled = true;
+      status.textContent = "模型正在整理，请稍候…";
+      try {
+        const r = await api("memory/review", {
+          revision: plan.revision,
+          sources,
+          consent: true,
+        });
+        if (!host.isConnected) return;
+        host.replaceChildren();
+        add(host, "strong", `已整理 ${r.scanned} 条 · 待确认 ${r.pending} 条`);
+        add(
+          host,
+          "p",
+          `模型建议 ${r.proposed} 条 · 重复或已撤回 ${r.duplicate} 条 · 冲突 ${r.conflict} 条 · 不合适 ${r.skipped} 条`,
+        );
+        if (!r.proposed)
+          add(
+            host,
+            "p",
+            "模型未提炼出适合保存的内容。原文保留，可换一批资料。",
+          );
+        if (plan.more)
+          action(host, "下一批", () => reviewSources(host, reload, page + 1));
+        await reload();
+        host.scrollIntoView({ block: "nearest" });
+      } catch (e) {
+        status.textContent = e.message;
+        status.className = "error";
+        for (const el of controls) el.disabled = false;
+      }
+    },
+    true,
+  );
+}

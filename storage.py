@@ -150,10 +150,13 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         index.init(self.db)
         self.db.executescript(context.SCHEMA + semantic.SCHEMA + facts.SCHEMA + forget.SCHEMA)
         self.db.executescript(experience.SCHEMA + execution.SCHEMA + progress.SCHEMA + graph.SCHEMA + conversation.SCHEMA)
+        from memory import summaries
+        self.db.executescript(summaries.SCHEMA)
         self.db.executescript(candidates.SCHEMA + model_roles.SCHEMA + embeddings.SCHEMA + capabilities.SCHEMA)
         self.embedding_error = ""
         self.embedding_block = ""
         self.vector_generation = 0
+        embeddings.restore_pause(self)
         self.rerank_warning = ""
         self.encoder = None
         self.embedding_status = "本机关键词检索 · 未启用语义模型"
@@ -442,8 +445,10 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
             )
         for name in names:
             path = self.memory / name
-            if path.is_symlink():
-                raise ValueError("记忆文件不能是软链接")
+            if path.is_symlink() or (
+                path.exists() and (not path.is_file() or path.stat().st_nlink != 1)
+            ):
+                raise ValueError("记忆文件不能是链接或特殊文件")
             if not path.exists():
                 atomic(path, "")
             result[name] = self.clean(path.read_text(encoding="utf8"))

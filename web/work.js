@@ -255,6 +255,8 @@ $("#lookup").onclick = () => {
   }
   asOf.onchange = loadFacts;
   facts.ontoggle = () => { if (facts.open) loadFacts(); };
+  const generated=add(panel,"div","");
+  renderSummaries(generated,"pending");
   const candidates=add(panel,"div","");
   if(data.model_roles?.auto_extract!==undefined)api("memory/candidates").then(rows=>{
     if(!rows.length||!candidates.isConnected)return;
@@ -278,7 +280,8 @@ $("#lookup").onclick = () => {
     }
   });
   const status = add(panel, "small", "");
-  api("recall/status").then((s) => (status.textContent = s.mode));
+  let lookupRound=0;
+  api("recall/status").then((s) => { if (!lookupRound)status.textContent=s.mode; });
   const form = add(panel, "form", ""),
     q = add(form, "input", "");
   q.placeholder = "搜索历史发言和 Markdown 记忆";
@@ -289,10 +292,13 @@ $("#lookup").onclick = () => {
   q.focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const rows = await api("recall", { query: q.value });
-    status.textContent = (await api("recall/status")).mode;
+    const round=++lookupRound;
     out.replaceChildren();
-    if (!rows.length) add(out, "p", "没有匹配的记忆");
+    const rows = await api("recall", { query: q.value });
+    const health = await api("recall/status");
+    if(round!==lookupRound)return;
+    status.textContent=health.mode;
+    if (!rows.length) add(out, "p", health.empty || "没有匹配的记忆");
     for (const r of rows) {
       const row = add(out, "div", "", "row");
       if (r.profile) {add(row,"strong","用户设置 · 已确认");add(row,"p",r.text);continue;}
@@ -310,6 +316,10 @@ $("#lookup").onclick = () => {
           r.date,
       );
       add(row, "pre", r.text);
+      if (r.summary_id) {
+        action(row,"查看已保存总结及依据",()=>openNotes(r.file));
+        continue;
+      }
       action(row, "建立关联", () => linkEditor(row,r));
       const register = (draft) => {
         if (row.querySelector("form")) return;

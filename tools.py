@@ -31,7 +31,7 @@ SPECS = {
         "调用已注册 MCP，arguments 为 JSON 对象字符串",
         ["endpoint", "name", "arguments"],
     ),
-    "recall": ("从旧对话与记忆检索，引用来源回答", ["query"]),
+    "recall": ("按用户实际问题检索原始档案、长期记忆和旧对话，只引用相关陈述。无命中不代表从未提供", ["query"]),
     "time": ("查询当前时间", []),
     "read": ("读取工作区单个文本文件", ["name"]),
     "write": (
@@ -84,9 +84,16 @@ def memory_name(content, name=""):
         content,
     ):
         return "USER.md"
+    from memory.personal import concepts, KIN
+    if concepts(content) & (KIN | {"家庭", "姓名", "目标", "职业"}):
+        return "USER.md"
     if name.lower() in ("user", "user.md", "profile", "偏好"):
         return "USER.md"
     return "MEMORY.md"
+
+
+class MemoryVerificationError(ValueError):
+    """写入已提交，无法确认文件当前内容。"""
 
 
 class BingRedirect(ValueError):
@@ -252,17 +259,22 @@ async def execute(store, tool, args, report=None):
 
         return await call(store, **args)
     if tool == "recall":
-        from recall import ranked_search
+        from recall import ranked_search, health
+        from memory import summaries
         from memory.index import drain
 
-        await drain(store)
+        from memory import personal
 
+        scoped = personal.personal_search(args["query"])
+        if not scoped:
+            await drain(store)
+        hits = await ranked_search(store, args["query"])
+        extra = [] if scoped else summaries.search(store, args["query"])
         return (
             "\n".join(
-                f"[{hit['source']}] {hit['text'][:550]}"
-                for hit in await ranked_search(store, args["query"])
+                f"[{hit['source']}] {hit['text'][:550]}" for hit in (extra + hits)[:8]
             )
-            or "无匹配结果"
+            or "无匹配结果。" + health(store)["empty"]
         )
     if tool == "time":
         return now()
@@ -288,6 +300,19 @@ async def execute(store, tool, args, report=None):
     name = args["name"]
     if tool == "remember":
         before = store.notes()[name]
+        from memory import index
+        import sqlite3
+
+        path = store.memory / name
+        if path.read_text(encoding="utf8") != before:
+            raise ValueError("原文件存在脱敏内容，已停止写入")
+        content = args["content"].strip()
+        from memory.personal import visible_notes
+
+        if content in before.splitlines():
+            if content not in visible_notes(store, {name: before})[name].splitlines():
+                raise ValueError("相同记录已排除或过期，未重新启用")
+            return "已核实原记录，无需重复追加到 " + name
         text = (
             before
             + ("\n" if before and not before.endswith("\n") else "")
@@ -296,7 +321,24 @@ async def execute(store, tool, args, report=None):
         )
         if len(text) > 12000:
             raise ValueError("记忆已满，请先整理")
-        atomic(store.memory / name, text)
+        atomic(path, text)
+        try:
+            if path.read_text(encoding="utf8") != text:
+                raise OSError("readback mismatch")
+        except (OSError, UnicodeError) as exc:
+            raise MemoryVerificationError(
+                "已尝试写入但回读核验失败，保存状态未确认，请核对记忆手册。"
+            ) from exc
+        try:
+            index.files(store)
+            if not store.db.execute(
+                "SELECT 1 FROM recall_files WHERE name=? AND stamp=?",
+                (name, index.version(path)),
+            ).fetchone():
+                raise ValueError("索引版本未同步")
+        except (sqlite3.Error, OSError, ValueError):
+            store.index_warning = "原文已保存，索引更新失败，等待重试"
+            return "已追加到 " + name + "，回读成功，索引待更新"
         return "已追加到 " + name
     path = file_path(store, name)
     if tool == "read":

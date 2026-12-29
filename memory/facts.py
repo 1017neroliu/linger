@@ -142,6 +142,12 @@ def relevant(store, question):
     return result
 
 
+def context(store, question, *, cloud=False):
+    from memory import summaries
+
+    return relevant(store, question) + summaries.relevant(store, question, cloud=cloud)
+
+
 def conflicts(store, text):
     """只报告具名范围内有明确取值的矛盾，不自动覆盖。"""
     import re
