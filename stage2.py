@@ -37,11 +37,16 @@ def lifecycle(jobs):
     async def lifespan(app):
         log = runtime.runtime_log(jobs.store.root)
         log.info("服务启动")
+        from pi_bridge import improvement, releases
+        releases.recover(jobs.store, improvement.FILES)
         import time
         jobs.store.db.execute("UPDATE project_turns SET state='待核对',finished=? WHERE state='运行中'",(time.time(),))
         jobs.store.db.execute("UPDATE execution_runs SET state='中断待核' WHERE state='进行中'")
         jobs.store.db.execute("UPDATE execution_trace SET state='中断待核' WHERE state IN ('待执行','等待确认','已批准')")
         app.state.restarting = False
+        from core import recovery, improvement_signals
+        signals_task=asyncio.create_task(improvement_signals.maintain(jobs.store,log))
+        recovery_task = asyncio.create_task(recovery.maintain(app, jobs.store, log))
         task = asyncio.create_task(runtime.supervise(app, jobs, log))
         app.state.scheduler = task
         extraction=asyncio.create_task(candidates.maintain(jobs.store))
@@ -57,6 +62,10 @@ def lifecycle(jobs):
         try:
             yield
         finally:
+            signals_task.cancel()
+            await asyncio.gather(signals_task,return_exceptions=True)
+            recovery_task.cancel()
+            await asyncio.gather(recovery_task, return_exceptions=True)
             task.cancel()
             proactive_task.cancel()
             news_task.cancel()

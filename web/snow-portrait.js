@@ -150,8 +150,6 @@ const snowPortrait = (() => {
     actor.replaceChildren(...layers);
     update();
     if (style.color !== "original") {
-      const url = icon();
-      $("#orb img").src = url;
       portrait.syncMain(mainImage());
     }
   }

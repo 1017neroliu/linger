@@ -146,13 +146,23 @@ def test_untrusted_result_ends_actions(tmp_path, monkeypatch):
             if allow
             else ("write", {"name": "other", "content": "no"})
         )
-        yield "call", dict(
-            id="t", function=dict(name=fn[0], arguments=json.dumps(fn[1]))
+        yield (
+            "call",
+            dict(id="t", function=dict(name=fn[0], arguments=json.dumps(fn[1]))),
         )
 
     monkeypatch.setattr(agent, "model", fake)
     run = Run(store, 1)
-    asyncio.run(run.start("ollama", "read"))
+
+    async def check():
+        task = asyncio.create_task(run.start("ollama", "read"))
+        while (event := await asyncio.wait_for(run.queue.get(), 3)) is not None:
+            if event["kind"] == "approval":
+                assert event["value"]["tool"] == "path_check"
+                run.pending[event["value"]["token"]].set_result(True)
+        await task
+
+    asyncio.run(check())
     assert "禁止继续" in store.rows("select * from messages")[-1]["content"]
     assert not (store.workspace / "other").exists() and not run.pending
 

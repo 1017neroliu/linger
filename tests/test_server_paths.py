@@ -75,7 +75,12 @@ def test_mismatched_target_and_deny(tmp_path, monkeypatch):
 
     async def check(client, get, post, wait):
         target = await post("projects/resolve", text=f"帮我看看 {source}")
-        assert target["single"] and target["key"] not in (await get("home"))["projects"]
+        assert (
+            target["single"] is None
+            and target["key"] not in (await get("home"))["projects"]
+        )
+        missing = await post("projects/resolve", text=f"检查 {tmp_path}/absent.py")
+        assert missing["single"] is None
         for text in ["普通问题", f"分析 {tmp_path}"]:
             res = await client.post(
                 "chat",

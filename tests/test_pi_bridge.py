@@ -66,7 +66,7 @@ def test_session_boundaries(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def local_model(tmp_path, monkeypatch):
+def local_model(tmp_path, monkeypatch, request):
     calls = []
 
     class Model(BaseHTTPRequestHandler):
@@ -90,6 +90,8 @@ def local_model(tmp_path, monkeypatch):
                     },
                 ),
             ]
+            if getattr(request, "param", "") == "readonly":
+                steps = steps[1:2]
             n = len(calls) - 1
             delta = {"role": "assistant"}
             if n < len(steps):
@@ -171,7 +173,9 @@ def test_pi_rpc(tmp_path, local_model, accept):
             seen.append(event)
             if event["kind"] == "approval":
                 card = event["value"]
-                if card["tool"] == "pi_start":
+                if card["tool"] == "path_check":
+                    assert str(root) in card["args"]["目标"]
+                elif card["tool"] == "pi_start":
                     assert card["args"]["模型"] == "Pi · fixture/local"
                 elif card["tool"] == "pi_command":
                     assert card["args"]["命令"] == "pwd"
@@ -179,7 +183,7 @@ def test_pi_rpc(tmp_path, local_model, accept):
                     assert "-print(1)" in card["args"]["变更"]
                     assert file.read_text() == "print(1)\n"
                 run.pending[card["token"]].set_result(
-                    card["tool"] in ("pi_start", "pi_command") or accept
+                    card["tool"] in ("path_check", "pi_start", "pi_command") or accept
                 )
         await work
         assert not any(e["kind"] == "error" for e in seen), seen
@@ -195,6 +199,14 @@ def test_pi_rpc(tmp_path, local_model, accept):
     assert file.read_text() == ("print(2)\n" if accept else "print(1)\n")
     asyncio.run(asyncio.wait_for(task("继续"), 20))
     assert "检查并修改" in str(local_model[-1]["messages"])
+    # 模拟服务没有 usage，每个实际请求都应留下可对账的未计量原因。
+    rows = store.rows(
+        "SELECT tokens,reason,trace FROM pi_usage p JOIN pi_meter m ON p.id=m.usage_id"
+    )
+    assert len(rows) == len(local_model)
+    assert len({row["trace"] for row in rows}) == 2
+    assert all(not row["tokens"] and row["reason"] for row in rows)
+    assert store.rows("SELECT 1 FROM failure_details")
 
 
 @pytest.mark.skipif(not shutil.which("pi"), reason="需要 Pi CLI")
@@ -235,11 +247,50 @@ def test_evidence_invalidated_before_send(tmp_path, local_model):
         while (e := await run.queue.get()) is not None:
             seen.append(e)
             if e["kind"] == "approval":
-                assert "待复核的依据" in str(e)
-                store.db.execute("INSERT INTO excluded VALUES(?)", (digest,))
+                if e["value"]["tool"] == "pi_start":
+                    assert "待复核的依据" in str(e)
+                    store.db.execute("INSERT INTO excluded VALUES(?)", (digest,))
                 run.pending[e["value"]["token"]].set_result(True)
         await task
         assert not local_model and "所选记忆已变化" in str(seen)
 
     asyncio.run(asyncio.wait_for(check(), 12))
+    store.db.close()
+
+
+@pytest.mark.skipif(not shutil.which("pi"), reason="需要 Pi CLI")
+@pytest.mark.parametrize("local_model", ["readonly"], indirect=True)
+def test_pi_readonly_usage(tmp_path, local_model):
+    from datetime import date
+    import budget
+
+    store = Store(tmp_path / "data")
+    sid = store.db.execute(
+        "INSERT INTO sessions(title) VALUES(?)", (f"[test] {date.today()} Pi 只读核算",)
+    ).lastrowid
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "main.py").write_text("print(42)\n")
+
+    async def check():
+        run = PiRun(store, sid, root, "f" * 32)
+        prompt = "只读核实本地样例中输出的数字"
+        store.add(sid, "user", prompt)
+        task = asyncio.create_task(run.start("offline", prompt))
+        while (event := await run.queue.get()) is not None:
+            if event["kind"] == "approval":
+                card = event["value"]
+                run.pending[card["token"]].set_result(
+                    card["tool"] in ("pi_start", "path_check")
+                )
+        await task
+        assert run.answer == "已检查副本"
+        assert "project_read（副本）" in run.completed
+        report = budget.report(store)
+        assert len(local_model) == report["pi"][0]["calls"] == 2
+        assert report["pi"][0]["unmetered"] == 2
+        assert report["pi_tasks"][0]["trace"] == run.trace_id
+        assert report["pi_tasks"][0]["reason"]
+
+    asyncio.run(asyncio.wait_for(check(), 30))
     store.db.close()

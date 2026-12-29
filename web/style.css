@@ -331,7 +331,7 @@ article div.row {
   header {
     padding: 8px;
   }
-  #intro svg {
+  #intro .reactor svg {
     width: 168px;
   }
   .bottom {
@@ -1208,4 +1208,15 @@ article div.auditRow {
   display: block;
   font-weight: 600;
   color: var(--accent);
+}
+
+.failureCard .dismissFailure {
+  display: block;
+  width: fit-content;
+  margin: 6px 0;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
 }

@@ -881,7 +881,7 @@ dialog.page .singleColumn {
   color: var(--accent);
   box-shadow: inset 3px 0 var(--accent);
 }
-:root[data-theme] .destinations :is(#library, #ideas, #inbox, #conversations) {
+:root[data-theme] .destinations :is(#library, #ideas, #inbox, #conversations, #news) {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -1773,3 +1773,94 @@ main:has(#approval:not([hidden])) #latestMessage { display: none; }
 :root[data-theme] :is(.sourceReviews, .reportSources) { overflow-wrap: anywhere; min-width: 0; }
 :root[data-theme] :is(.sourceReviews:not(:empty), .reportSources) { margin-block: var(--s3); padding: var(--s3); border: 1px solid var(--edge); border-radius: var(--round); background: var(--subtle); }
 :root[data-theme] :is(.sourceReviews, .reportSources) summary { cursor: pointer; color: var(--accent); font-weight: var(--medium); }
+
+/* 工具栏在横向滚动区之外，长代码和宽表格都能直接复制。 */
+.markdown .copyBlock {
+  min-width: 0;
+  max-width: 100%;
+  margin: 1em 0;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  overflow: clip;
+}
+:root[data-theme] .markdown .copyBlock > :is(pre, .table-wrap) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.markdown .blockTools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px 7px 3px 14px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  user-select: none;
+}
+.markdown .blockLabel {
+  margin-right: auto;
+  font: 500 13px/1.5 var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.markdown .documentTools {
+  background: transparent;
+  padding: 0;
+  justify-content: flex-end;
+}
+.markdown .documentTools .blockLabel { display: none; }
+:root[data-theme] .markdown .blockTools button:not(.primary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 13px/1.5 sans-serif;
+  min-height: 40px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+:root[data-theme] .markdown .blockTools button:not(.primary):is(:hover, [data-copy-state=done]) {
+  color: var(--accent);
+  background: var(--wash);
+}
+:root[data-theme] .markdown .blockTools button:not(.primary)[data-copy-state=error] { color: var(--danger); }
+.markdown .blockTools .lineIcon { width: 16px; height: 16px; }
+@media (max-width: 540px) {
+  :root[data-theme] .markdown .blockTools button:not(.primary) { min-height: 40px; padding-inline: 6px; }
+  .markdown .blockTools { padding-inline: 8px; }
+}
+
+.localFiles { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.localFiles :is(p, h3) { margin: 0; }
+.localFiles small { color: var(--muted); }
+.localFiles .ideaActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.localFiles .profileCard { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--edge); border-radius: var(--round); }
+.filePicker { margin-block: 12px; padding: 12px; background: var(--subtle); border-radius: var(--round); font-size: 14px; }
+.filePicker summary { cursor: pointer; color: var(--accent); }
+.fileOptions { display: grid; max-height: 32dvh; overflow: auto; margin-block: 8px; }
+.fileOptions :is(label,button) { display: flex; text-align: left; gap: 10px; align-items: center; min-height: 40px; padding: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.fileOptions input { flex: none; }
+.filePicker small { color: var(--muted); }
+
+.newsDesk { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.newsDesk summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.newsDesk .profileForm { margin-top: 12px; }
+.newsDesk .profileForm .roleConsent { display:flex; flex-direction:row; align-items:center; color:var(--ink); }
+.newsDesk small, .newsRow details p { color:var(--muted); font-size:13px; }
+.newsTabs, .newsRow .ideaActions { display:flex; flex-wrap:wrap; gap:4px; }
+:root[data-theme] .newsDesk button { font-size:13px; padding:6px 10px; }
+.newsTabs button[aria-pressed=true] { color:var(--accent); background:var(--wash); }
+.newsRow { display:grid; gap:8px; border-top:1px solid var(--edge); padding-block:16px; }
+.newsRow a { display:block; color:var(--ink); text-decoration:none; }
+.newsRow a:hover { text-decoration:underline; color:var(--accent); }
+.newsRow > a { font-size:17px; font-weight:600; line-height:1.6; }
+.newsRow details a { padding-block:6px; font-size:14px; }
+#newsToast { position:fixed; top:74px; right:16px; width:min(400px,calc(100vw - 32px)); z-index:88; text-align:left; padding:16px; background:var(--panel); color:var(--ink); box-shadow:var(--elevation); border:1px solid var(--accent); }
+#news.newsAlert::after { content:""; background:var(--accent); border-radius:50%; width:8px; height:8px; margin-left:auto; }

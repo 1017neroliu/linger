@@ -6,4 +6,7 @@ if [ -f .venv/models/bge/model.onnx ] && [ "${LINGER_EMBED_DIR+x}" != x ]; then
   export LINGER_EMBED_DIR="$PWD/.venv/models/bge"
   export LINGER_EMBED_SHA256=d3d76dc52b701810355cec322e44995db70ddedc7db7d98562dd1ee495869672
 fi
+if [ "${LINGER_CANARY:-0}" = 1 ]; then
+  exec .venv/bin/python -m pi_bridge.canary
+fi
 exec .venv/bin/python -m uvicorn app:create_app --factory --host 127.0.0.1 --port "${PORT:-8765}" --no-access-log

@@ -38,6 +38,7 @@ class Execution:
         self.done = set()
         self.inputs = {}
         self.read_files = set()
+        self.approved_reads = {}
         self.failures = 0
         self.blocked = False
         self.plan = " → ".join(n for n, k in LABELS.items() if k in self.requested)
@@ -167,6 +168,14 @@ def routes(app, store):
             """SELECT e.*,EXISTS(SELECT 1 FROM execution_links WHERE parent=e.scope) linked,substr(m.content,1,140) goal FROM execution_runs e LEFT JOIN messages m ON m.id=e.goal_mid AND m.sid=e.sid AND m.role='user' ORDER BY e.rowid DESC LIMIT 40"""
         )
         for row in rows:
+            if row["mode"] == "后台分析":
+                task = store.db.execute(
+                    "SELECT trace,attempts,state FROM task_recovery WHERE scope=?", (row["scope"],)
+                ).fetchone()
+                if task:
+                    row["recovery"] = dict(task)
+                elif row["state"] in ("排队中", "分析中", "等待恢复"):
+                    row.update(state="已停止", steps="恢复授权未随备份迁移")
             row["actions"] = store.rows(
                 "SELECT step,tool,state,receipt FROM execution_trace WHERE scope=? ORDER BY step",
                 row["scope"],

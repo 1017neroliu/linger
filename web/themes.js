@@ -1,14 +1,15 @@
 // 在加载样式前确定主题，避免刷新时闪过其他主题。
 (() => {
   const assets = {
-    geek: ["terminal", "pixel"],
+    studio: ["bloom", "bloom"],
+    geek: ["bloom", "bloom"],
     armor: ["mark", "unit"],
     ink: ["seal", "landscape"],
   };
   const key = "linger.theme";
   const root = document.documentElement;
   function apply(value) {
-    const id = Object.hasOwn(assets, value) ? value : "geek";
+    const id = Object.hasOwn(assets, value) ? value : "studio";
     const [mark, hero] = assets[id];
     root.dataset.theme = id;
     document.querySelector("link[rel=icon]").href = `/${mark}.svg`;

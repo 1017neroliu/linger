@@ -27,36 +27,40 @@ def match(store, text):
     ).fetchone()
 
 
+def save_skill(store, s: Skill):
+    phrase = s.phrase.strip()
+    body = s.body.strip()
+    if (
+        not body
+        or len(phrase) < 2
+        or any(store.clean(x) != x for x in (s.name, phrase, body))
+    ):
+        raise HTTPException(400, "请补全内容并移除敏感信息")
+    if store.rows(
+        "SELECT name FROM skills WHERE lower(phrase)=lower(?) AND name!=?",
+        phrase,
+        s.name,
+    ):
+        raise HTTPException(409, "触发词已被使用")
+    if s.revision:
+        changed = store.db.execute(
+            "UPDATE skills SET phrase=?,body=?,enabled=?,revision=revision+1 WHERE name=? AND revision=?",
+            (phrase, body, s.enabled, s.name, s.revision),
+        )
+    else:
+        changed = store.db.execute(
+            "INSERT OR IGNORE INTO skills VALUES(?,?,?,?,1)",
+            (s.name, phrase, body, s.enabled),
+        )
+    if not changed.rowcount:
+        raise HTTPException(409, "同名技能已存在或版本已更新，请刷新")
+    store.audit(
+        None, "技能 " + s.name, "已保存并启用" if s.enabled else "已保存并停用"
+    )
+    return True
+
+
 def routes(app, store):
     @app.post("/api/skills")
     async def save(s: Skill):
-        phrase = s.phrase.strip()
-        body = s.body.strip()
-        if (
-            not body
-            or len(phrase) < 2
-            or any(store.clean(x) != x for x in (s.name, phrase, body))
-        ):
-            raise HTTPException(400, "请补全内容并移除敏感信息")
-        if store.rows(
-            "SELECT name FROM skills WHERE lower(phrase)=lower(?) AND name!=?",
-            phrase,
-            s.name,
-        ):
-            raise HTTPException(409, "触发词已被使用")
-        if s.revision:
-            changed = store.db.execute(
-                "UPDATE skills SET phrase=?,body=?,enabled=?,revision=revision+1 WHERE name=? AND revision=?",
-                (phrase, body, s.enabled, s.name, s.revision),
-            )
-        else:
-            changed = store.db.execute(
-                "INSERT OR IGNORE INTO skills VALUES(?,?,?,?,1)",
-                (s.name, phrase, body, s.enabled),
-            )
-        if not changed.rowcount:
-            raise HTTPException(409, "同名技能已存在或版本已更新，请刷新")
-        store.audit(
-            None, "技能 " + s.name, "已保存并启用" if s.enabled else "已保存并停用"
-        )
-        return True
+        return save_skill(store, s)

@@ -491,25 +491,26 @@ async function desk(tab = currentTab, technical = false) {
     strict.checked=!!state.usage.limits.include_pi;
     add(f,"small","启用后，今日 Pi 已回传的 tokens 计入每日上限。设置任何上限时，不能逐次预留的 Pi 将暂停派发。今日 Pi 金额未知时，统一每日金额上限也会阻止普通请求。");
     submit(f, "保存预算", (v) => update("budget", {...v,include_pi:strict.checked}));
-    if(state.usage.pi?.length){
-      add(right,"h3","Pi 已回传用量");
-      for(const d of state.usage.pi)card(right,d.day,`${d.tokens} tokens · ${d.calls} 次回传 · 金额未知`);
-    }
-    add(right, "h3", "最近用量");
-    for (const day of state.usage.days)
-      card(
-        right,
-        day.day,
-        `${day.calls} 次请求 · ${day.tokens} tokens · ${day.estimated} 次估算 · ${day.cost?"¥"+day.cost.toFixed(5):"未计费或未定价"}`,
-      );
-    const usage = add(right, "details", "");
-    add(usage, "summary", "高级 · 今日用量明细");
-    for (const t of state.usage.tasks)
-      card(
-        usage,
-        t.scope,
-        `${t.model} · ${t.tokens} tokens · ¥${t.cost.toFixed(5)}`,
-      );
+    const ledger=state.usage;
+    const amount = r => {
+      const valued=r.cost>0 ? `按已定价请求估算 ¥${Number(r.cost.toPrecision(6))}` : "";
+      const unknown=r.unpriced || (!r.cost ? r.calls : 0);
+      return [valued, unknown ? `${unknown} 次金额未计量（未定价，缺少适用的预算单价或历史定价来源）` : ""].filter(Boolean).join(" · ");
+    };
+    add(right,"h3","普通模型及检索服务 · 近 14 个有记录日期");
+    if (ledger.days.some(d=>d.estimated)) add(right,"p","估算项的实际用量未计量。服务未回传有效用量或请求中断，合计暂按预留上限计算。");
+    for(const d of ledger.days)card(right,d.day,`${d.calls} 次请求 · ${d.tokens} tokens · ${d.estimated} 次估算 · ${amount(d)}`);
+    const usage=add(right,"details","");
+    const sum=(rows,key)=>rows.reduce((n,r)=>n+(r[key]||0),0);
+    add(usage,"summary",`高级 · 今日用量明细 · ${sum(ledger.tasks,"calls")} 次请求 · ${sum(ledger.tasks,"tokens")} tokens`);
+    for(const t of ledger.tasks)card(usage,`${t.model} · ${t.role || "历史未记录"} · ${t.provider}`,`${t.scope} · ${t.calls||1} 次请求 · ${t.tokens} tokens · ${t.estimated||0} 次估算 · ${amount(t)}${t.rate>0 ? ` · 预算配置 ${t.rate} 元/百万 tokens` : ""}`);
+    add(right,"h3","Pi 独立计量 · 不并入上方请求数");
+    const todayPi=ledger.pi.find(d=>d.day===ledger.today);
+    add(right,"p","本机一次性路径检查不调用 Pi，不产生模型用量。Pi 按推理轮次记录，独立于工具执行次数。旧版未记录的请求及用量未计量，无法追溯。");
+    if(!todayPi)add(right,"p","今日暂无 Pi 调用记录。");
+    for(const d of ledger.pi)card(right,d.day,`${d.calls} 条调用记录 · 已计 ${d.tokens} tokens · ${d.unmetered||0} 条未计量 · 金额未计量（Pi 无适用单价）`);
+    for(const t of ledger.pi_tasks||[])card(right,`${t.model} · ${t.trace || "历史会话 #"+t.sid}`,`${t.calls} 条 · ${t.reason ? "未计量 · "+t.reason : t.tokens+" tokens"}`);
+
   }
 }
 async function exportDraft(id, revision) {

@@ -82,6 +82,8 @@ const daily = (() => {
     const cards = today.ideas.filter(c => c.generated).sort(
       (a, b) => Number(latest.has(b.key)) - Number(latest.has(a.key)),
     );
+    if (!cards.length && !loading)
+      add(content, "p", "还没有保存的点子", "emptyState").prepend(lineIcon("ideas"));
     if (cards.length) {
       add(content, "strong", `${loading ? "已有点子" : "我的点子"} · ${cards.length}`, "ideaSectionTitle");
       for (const c of showAll ? cards : cards.slice(0, 3)) idea(content, c);
@@ -110,6 +112,8 @@ const daily = (() => {
     if (!today) return;
     if (!drawer.hidden && drawer.querySelector(".allIdeas")) ideas();
     $("#inboxCount").textContent = today.unread || "";
+    $("#dailyToggle").firstChild.textContent = today.unread
+      ? `今日概览 · ${today.unread} 条待处理` : "今日概览";
     const area = $("#examples"),
       rail = $("#today");
     area.replaceChildren();
@@ -129,8 +133,14 @@ const daily = (() => {
     discoveryHome();
     const summary = add(area, "div", "", "dailyText");
     add(summary, "strong", "今日摘要 · " + date);
-    if(today.index_error)add(summary,"p",today.index_error+" · 请在模型用途页核对索引状态","error").role="alert";
-    if(today.memory_failed)add(summary,"p",`有 ${today.memory_failed} 条记忆候选提取失败，请到检索记忆页核对。`,"error");
+    const welcome = $("#intro .welcome");
+    welcome?.querySelector(".indexWarning")?.remove();
+    if (today.index_error) {
+      for (const host of [welcome, summary, rail].filter(Boolean)) {
+        add(host, "p", today.index_error + " · 请在模型用途页核对索引状态", "indexWarning").role = "alert";
+      }
+    }
+    if(today.memory_failed)add(summary,"p",`有 ${today.memory_failed} 条记忆提取失败，请在整理记忆或检索记忆中核对。`,"error");
     if(today.missing_tools?.length)add(summary,"p","核心工具缺失 · "+today.missing_tools.join("、"),"error").role="alert";
     action(summary, `${today.unread} 条待处理动态`, inbox);
     add(
@@ -975,14 +985,12 @@ function renderArtifact(el, source) {
     /```[\s\S]*?```|`[^`\n]+`|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\(.+?\\\)|\$[^$\n]+\$/g,
     (m) => (m.startsWith("`") ? m : `LINGERMATH${formulas.push(m) - 1}END`),
   );
-  renderMarkdown(el, plain);
+  const restore = value => value.replace(/LINGERMATH(\d+)END/g, (m, i) => formulas[i] ?? m);
+  renderMarkdown(el, plain, false, source, restore);
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let text;
   while ((text = walker.nextNode()))
-    text.nodeValue = text.nodeValue.replace(
-      /LINGERMATH(\d+)END/g,
-      (m, i) => formulas[i] ?? m,
-    );
+    text.nodeValue = restore(text.nodeValue);
   renderMathInElement(el, {
     throwOnError: false,
     trust: false,

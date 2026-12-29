@@ -160,9 +160,19 @@ def test_model_plan_bounds_and_correction(tmp_path, monkeypatch):
             "executions/outline", text=text, provider="ollama", target=target
         )
         assert review["outline"]["steps"][0]["name"] == "时间"
-        result = await c.post(
-            "chat", json=dict(provider="ollama", text=text, review=review, sid=1)
+        pending = asyncio.create_task(
+            c.post(
+                "chat", json=dict(provider="ollama", text=text, review=review, sid=1)
+            )
         )
+        for _ in range(200):
+            run = c._transport.app.state.active_chats.get(1)
+            if run and run.pending:
+                await post("decision", token=next(iter(run.pending)), accept=True)
+                break
+            await asyncio.sleep(0.01)
+        result = await asyncio.wait_for(pending, 5)
+        assert "path_check" in result.text
         assert "执行顺序调整" in result.text and "已完成" in result.text
         assert offered == [{"time"}, {"time"}, {"read"}, set()]
         assert (

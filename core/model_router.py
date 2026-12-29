@@ -18,7 +18,7 @@ class Classification(BaseModel):
 TIER = {"simple": "fast", "standard": "main", "complex": "expert"}
 LABEL = {"fast": "快速", "main": "主力", "expert": "旗舰"}
 TOOLS = re.compile(
-    r"子.?agent|并行分析|分别评估|临时工具|给我.{0,4}选项|联网|上网|搜索|查询|查一下|查找|查资料|最新|网页|网址|浏览|https?://|文件|目录|读写|保存|写入|删除|修改|运行|执行|命令|打开|下载|发送|提醒|推送|通知|日程|记住|回忆|记忆|定时|工具|调用|设置|配置|天气|几点|\b(?:search|browse|fetch|run|file|save|remind|schedule|tool)\b",
+    r"子.?agent|并行分析|自主规划|按需拆解|自动编排|后台分析|分别评估|临时工具|给我.{0,4}选项|联网|上网|搜索|查询|查一下|查找|查资料|最新|网页|网址|浏览|https?://|文件|目录|读写|保存|写入|删除|修改|运行|执行|命令|打开|下载|发送|提醒|推送|通知|日程|记住|回忆|记忆|定时|工具|调用|设置|配置|天气|几点|\b(?:search|browse|fetch|run|file|save|remind|schedule|tool)\b",
     re.I,
 )
 SIMPLE = re.compile(
@@ -112,5 +112,7 @@ async def choose(run, text: str, config: dict) -> str:
     source = store.provider_source(provider)
     run.send("route", dict(role=role, source=source))
     run.record("tool", f"模型路由 · {LABEL[role]} · {source} · {reason}")
+    import budget
+    budget.role.set(role)
     run.fast_reply = role == "fast"
     return provider

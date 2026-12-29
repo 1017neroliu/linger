@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import time
 import os
 import re
 import secrets
@@ -6,10 +8,11 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl
 
+from core import local_files, json_lines, file_access
 import assistant_feed
 import discovery
 import json
@@ -51,6 +54,8 @@ class Probe(BaseModel):
 
 
 class Chat(BaseModel):
+    quick_reads: bool = False
+    ask_extra_memory: bool = False
     unified: bool = False
     auto_route: bool = False
     literal: bool = False
@@ -98,6 +103,7 @@ class Note(BaseModel):
 class Decision(BaseModel):
     token: str
     accept: bool
+    unattended: bool = False
 
 
 def create_app(root=None):
@@ -127,14 +133,20 @@ def create_app(root=None):
     progress.routes(app, db)
     graph.routes(app, db)
     stage3.routes(app, jobs)
+    from core import recovery
+    recovery.routes(app, db)
     active = {}
     app.state.active_chats = active
     app.state.turn_finished = asyncio.Event()
     app.state.proactive_ready = ""
     forget.routes(app, db, active)
     improvement.routes(app, db, active)
+    from pi_bridge import canary
+    canary.routes(app,db,active)
+    app.state.server_errors=0
     project_history.routes(app, db)
     paths.routes(app,db)
+    local_files.routes(app,db)
     assistant_feed.routes(app, db, active)
     stage4.routes(app, jobs, active)
     identity.routes(app, jobs, active)
@@ -156,8 +168,31 @@ def create_app(root=None):
             )
         ):
             return Response(status_code=403)
-        request.state.trace=secrets.token_hex(6)
-        response = await call_next(request)
+        request.state.trace = secrets.token_hex(6)
+        started = time.monotonic()
+        is_api = request.url.path.startswith('/api/')
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            if not is_api:
+                raise
+            logging.getLogger(__name__).error(
+                '请求 %s 处理失败 (%s)', request.state.trace, type(exc).__name__
+            )
+            response = JSONResponse(
+                {'detail': '本机服务处理失败，请先核对操作结果再重试。'}, status_code=500
+            )
+        if is_api and response.status_code >= 500:
+            app.state.server_errors+=1
+        if is_api and response.status_code >= 400:
+            # 只记录注册的路由模板，未知地址、请求参数及异常原文均不进入日志。
+            route = getattr(request.scope.get('route'), 'path', '未知接口')
+            elapsed = int((time.monotonic() - started) * 1000)
+            try:
+                db.audit(None, f'请求 {request.state.trace} · 接口',
+                         f'{route} · HTTP {response.status_code} · {elapsed} ms')
+            except Exception:
+                logging.getLogger(__name__).error('请求 %s 诊断记录写入失败', request.state.trace)
         response.headers['X-Linger-Request']=request.state.trace
         response.headers.update(
             {
@@ -176,7 +211,7 @@ def create_app(root=None):
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
-        return Response("输入格式不正确", status_code=422)
+        return JSONResponse({'detail': '输入格式不正确，请核对必填项和字段格式。'}, status_code=422)
 
     @app.get("/api/workspace/files")
     async def workspace_files():
@@ -220,10 +255,14 @@ def create_app(root=None):
     @app.get("/api/history/{sid}")
     async def history(sid: int):
         rows = db.rows(
-            "SELECT h.id,h.role,h.content,d.card,mm.provider AS meta_provider,mm.label AS meta_label FROM chat_history h LEFT JOIN decisions d ON d.mid=h.id LEFT JOIN message_meta mm ON mm.mid=h.id WHERE h.sid=? OR h.sid IN (SELECT child FROM conversation_projects WHERE parent=?) ORDER BY h.id",
+            "SELECT h.id,h.role,h.content,d.card,mm.provider AS meta_provider,mm.label AS meta_label,fd.detail AS failure FROM chat_history h LEFT JOIN failure_details fd ON fd.mid=h.id LEFT JOIN decisions d ON d.mid=h.id LEFT JOIN message_meta mm ON mm.mid=h.id WHERE h.sid=? OR h.sid IN (SELECT child FROM conversation_projects WHERE parent=?) ORDER BY h.id",
             sid,sid,
         )
         for row in rows:
+            if row["role"] in ("path_question", "path_result"):
+                row["role"] = "user" if row["role"] == "path_question" else "assistant"
+            if detail := row.pop("failure"):
+                row["failure"] = json.loads(detail)
             card = row.pop("card")
             if card:
                 row["decision"] = json.loads(card)
@@ -356,6 +395,35 @@ def create_app(root=None):
     async def audit():
         return db.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 100")
 
+    @app.get('/api/audit/{trace}')
+    async def request_audit(trace: str):
+        if not re.fullmatch('[0-9a-f]{12}', trace):
+            raise HTTPException(400, '运行标识格式不正确')
+        prefix = f'请求 {trace} · '
+        rows = db.rows(
+            'SELECT time,action,result FROM audit WHERE action GLOB ? ORDER BY id DESC LIMIT 100',
+            prefix + '*',
+        )
+        # 旧审计的操作名和结果可能包含路径、工具参数或自定义模型名。
+        events = []
+        for row in reversed(rows):
+            result = row['result'] or ''
+            action = row['action'][len(prefix):]
+            if action == '接口' and re.fullmatch(
+                r'(?:/api/[\w/{.}:-]+|未知接口) · HTTP [45]\d\d · \d+ ms', result
+            ):
+                summary = result
+            elif action == '路由':
+                summary = '路由检查未通过'
+            elif re.fullmatch(r'(已完成|部分完成|未完成|已取消|未获批准) · \d+ ms', result):
+                summary = result
+            elif result.startswith('失败 · '):
+                summary = '执行失败'
+            else:
+                continue
+            events.append(dict(time=row['time'], summary=summary))
+        return events
+
     @app.post("/api/config")
     async def config(c: Config):
         if active or jobs.running or app.state.design_tasks or app.state.discovery.lock.locked():
@@ -419,6 +487,15 @@ def create_app(root=None):
         for run in active.values():
             future = run.pending.get(d.token)
             if future and not future.done():
+                if d.accept and d.unattended:
+                    from core import recovery
+                    if not getattr(run, "recovery_spec", None):
+                        raise HTTPException(409, "本次操作不支持自动恢复")
+                    try:
+                        recovery.enqueue(run)
+                    except ValueError as exc:
+                        future.set_result(False)
+                        raise HTTPException(409, str(exc)) from exc
                 future.set_result(d.accept)
                 return True
         raise HTTPException(409, "确认已失效")
@@ -428,11 +505,75 @@ def create_app(root=None):
         sid = c.sid
         text = c.text.strip()
         routing = None
+        main_role = c.provider == "main"
         if c.literal:
             if c.project or c.attachments or c.review or c.resume or c.continuation or c.provider=='offline':
                 raise HTTPException(400,'按普通文本发送需要先选择聊天模型，不支持附带任务或文件')
-            c.auto_route=False
-            c.answer_only=True
+            c.auto_route = False
+            c.answer_only = True
+        pending = (
+            db.rows(
+                "SELECT * FROM attachments WHERE id IN ("
+                + ",".join("?" * len(c.attachments))
+                + ") ORDER BY id",
+                *c.attachments,
+            )
+            if c.attachments
+            else []
+        )
+        if len(pending) != len(set(c.attachments)):
+            raise HTTPException(400, "附件不存在或已删除")
+        if any(row["sid"] not in (0, sid) for row in pending):
+            raise HTTPException(400, "附件不可用")
+        # 同名附件优先于工作区文件，显式绝对路径仍按服务器路径处理。
+        upload_names = pending or (
+            json_lines.recent(db, sid)
+            if sid and re.search(r"\.(?:jsonl|ndjson)", text, re.I)
+            else []
+        )
+        attachment_request = json_lines.refers_to(upload_names, text)
+        # 新普通消息在选择模型前锁定路径。显式的项目、授权和写入指令保留原审批协议。
+        path_check = None
+        question = None
+        selected_provider = c.provider
+        if (
+            c.unified
+            and not (c.literal or c.project or c.resume or c.review or c.continuation)
+            and not attachment_request
+            and not text.startswith(
+                ("/目录 ", "/授权目录 ", "/项目 ", "/写入 ", "/改进 ", "/执行 ", "/临时工具 ", "/运行技能 ")
+            )
+        ):
+            try:
+                items = list(paths.candidates(text))
+                if file_access.knowledge(text, items):
+                    question = "knowledge"
+                elif not items and file_access.question(text):
+                    question = "capability"
+                elif not items and conversation.address_question(text):
+                    question = "address"
+                elif not items and file_access.parent_request(text):
+                    question = "boundary"
+                else:
+                    path_check = local_files.parse(db, sid, text) or paths.read_intent(text)
+                if question:
+                    c.answer_only = True
+                if path_check:
+                    if c.attachments:
+                        raise ValueError("检查路径时请先移除附件")
+                    if isinstance(path_check, local_files.Request):
+                        if path_check.op != "analyze" and not path_check.analysis:
+                            c.provider = "offline"
+                    else:
+                        paths.scoped_path(db, sid, path_check[1])
+                        c.provider = "offline"
+            except ValueError as exc:
+                db.audit(
+                    sid or None,
+                    "请求 " + request.state.trace + " · 路由",
+                    db.clean(str(exc))[:160],
+                )
+                raise HTTPException(400, str(exc)) from exc
         if c.provider == "auto":
             routing = model_roles.settings(db)
             if not routing["routing"] or (
@@ -449,19 +590,19 @@ def create_app(root=None):
         if sid and conversation.parent(db.db,sid)!=sid:
             raise HTTPException(409,"请打开所属对话")
         binding = conversation.binding(db.db,sid)
-        routed=None
+        routed = None
         if c.unified:
             if c.origin_sid or c.server_path:
                 raise HTTPException(400,"不支持旧版会话交接参数")
-            if c.auto_route and not (c.answer_only or c.project or c.resume or c.attachments or c.review or c.continuation):
+            if c.auto_route and not (attachment_request or path_check or c.answer_only or c.project or c.resume or c.attachments or c.review or c.continuation):
                 try:
-                    c.project,routed=conversation.route(db,sid,text)
+                    c.project, routed = conversation.route(db, sid, text)
                 except HTTPException as exc:
                     db.audit(sid or None,"请求 "+request.state.trace+" · 路由",db.clean(str(exc.detail))[:160])
                     raise
         elif sid and (binding["project"] if binding else "") != c.project:
             raise HTTPException(409, "切换项目请使用统一对话")
-        if c.answer_only and (c.project or c.continuation or c.resume or db.provider_kind(c.provider)=="offline" or (text.startswith("/") and not c.literal)):
+        if c.answer_only and not question and (c.project or c.continuation or c.resume or db.provider_kind(c.provider)=="offline" or (text.startswith("/") and not c.literal)):
             raise HTTPException(400,"仅普通模型问题可禁用本轮工具")
         selected_keys=c.evidence+c.receipts
         if selected_keys and (len(selected_keys)>4 or not c.project or any(not re.fullmatch("[0-9a-f]{64}", key) for key in selected_keys)):
@@ -477,11 +618,11 @@ def create_app(root=None):
                 if routed:
                     path_target=routed
                 elif c.server_path:
-                    path_target = paths.from_message(db,text)
+                    path_target = paths.from_message(db,text,defer=True)
                     if not path_target or path_target.key != c.project:
                         raise ValueError("会话目标与本轮路径不符")
                 elif not c.unified and binding and binding["path"]:
-                    path_target = paths.resolve(binding["path"],db.root)
+                    path_target = paths.PendingTarget(paths.permitted_path(binding["path"], db.root), bool(binding["single"]))
                     if path_target.key != c.project or path_target.single != bool(binding["single"]):
                         raise ValueError("服务器目标类型已变化，请重新指定路径")
                 if path_target:
@@ -509,14 +650,6 @@ def create_app(root=None):
             intent.validate_resume(db,c.continuation,sid,text)
         if c.resume and c.attachments:
             raise HTTPException(400, "续写时不能添加新附件")
-        pending = db.rows(
-            "SELECT * FROM attachments WHERE id IN (" + ",".join("?" * len(c.attachments)) + ") ORDER BY id",
-            *c.attachments,
-        ) if c.attachments else []
-        if len(pending) != len(set(c.attachments)):
-            raise HTTPException(400, "附件不存在或已删除")
-        if any(row["sid"] not in (0, sid) for row in pending):
-            raise HTTPException(400, "附件不可用")
         if not text and not pending:
             raise HTTPException(400, "请输入内容或添加附件")
         if not text and pending:
@@ -545,7 +678,7 @@ def create_app(root=None):
             if not binding:
                 db.db.execute("INSERT INTO pi_sessions VALUES(?,?,?)", (sid, c.project, session))
                 if path_target:
-                    db.db.execute("INSERT INTO pi_paths VALUES(?,?,?)",(sid,str(path_target.path),path_target.single))
+                    db.db.execute("INSERT INTO pi_paths VALUES(?,?,?)",(sid,str(path_target.path),bool(path_target.single)))
             run = pi_bridge.PiRun(db, sid, project, session)
             run.visible_sid = visible_sid
             run.path_target = path_target
@@ -556,12 +689,18 @@ def create_app(root=None):
         else:
             # 授权目录的本地指令存入项目分支，避免正文随普通聊天和记忆索引外发。
             root_sid=None
-            if c.unified and c.auto_route and not c.attachments and (text.startswith(('/命令 ','/读取 ','/写入 ')) or re.fullmatch(r'(?:ls|pwd|date|find|grep)(?:\s+.*)?',text)):
+            if not attachment_request and not path_check and c.unified and c.auto_route and not c.attachments and (text.startswith(('/命令 ','/读取 ','/写入 ')) or re.fullmatch(r'(?:ls|pwd|date|find|grep)(?:\s+.*)?',text)):
                 focus=conversation.current(db.db,sid)
                 if focus and focus['path']:
                     root_sid,sid=sid,focus['sid']
             run = Run(db, sid, jobs)
-            run.root_sid=root_sid
+            run.ask_extra_memory = c.ask_extra_memory
+            run.quick_reads = c.quick_reads
+            run.root_sid = root_sid
+            run.main_role = main_role
+            run.path_check = path_check
+            run.question = question
+            run.selected_provider = selected_provider
             if routing and not (
                 c.attachments
                 or c.review
@@ -596,8 +735,9 @@ def create_app(root=None):
             run.resuming = True
             db.audit(sid, "断点续写", "用户发起")
         else:
-            mid = db.add(sid, "user", text)
-            if run.unified and not c.project and not c.simulate and not run.root_sid and not c.answer_only and not text.startswith("/") and db.provider_kind(c.provider)!="offline":
+            mid = db.add(sid, "path_question" if path_check else "user", text)
+            run.goal_mid = mid
+            if not path_check and run.unified and not c.project and not c.simulate and not run.root_sid and not c.answer_only and not text.startswith("/") and db.provider_kind(c.provider)!="offline":
                 from memory import candidates
                 if not agent_memory_request(text) and not conversation.setting(text):
                     candidates.enqueue(db,mid,sid,text)
@@ -617,7 +757,7 @@ def create_app(root=None):
             try:
                 yield dump(dict(kind="sid", value=visible_sid)) + "\n"
                 while (event := await run.queue.get()) is not None:
-                    presence.chat(run, event, run.tool_name)
+                    presence.chat(run, event, event.pop("_tool", run.tool_name))
                     if event["kind"] == "notice":
                         outcome = "declined"
                     if event["kind"] == "error":
@@ -641,7 +781,7 @@ def create_app(root=None):
 
     IMAGE_EXT = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
     VIDEO_EXT = {"mp4": "video/mp4", "mov": "video/quicktime", "webm": "video/webm"}
-    TEXT_EXT = {"txt", "md", "csv", "tsv", "json", "log", "yaml", "yml"}
+    TEXT_EXT = {"txt", "md", "csv", "tsv", "json", "log", "yaml", "yml"} | json_lines.EXTENSIONS
 
     def sniff(ext, data):
         if ext == "png":
@@ -683,7 +823,7 @@ def create_app(root=None):
             if b"\x00" in raw:
                 raise HTTPException(400, "文本附件包含不可读内容")
             try:
-                body = raw.decode("utf-8")
+                body = raw.decode("utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise HTTPException(400, "文本附件需为 UTF-8 编码") from exc
         stored = secrets.token_hex(16) + ("." + ext if kind in ("image", "video") else ".bin")
@@ -702,6 +842,19 @@ def create_app(root=None):
             size=len(raw),
             kind=kind,
         )
+
+    @app.get("/api/attachments/{ident}/preview")
+    async def preview_jsonl(ident: int, sid: int):
+        row = db.db.execute(
+            "SELECT name,stored,size FROM attachments WHERE id=? AND sid=?", (ident, sid)
+        ).fetchone()
+        if not row or not json_lines.supported(row["name"]):
+            raise HTTPException(404, "当前会话中没有此 JSONL 附件")
+        try:
+            content = await asyncio.to_thread(json_lines.preview, db, row, 8000)
+            return {"content": db.clean(content)}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/attachments/{ident}")
     async def attachment(ident: int):

@@ -43,17 +43,32 @@ const server = spawn("./run.sh", [], {
         assert.deepEqual(errors, []);
       }
       await check();
+      assert.equal(await p.getAttribute("html", "data-theme"), "studio");
+      await p.waitForSelector("#intro #chat");
+      assert.equal(await p.locator("#quickActions button").count(), 4);
+      if (width === 1440) {
+        await p.fill("#chat textarea", "保留这份草稿");
+        await p.click("#toggleNav");
+        assert(await p.locator("aside").isHidden());
+        await p.keyboard.press("Control+k");
+        await p.waitForSelector("#searchSessions:focus");
+        await p.click("#dailyToggle");
+        await p.click("#backToInput");
+        assert.equal(await p.inputValue("#chat textarea"), "保留这份草稿");
+        await p.fill("#chat textarea", "");
+      }
       await menu();
       await check();
       assert.deepEqual(
         (await p.locator(".destinations button").allInnerTexts()).map((label) =>
           label.replace(/\s+\d+$/, ""),
         ),
-        ["对话", "动态", "点子", "产物"],
+        ["对话", "动态", "新闻", "点子", "产物"],
       );
       assert.equal(await p.locator("footer button").count(), 2);
       for (const [id, sel] of [
         ["inbox", ".inboxList"],
+        ["news", ".newsDesk"],
         ["ideas", ".allIdeas"],
         ["library", ".studioBody form"],
         ["preferences", "#settingsIndex"],

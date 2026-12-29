@@ -3,14 +3,42 @@ const md = window
   .markdownit({ html: false, breaks: true, linkify: false })
   .disable("image");
 md.validateLink = (url) => /^https?:\/\//i.test(url);
-function renderMarkdown(el, source, inline = false) {
+// 复制使用原始片段，不从包含工具栏、公式或流程图的页面反推 Markdown。
+function blockTools(label, actions) {
+  const bar = document.createElement("div");
+  bar.className = "blockTools";
+  add(bar, "span", label, "blockLabel");
+  for (const [caption, title, read] of actions) {
+    const button = action(bar, caption, () => copyText(read(), button));
+    button.prepend(lineIcon("copy"));
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.setAttribute("aria-live", "polite");
+  }
+  return bar;
+}
+
+function renderMarkdown(
+  el,
+  source,
+  inline = false,
+  original = source,
+  restore = (text) => text,
+) {
   el.classList.add("markdown");
-  const wrapped = source.match(
-    /^\s*```(?:markdown|md)\s*\n([\s\S]*?)\n```\s*$/i,
-  );
+  const fence = /^\s*```(?:markdown|md)[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i;
+  const match = source.match(fence);
+  const wrapped = match && !/^ {0,3}```[ \t]*$/m.test(match[1]) ? match : null;
   const body = wrapped ? wrapped[1] : source;
+  const raw = wrapped ? (original.match(fence)?.[1] ?? original) : original;
+  let tokens;
   try {
-    el.innerHTML = inline ? md.renderInline(body) : md.render(body);
+    if (inline) el.innerHTML = md.renderInline(body);
+    else {
+      const env = {};
+      tokens = md.parse(body, env);
+      el.innerHTML = md.renderer.render(tokens, md.options, env);
+    }
   } catch {
     el.textContent = source;
     return;
@@ -19,12 +47,70 @@ function renderMarkdown(el, source, inline = false) {
     a.target = "_blank";
     a.rel = "noopener noreferrer";
   }
-  for (const table of el.querySelectorAll("table")) {
+  if (inline) return;
+  const lines = raw.split(/\r?\n/);
+  const tables = tokens.filter((t) => t.type === "table_open");
+  el.querySelectorAll("table").forEach((table, i) => {
     const wrap = document.createElement("div");
     wrap.className = "table-wrap";
     wrap.tabIndex = 0;
-    table.replaceWith(wrap);
+    const range = tables[i]?.map;
+    const actions = [];
+    // 在 KaTeX 替换内容之前取单元格，避免同一公式被复制两次。
+    const tsv = Array.from(table.rows, (row) =>
+      Array.from(row.cells, (cell) => {
+        const copy = cell.cloneNode(true);
+        copy.querySelectorAll("br").forEach((br) => br.replaceWith(" "));
+        return copy.textContent.replace(/[\t\r\n]+/g, " ").trim();
+      }).join("\t"),
+    ).join("\n");
+    actions.push(["复制表格", "复制表格，可粘贴到 Excel", () => restore(tsv)]);
+    if (range)
+      actions.push([
+        "Markdown",
+        "复制表格 Markdown 源码",
+        () => lines.slice(...range).join("\n"),
+      ]);
+    const box = document.createElement("div");
+    box.className = "copyBlock";
+    table.replaceWith(box);
+    box.append(blockTools("表格", actions), wrap);
     wrap.append(table);
+  });
+  for (const code of el.querySelectorAll("pre > code")) {
+    const pre = code.parentElement;
+    const box = document.createElement("div");
+    box.className = "copyBlock";
+    const lang = code.className.match(/(?:^|\s)language-(\S+)/)?.[1] || "";
+    const label = /^(md|markdown)$/i.test(lang) ? "Markdown" : lang || "文本";
+    pre.replaceWith(box);
+    box.append(
+      blockTools(label, [
+        [
+          "复制",
+          `复制${label}块内容`,
+          () => code.textContent.replace(/\n$/, ""),
+        ],
+      ]),
+      pre,
+    );
+  }
+  if (
+    wrapped ||
+    tokens.some((t) =>
+      [
+        "heading_open",
+        "bullet_list_open",
+        "ordered_list_open",
+        "blockquote_open",
+      ].includes(t.type),
+    )
+  ) {
+    const bar = blockTools("Markdown", [
+      ["复制 Markdown", "复制 Markdown 源码", () => raw],
+    ]);
+    bar.classList.add("documentTools");
+    el.prepend(bar);
   }
 }
 function downloadFile(blob, name) {
@@ -35,11 +121,17 @@ function downloadFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function copyText(text, button) {
-  const label = button.textContent;
+  // 只替换文字节点，连续点击也保留原图标和初始文案。
+  const caption = button.lastChild;
+  const label = (button.dataset.copyLabel ??= caption.textContent);
   const done = (ok) => {
-    button.textContent = ok ? "已复制" : "复制失败";
+    caption.textContent = ok ? "已复制" : "复制失败";
+    button.dataset.copyState = ok ? "done" : "error";
     clearTimeout(button.copyTimer);
-    button.copyTimer = setTimeout(() => (button.textContent = label), 1200);
+    button.copyTimer = setTimeout(() => {
+      caption.textContent = label;
+      delete button.dataset.copyState;
+    }, 1500);
   };
   const fallback = () => {
     const area = document.createElement("textarea");
@@ -47,7 +139,8 @@ function copyText(text, button) {
     area.readOnly = true;
     area.style.position = "fixed";
     area.style.opacity = "0";
-    document.body.append(area);
+    const active = document.activeElement;
+    (button.closest("dialog[open]") || document.body).append(area);
     area.select();
     let ok = false;
     try {
@@ -56,13 +149,11 @@ function copyText(text, button) {
       ok = false;
     }
     area.remove();
+    active?.focus({ preventScroll: true });
     done(ok);
   };
   if (navigator.clipboard?.writeText)
-    navigator.clipboard.writeText(text).then(
-      () => done(true),
-      fallback,
-    );
+    navigator.clipboard.writeText(text).then(() => done(true), fallback);
   else fallback();
 }
 function setFeedback(el, value) {

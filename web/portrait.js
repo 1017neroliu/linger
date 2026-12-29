@@ -26,7 +26,7 @@ const portrait = (() => {
     return `历史形象 ${ids.indexOf(key) + 1}`;
   }
   function syncMain(src) {
-    $(".reactor img").src = src;
+    for (const image of document.querySelectorAll(".reactor img, #orb img, .currentPortrait")) image.src = src;
     $("#topPortrait").src = src;
     $("#face").replaceChildren();
     add($("#face"), "img", "").src = src;
@@ -99,10 +99,9 @@ const portrait = (() => {
       ? base64(raster.idle)
       : recipe
         ? pack.avatar(recipe)
-        : snowPortrait.head;
+        : snowPortrait.mainImage();
     $("#previewPoses").hidden = !raster && !!recipe;
-    $("#orb img").src = src;
-    syncMain(raster || recipe ? src : snowPortrait.mainImage());
+    syncMain(src);
     $(".reactor").classList.add("custom");
     $(".railContent").scrollTop = 0;
     $("#undoLook").hidden = p.previous == null;
@@ -330,6 +329,10 @@ const portrait = (() => {
     socket.onmessage = (e) => {
       const event = JSON.parse(e.data);
       disconnected = false;
+      if (event.state === "breaking") {
+        newsDesk.notify(event);
+        return;
+      }
       if (event.state === "delivery") {
         updates();
         return;

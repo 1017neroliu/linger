@@ -70,13 +70,14 @@ def test_local_chain(tmp_path, monkeypatch):
     assert not [e for e in events if e["kind"] == "error"], events
     cards = [e["value"] for e in events if e["kind"] == "approval"]
     assert [c["tool"] for c in cards] == [
-        "read",
+        "path_check",
         "read",
         "recall",
         "artifact",
         "write",
         "schedule",
     ]
+    assert cards[1]["args"]["本次任务的工作区输入"] == {"a": "进度a", "b": "进度b"}
     assert cards[2]["sources"][0]["摘录"] == "项目代号枫叶"
     assert offered[2] == {"recall"} and offered[3] == {"artifact"} and not offered[-1]
     assert (s.workspace / "结果.md").read_text() == "项目代号枫叶"
@@ -92,7 +93,8 @@ def test_source_changes_during_approval(tmp_path, monkeypatch):
     src.write_text("原文")
 
     def change(card):
-        src.write_text("用户修改")
+        if card["tool"] == "write":
+            src.write_text("用户修改")
         return True
 
     events, _ = simulate(

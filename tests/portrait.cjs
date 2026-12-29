@@ -82,7 +82,7 @@ const server = spawn("./run.sh", [], {
     );
     assert.equal(
       await page.getAttribute("#orb img", "src"),
-      "/linger-v11/00-floating-ball-head.png",
+      await page.getAttribute("#topPortrait", "src"),
     );
     assert.equal(await page.locator("canvas#flakes").count(), 1);
     await page.emulateMedia({ reducedMotion: "reduce" });

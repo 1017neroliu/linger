@@ -33,6 +33,7 @@ def atomic(path, text):
 class Store:
     def __init__(self, root):
         self.session_roots = {}
+        self.file_context = {}
         self.root = Path(root).absolute()
         self.workspace = self.root / "workspace"
         self.memory = self.root / "memory"
@@ -85,7 +86,20 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         CREATE TEMP VIEW checkpoints AS
         SELECT m.* FROM chat_history m WHERE m.role='partial' AND NOT EXISTS (
             SELECT 1 FROM messages n WHERE n.sid=m.sid AND n.id>m.id AND n.role IN ('user','partial','assistant'));
+        CREATE TABLE IF NOT EXISTS failure_details(mid INTEGER PRIMARY KEY,detail TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,time TEXT,sid INTEGER,action TEXT,result TEXT);
+        CREATE INDEX IF NOT EXISTS audit_action ON audit(action);
+        CREATE TABLE IF NOT EXISTS task_checkpoints(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,sid INTEGER,trace TEXT,task TEXT,
+            step INTEGER,state TEXT,result TEXT,created TEXT
+        );
+        CREATE INDEX IF NOT EXISTS task_checkpoint_trace ON task_checkpoints(trace,step);
+        CREATE TABLE IF NOT EXISTS task_recovery(
+            trace TEXT PRIMARY KEY, sid INTEGER NOT NULL, mid INTEGER NOT NULL,
+            scope TEXT UNIQUE NOT NULL, state TEXT NOT NULL, due REAL NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0, payload BLOB, delivery INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS recovery_due ON task_recovery(state,due);
         CREATE TABLE IF NOT EXISTS config(provider TEXT PRIMARY KEY,model TEXT,secret TEXT);
         INSERT OR IGNORE INTO config(provider,model,secret) VALUES('openai','gpt-4o-mini',''),('ollama','qwen3:8b','');
         CREATE TABLE IF NOT EXISTS model_profiles(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('openai','ollama')),model TEXT NOT NULL,base_url TEXT NOT NULL DEFAULT 'https://api.openai.com/v1',secret TEXT DEFAULT '',created TEXT);
@@ -499,7 +513,7 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
             mid,
         )
 
-    def attachment_notes(self, mid, limit=3):
+    def attachment_notes(self, mid, limit=8):
         parts = []
         for row in self.rows(
             "SELECT a.* FROM message_attachments m JOIN attachments a ON a.id=m.aid WHERE m.mid=? ORDER BY a.id",
@@ -514,7 +528,8 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
                 )
             elif kind == "text":
                 body = (row["text"] or "")[:3000]
-                parts.append(f"[附件：{row['name']}]\n{body}")
+                note = "（仅前 3000 字）" if len(row["text"] or "")>3000 else ""
+                parts.append(f"[附件：{row['name']}{note}]\n{body}")
             else:
                 parts.append(
                     f"[附件：{row['name']} · {row['mime'] or '未知类型'} · {row['size']} 字节]"

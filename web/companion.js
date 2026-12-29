@@ -100,8 +100,18 @@ async function personal(selected) {
   if (!root.isConnected) return;
   if (p.look_revision !== portrait.profile()?.look_revision || p.address_revision !== portrait.profile()?.address_revision)
     applyIdentity(latest);
+  const currentImage = add(left, "img", "", "currentPortrait");
+  currentImage.src = $("#topPortrait").src;
+  currentImage.alt = p.name;
+  currentImage.width = currentImage.height = 76;
   add(left, "h3", "称呼与语气");
   if(latest.address_info)add(left,"small",latest.address_info+" · 可说“撤销称呼修改”。");
+  if (latest.preferences) {
+    const rules = add(left, "details", "");
+    add(rules, "summary", `启用中的场景偏好 · ${latest.preferences.length} 条`);
+    for (const r of latest.preferences) add(rules, "p", `#${r.id} · ${r.scene} · ${r.rule}`);
+    action(rules, "管理场景偏好", experienceDesk);
+  }
   const form = add(left, "form", "");
   field(form, "助手名字", "name", p.name).maxLength = 20;
   field(form, "怎么称呼你", "address", p.address, "text", false).maxLength = 32;
@@ -144,15 +154,13 @@ async function personal(selected) {
       (key === p.avatar ? " · 正在使用" : "");
     b.setAttribute("aria-pressed", key === current);
     add(b, "small", key ? b.title : "默认形象");
-    if (!key || costumes[key])
-      add(b, "img", "").src = key
-        ? costumePack.avatar(costumes[key])
-        : !p.avatar
-          ? snowPortrait.mainImage()
-          : "/linger-v11/01-idle.png";
-    if (latest.packs[key] || (!costumes[key] && pictures[key]))
-      add(b, "img", "").src =
-        "data:image/png;base64," + (latest.packs[key] || pictures[key]);
+    const thumb = add(b, "img", "");
+    if (key === p.avatar) {
+      thumb.src = currentImage.src;
+      thumb.className = "currentPortrait";
+    } else if (!key) thumb.src = snowPortrait.mainImage();
+    else if (costumes[key]) thumb.src = costumePack.avatar(costumes[key]);
+    else thumb.src = "data:image/png;base64," + (latest.packs[key] || pictures[key]);
   }
   action(left, "导出选中头像", async () => {
     if (!current) throw Error("请选择已上传的头像");

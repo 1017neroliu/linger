@@ -7,6 +7,8 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
+import stat
 import tempfile
 from pathlib import Path
 from cryptography.fernet import Fernet
@@ -21,6 +23,109 @@ MAGIC = b"LINGER4\0"
 LIMIT = 64 * 1024 * 1024
 
 
+# 仅排除供应商加密元数据中的非独立子串，其他字段仍逐一核对。
+CREDENTIAL = re.compile(
+    rb"""(?i)sk-[\w-]{8,}|xoxb-[\w-]{8,}|(?:api[_-]?key|password|access_token|bot_token)\s*["']?\s*[:=]\s*["']?[\w-]{6,}"""
+)
+
+
+def encrypted_payload(value):
+    # 仅识别供应商使用的 Fernet 封装结构，不持有解密密钥，也不判断签名真伪。
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[a-zA-Z0-9_-]{98,}={0,2}", value
+    ):
+        return False
+    try:
+        packet = base64.b64decode(value, altchars=b"-_", validate=True)
+    except ValueError:
+        return False
+    return (
+        packet[0] == 128
+        and len(packet) >= 73
+        and (len(packet) - 57) % 16 == 0
+        and not re.search(r"(?i)(?<![a-z0-9_])(?:sk-|xoxb-)", value)
+    )
+
+
+def session_risk(raw):
+    if not CREDENTIAL.search(raw):
+        return False
+    try:
+        row = json.loads(raw)
+        message = row.get("message") if isinstance(row, dict) else None
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            return True
+        for item in message.get("content", []):
+            if (
+                not isinstance(item, dict)
+                or item.get("type") != "thinking"
+                or not isinstance(item.get("thinkingSignature"), str)
+            ):
+                continue
+            try:
+                signature = json.loads(item["thinkingSignature"])
+            except ValueError:
+                continue
+            if not isinstance(signature, dict):
+                continue
+            opaque = signature.get("encrypted_content")
+            if encrypted_payload(opaque):
+                signature.pop("encrypted_content")
+                item["thinkingSignature"] = signature
+        return bool(CREDENTIAL.search(json.dumps(row, ensure_ascii=False).encode()))
+    except (ValueError, TypeError, RecursionError):
+        return True
+
+
+def pi_check(root):
+    folder = Path(root) / "pi"
+    if not folder.is_dir() or folder.is_symlink():
+        return "Pi 会话日志 · 无可检查的本地目录"
+    modes = set()
+    risk = encrypted = False
+    for file in folder.glob("*.jsonl"):
+        if file.is_symlink() or not file.is_file():
+            continue
+        modes.add(format(stat.S_IMODE(file.stat().st_mode), "04o"))
+        with file.open("rb") as stream:
+            for line in stream:
+                if session_risk(line):
+                    risk = True
+                elif CREDENTIAL.search(line):
+                    encrypted = True
+    tracking = "未核实"
+    try:
+        repo = Path(__file__).resolve().parent
+        relative = folder.resolve().relative_to(repo).as_posix()
+
+        def tracked(*args):
+            return bool(
+                subprocess.check_output(
+                    ["git", "-C", str(repo), *args, "--", relative],
+                    stderr=subprocess.DEVNULL,
+                    timeout=4,
+                )
+            )
+
+        tracking = (
+            "已跟踪"
+            if tracked("ls-files")
+            else "历史曾跟踪"
+            if tracked("log", "--all", "-1", "--format=%H")
+            else "当前与可见历史均未跟踪"
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    migration = (
+        "疑似明文，待本机核对。迁移与旧副本清除尚未确认，若有效需轮换"
+        if risk
+        else "未检出独立明文凭据，未迁移，无已确认旧明文副本需清除，无此项轮换依据"
+    )
+    if encrypted:
+        migration += " · 已区分助手加密元数据内部的格式命中"
+    return f'Pi 会话日志 · 目录 {stat.S_IMODE(folder.stat().st_mode):04o} · 文件 {"、".join(sorted(modes)) or "无"} · 版本库 {tracking} · 应用逻辑备份不含会话日志，外部副本未知 · {migration}'
+
+
 def inspect(root):
     root = Path(root)
     issues = []
@@ -28,7 +133,13 @@ def inspect(root):
         return ["请指定真实的灵儿数据目录"]
 
     def check(p):
-        label = "数据目录" if p == root else str(p.relative_to(root))
+        label = (
+            "数据目录"
+            if p == root
+            else "Pi 会话目录或文件"
+            if "pi" in p.relative_to(root).parts
+            else str(p.relative_to(root))
+        )
         if p.is_symlink():
             issues.append(label + " 存在软链接，请移除链接并恢复本地副本")
             return
@@ -44,15 +155,20 @@ def inspect(root):
             and p.suffix not in (".sqlite", ".key")
             and "attachments" not in p.relative_to(root).parts
         ):
-            if 'auth.json' in p.name.lower():
-                issues.append(label+' 凭据文件名命中，未读取内容。核对来源、权限和存储方式')
+            if "auth.json" in p.name.lower():
+                issues.append(
+                    label + " 凭据文件名命中，未读取内容。核对来源、权限和存储方式"
+                )
                 return
             with p.open("rb") as f:
-                if re.search(
-                    rb'(?i)sk-[\w-]{8,}|xoxb-[\w-]{8,}|(?:api[_-]?key|password|access_token|bot_token)\s*["\x27]?\s*[:=]\s*["\x27]?[\w-]{6,}',
-                    f.read(1048576),
-                ):
-                    issues.append(label + " 内容特征命中，疑似明文凭据。请在本机核对是否为示例，若确为凭据请迁移并轮换")
+                if p.parent == root / "pi" and p.suffix == ".jsonl":
+                    if any(session_risk(line) for line in f):
+                        issues.append("Pi 会话日志存在疑似明文凭据，请在本机核对")
+                elif CREDENTIAL.search(f.read(1048576)):
+                    issues.append(
+                        label
+                        + " 内容特征命中，疑似明文凭据。请在本机核对是否为示例，若确为凭据请迁移并轮换"
+                    )
 
     check(root)
     if (root / "linger.sqlite").is_symlink():
@@ -113,7 +229,7 @@ def tables(db):
     return [
         x[0]
         for x in db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'recall_*'"
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'recall_*' AND name NOT IN ('task_checkpoints','task_recovery','recipe_usage','recipe_dismissed','improvement_tasks')"
         )
     ]
 
@@ -189,6 +305,9 @@ def restore(blob, password, target, *, ledger=()):
             data = doc["data"]
             allowed = set(tables(db))
             optional = {
+                "usage_context",
+                "pi_meter",
+                "failure_details",
                 "model_roles",
                 "memory_candidates",
                 "memory_summaries",

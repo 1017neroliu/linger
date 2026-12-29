@@ -138,15 +138,16 @@ def routes(app, store):
     async def preview(req: Request):
         if req.scope:
             return resume(store, req.scope)
-        from tools import file_path
-
-        names = []
-        for path in store.workspace.iterdir():
-            if path.name not in req.goal or store.clean(path.name) != path.name:
-                continue
-            try:
-                if file_path(store, path.name).is_file():
-                    names.append(path.name)
-            except (ValueError, OSError):
-                continue
-        return infer(req.goal, sorted(names))
+        # 建议阶段仅解析用户显式给出的文件名，存在性与内容由执行时审批。
+        inputs = OUTPUT.sub("", req.goal)
+        names = set(QUOTED.findall(inputs))
+        for clause in re.split(
+            r"[，,。！；;\n]|(?:然后|并且|以及)", QUOTED.sub(" ", inputs)
+        ):
+            clause = re.sub(
+                r"^(?:请|帮我|麻烦|先|再|并|读取|阅读|读|对比|比较|分析|查看|打开|把|将|从|\s)+",
+                "",
+                clause,
+            )
+            names.update(re.findall(r"[\w-][\w.-]{0,110}\.[a-zA-Z0-9]{1,8}", clause))
+        return infer(req.goal, sorted(n for n in names if store.clean(n) == n))

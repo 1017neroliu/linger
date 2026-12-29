@@ -7,8 +7,24 @@ const provider = $("#provider"),
 let simulate = false,
   sid = 0,
   data,
-  controller,
-  draft;
+  controller;
+const quickReads = $("#quickReads");
+quickReads.checked = localStorage.getItem("linger.quickReads") !== "0";
+quickReads.onchange = () => localStorage.setItem("linger.quickReads", quickReads.checked ? "1" : "0");
+window.addEventListener("storage", (event) => {
+  if (event.key === "linger.quickReads" || event.key === null)
+    quickReads.checked = event.newValue !== "0";
+});
+const askExtraMemory = $("#askExtraMemory");
+const memoryPromptKey = "linger.askExtraMemory";
+askExtraMemory.checked = localStorage.getItem(memoryPromptKey) === "1";
+askExtraMemory.onchange = () => {
+  localStorage.setItem(memoryPromptKey, askExtraMemory.checked ? "1" : "0");
+};
+window.addEventListener("storage", (event) => {
+  if (event.key === memoryPromptKey || event.key === null)
+    askExtraMemory.checked = event.newValue === "1";
+});
 const pendingFiles = [];
 let uploadSession = 0, uploading = false;
 const attachmentUrls = new Map();
@@ -126,6 +142,20 @@ function renderAttachments(host, rows, beforeActions = false) {
         ? Math.ceil(a.size / 1024) + " KB"
         : a.size + " B";
     add(item, "small", size);
+    if (/\.(?:jsonl|ndjson)$/i.test(a.name)) {
+      const preview = action(item, "预览", async () => {
+        const session = sid;
+        preview.disabled = true;
+        try {
+          const result = await api(`attachments/${a.id}/preview?sid=${session || 0}`);
+          if (!item.isConnected || session !== sid) return;
+          modal("JSONL 预览");
+          add(panel, "strong", a.name);
+          renderMarkdown(add(panel, "div", ""), result.content);
+        } finally { preview.disabled = false; }
+      });
+      preview.title = "在本机查看 JSONL 内容和行数";
+    }
     if (!beforeActions) {
       const remove = add(item, "button", "", "attachmentRemove");
       remove.type = "button";
@@ -172,29 +202,113 @@ async function api(path, body, stream = false, signal) {
     body: JSON.stringify(body),
     signal: stream ? controller.signal : signal,
   });
-  if (!res.ok) {
-    const error = Error(friendlyError((await res.json().catch(() => ({}))).detail));
-    error.status = res.status;
-    error.request = res.headers.get('X-Linger-Request');
-    throw error;
-  }
+  if (!res.ok) throw await requestError(res);
   return stream ? res : res.json();
 }
-function failureCard(reason,id){
-  const el=message("error",reason);
-  const [layer,next,retry]= /路径|目录|授权/.test(reason)?["路径授权","核对路径并重新指定授权目录",false]:/预算|额度|限流/.test(reason)?["用量与预算","核对上限或稍后重试",true]:/命令|工具/.test(reason)?["工具执行","核对工具范围，改用受支持的操作",false]:["对话服务","先检查连接及操作记录",true];
-  add(el,"small",`${layer} · 请求 ${id||"未连接"} · ${retry?"可手动重试":"需调整输入"} · ${next}`);
-  if(id)action(el,"查看操作记录",()=>$("#audit").click());
+async function requestError(res) {
+  const error = Error(friendlyError((await res.json().catch(() => ({})))?.detail));
+  error.status = res.status;
+  error.request = res.headers.get("X-Linger-Request");
+  return error;
+}
+// 路径重发只属于当前草稿。历史诊断保留文字，撤销所有可操作控件。
+function expireFailure(card) {
+  for (const button of card.querySelectorAll("button")) {
+    button.disabled = true;
+    button.onclick = null;
+    button.remove();
+  }
+  if (card.hasAttribute("data-retry-path")) card.remove();
+}
+function expireChatFailures() {
+  log.querySelectorAll(".failureCard").forEach(expireFailure);
+}
+input.addEventListener("input", () => {
+  log.querySelectorAll(".failureCard[data-retry-path]").forEach(expireFailure);
+});
+function failureCard(reason,id,detail={},fallbackModel="未调用",host=null) {
+  const el=host ? add(host,"div",reason,"error") : message("error",reason);
+  el.setAttribute("role","alert");
+  el.classList.add("failureCard");
+  const path=/路径|目录|授权|项目/.test(reason);
+  const run=detail.id || id || `客户端-${crypto.randomUUID()}`;
+  const key = `linger.failure.closed.${run}`;
+  function closeFailure() {
+    el.replaceChildren(document.createTextNode("错误详情已关闭"));
+    el.className = "notice closedFailure";
+    el.removeAttribute("role");
+    el.removeAttribute("data-retry-path");
+    if (detail.id || id) localStorage.setItem(key, "1");
+  }
+  if (localStorage.getItem(key)) {
+    closeFailure();
+    return el;
+  }
+  // 收起入口独立于会过期的重试、复制和审计动作。
+  const dismiss = add(el, "span", "关闭错误详情", "dismissFailure");
+  dismiss.setAttribute("role", "button");
+  dismiss.tabIndex = 0;
+  dismiss.onclick = closeFailure;
+  dismiss.onkeydown = event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      closeFailure();
+    }
+  };
+  const fields=[
+    ["阶段",detail.stage || (path?"路径授权":"请求处理")],
+    ["模型 / 工具",`${detail.model || fallbackModel} / ${detail.tool || (path?"路径解析":"无")}`],
+    ["错误类别",detail.category || (path?"路径或权限":/超时|网络|中断/.test(reason)?"连接异常":"请求失败")],
+    ["副作用",detail.effects || (id?"未执行任务操作":"未确认，请先查看操作记录")],
+    ["已完成",detail.completed || "无已确认步骤"],
+    ["未完成",detail.pending || (path?"访问指定目标":"取得完整回答")],
+    ["下一步",detail.next || (path?"核对路径及授权范围，或按普通文本发送":"检查连接及操作记录后再试")],
+    ["运行标识",run],
+  ];
+  for (const [label,value] of fields) add(el,"div",`${label} · ${value}`);
+  action(el,"复制运行标识",e=>copyText(run,e.currentTarget));
+  if (/^[0-9a-f]{12}$/.test(run)) {
+    const records = add(el, "div", "", "requestRecords");
+    records.setAttribute("aria-live", "polite");
+    const button = action(el, "查看本次请求记录", async () => {
+      button.disabled = true;
+      records.textContent = "正在查询…";
+      try {
+        const events = await api(`audit/${run}`);
+        records.textContent = events.length ? "本次请求 · 脱敏记录" : "暂无本次请求记录，可稍后刷新。";
+        for (const event of events) {
+          add(records, "div", `${new Date(event.time).toLocaleString()} · ${event.summary}`);
+        }
+      } catch {
+        records.textContent = "请求记录暂时不可用，请稍后重试。";
+      } finally {
+        button.disabled = false;
+        button.textContent = "刷新本次请求记录";
+      }
+    });
+  }
+  if(id||detail.id)action(el,"查看操作记录",()=>$("#audit").click());
   return el;
 }
 function warn(e) {
   const notice = friendlyError(e?.message);
-  if (dialog.open) $("#warning").textContent = notice;
-  else if (!$("#inboxView").hidden) add($("#inboxView"), "p", notice, "error");
-  else {
-    $("#intro").hidden = true;
-    message("error", notice);
-  }
+  const host = dialog.open ? $("#warning") : !$("#inboxView").hidden ? $("#inboxView") : null;
+  if (dialog.open) host.replaceChildren();
+  if (!host) $("#intro").hidden = true;
+  const advice = {
+    403: "核对当前访问权限后再试",
+    404: "刷新页面并核对目标是否仍存在",
+    409: "刷新当前状态，确认没有重复操作后再试",
+    422: "修正输入后再提交",
+    429: "检查用量与额度，稍后再试",
+  };
+  failureCard(notice, e?.request, {
+    stage: dialog.open ? "面板操作" : "请求处理",
+    category: e?.status ? `HTTP ${e.status}` : undefined,
+    effects: "操作结果未确认，请先核对当前状态",
+    pending: "完成当前操作",
+    next: advice[e?.status] || (e?.status >= 500 ? "先查本次请求记录，确认操作未生效后再试" : undefined),
+  }, "未确认", host);
 }
 window.onunhandledrejection = (e) => warn(e.reason);
 const conversation = $("#conversation");
@@ -203,7 +317,8 @@ let followLatest = true;
 function scroll() {
   followLatest = true;
   latestMessage.hidden = true;
-  conversation.scrollTop = conversation.scrollHeight;
+  conversation.scrollTop = $("#intro").hidden || $("#dresser").classList.contains("chat-fitting")
+    ? conversation.scrollHeight : 0;
 }
 latestMessage.onclick = scroll;
 conversation.addEventListener("scroll", () => {
@@ -567,7 +682,8 @@ async function openSession(id) {
           /^(未知记忆文件|已拒绝或确认超时，未执行|已拦截命令.*)。已保留/.test(
             m.content,
           );
-        const el = m.decision
+        const el = m.failure ? failureCard(m.content,m.failure.id,m.failure)
+          : !legacy && m.role === "error" ? failureCard(m.content,null,{id:`历史消息-${m.id}`,model:m.model || "历史未记录",tool:"历史未记录",effects:"历史未记录，请核对操作记录",pending:"历史未记录"}) : m.decision
           ? decisionCard(m.decision, m === last)
           : legacy
             ? message(
@@ -578,6 +694,7 @@ async function openSession(id) {
             : m.role === "user"
               ? userMessage(m.content, m.attachments || [], m.feedback || null)
               : message(m.role, m.content);
+        if (el.classList.contains("failureCard") && m !== rows.at(-1)) expireFailure(el);
         el.dataset.mid = m.id;
         const src =
           m.role === "assistant" || m.role === "partial"
@@ -602,6 +719,11 @@ async function openSession(id) {
 $("#menu").onclick = () => $("aside").classList.add("open");
 $("#hide").onclick = () => $("aside").classList.remove("open");
 $("#new").onclick = () => openSession(0);
+function refreshStyle(name) {
+  for (const link of document.querySelectorAll('link[rel=stylesheet]')) {
+    if (new URL(link.href).pathname === "/" + name) link.href = `/${name}?v=${Date.now()}`;
+  }
+}
 function approval(v) {
   const box = $("#approval");
   box.parentElement.scrollTop = 0;
@@ -611,11 +733,16 @@ function approval(v) {
   localReader.stop();
   if (reading) readAloud("",reading);
   const verb = {
-    read: "读取指定工作区文件并发送给云端模型",
+    read: "将核对过的工作区输入发送给云端模型",
     facts: "向模型补充已确认事实（拒绝后仍按普通对话发送）",
     detach: "解除当前项目关联",
     cancel_reminder: "取消这条提醒",
     disable_rule: "停用这条偏好",
+    path_check: "本次只读路径检查",
+    subtask_network: "授权子任务读取公开网页",
+    subtask_plan: "确认分析计划",
+    save_pipeline: "保存并启用文本处理技能",
+    run_transform: "在隔离沙箱中处理本次文本",
     root: "授权当前工作目录",
     share_result:"核对发给模型的授权目录内容",
     address: "更新称呼", undo_address: "恢复上次称呼",
@@ -630,8 +757,11 @@ function approval(v) {
     pi_command: "运行项目检查命令，请核对命令",
     pi_verify: "隔离运行原版与候选固定测试",
     pi_edit: "写入项目文件，请核对差异",
+    pi_create_batch: "批量新建项目文件，请逐项核对差异",
     write: v.overwrite ? "覆盖已有文件（旧内容将丢失）" : "创建文件",
     remember: "追加记忆",
+    correct_memory: "核对并更新个人资料",
+    forget_memory: "移除所列记忆并排除关联历史（保留原始聊天）",
     artifact: "保存到本次对话和产物库",
     shell: "运行命令",
     fetch: "访问网页",
@@ -657,8 +787,10 @@ function approval(v) {
   for (const [k, value] of Object.entries(shown)) {
     if(k==="界面预览" && Array.isArray(value)){
       value.forEach((src,i)=>{
-        if(typeof src!=="string"||!src.startsWith("data:image/jpeg;base64,"))return;
-        const caption=["原版桌面","原版手机","候选桌面","候选手机"][i];
+        if(typeof src!=="string"||!/^data:image\/(jpeg|png);base64,/.test(src))return;
+        const half = value.length / 2;
+        const view = half === 8 ? Math.floor((i % half) / 2) : i % half;
+        const caption = [i < half ? "原版" : "候选", half >= 4 && (view < 2 ? "浅色" : "深色"), view % 2 ? "手机" : "桌面", half === 8 && (i % 2 ? "审批" : "首页")].filter(Boolean).join(" · ");
         add(box,"strong",caption);
         const img=add(box,"img","");img.src=src;img.alt=caption;img.style.maxWidth="100%";
       });
@@ -717,6 +849,14 @@ function approval(v) {
           : value,
     );
   }
+  let unattended;
+  if (["subtask_network", "subtask_plan"].includes(v.tool)) {
+    const label = add(box, "label", "");
+    unattended = add(label, "input", "");
+    unattended.type = "checkbox";
+    unattended.name = "unattended";
+    label.append("作为新任务在后台运行，断线或重启后自动恢复。30 分钟内最多恢复两次，共用原预算，可能计费。结果回到原对话，不自动保存报告。可在任务中心的执行记录中取消。");
+  }
   for (const accept of [false, true])
     add(
       box,
@@ -724,7 +864,7 @@ function approval(v) {
       accept ? "确认一次" : "拒绝",
       accept ? "primary" : "",
     ).onclick = async () => {
-      await api("decision", { accept, token: v.token });
+      await api("decision", { accept, token: v.token, unattended: !!unattended?.checked });
     };
 }
 function busy(on) {
@@ -775,10 +915,7 @@ $("#attachInput").onchange = async (e) => {
         headers: { "X-Linger": "1" },
         body: form,
       });
-      if (!res.ok)
-        throw Error(
-          friendlyError((await res.json().catch(() => ({}))).detail),
-        );
+      if (!res.ok) throw await requestError(res);
       const attachment = await res.json();
       if (session !== uploadSession) {
         await api(`attachments/${attachment.id}/delete`, {});
@@ -803,6 +940,7 @@ $("#chat").onsubmit = async (e) => {
     return;
   }
   if (portrait.command(input.value.trim())) {
+    expireChatFailures();
     input.value = "";
     return;
   }
@@ -834,7 +972,9 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
   if (uploading) return warn(Error("请等待附件上传完成"));
   if ((!text && !pendingFiles.length) || controller) return;
   if (resume && !text) return;
-  const pathRequest = typed && /(?:^|[\s“「《`"'，：:]|(?:分析|查看|读取|打开|检查|看一下)(?=\/(?:home|tmp|srv|opt|mnt)\/))~?\/(?![\s/])/.test(text) && !/^\/(?:执行|研究|写入|改进|提醒|回忆|记住|搜索|抓取|浏览|命令|MCP)\s/.test(text);
+  expireChatFailures();
+  // 这里只跳过可能抢先处理路径的计划建议，目标判定统一由聊天服务完成。
+  const pathRequest = typed && (text.includes("/") || /下载目录|下载文件夹|当前目录|目录树|第[一二三四五六\d]+个文件/.test(text));
   if (!plain && !handoff && !resume && !pendingFiles.length && !text.startsWith("/") && !pathRequest) {
     if (typed && /^(昨天|上次|之前|刚才)?.{0,10}(做到哪|项目进度)/.test(text) && currentProject() && data.projects[currentProject()]) return timelineDesk();
     if (providerKind() !== "offline" && !/^(?:以后|今天|明天|后天|每天|每周)/.test(text) && localPlanCandidate(text)) {
@@ -851,14 +991,13 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
       if (goal) goal.value = text.slice(0,240);
       return;
     }
-    if (providerKind() !== "offline" && /研究|查资料|搜索|调研/.test(text) && /比较|对比|多个来源|报告/.test(text) && confirm("开启多步研究？联网与保存操作逐次确认。取消则普通回答。")) text = "/研究 " + text;
+    if (!quickReads.checked && providerKind() !== "offline" && /研究|查资料|搜索|调研/.test(text) && /比较|对比|多个来源|报告/.test(text) && confirm("开启多步研究？联网与保存操作逐次确认。取消则普通回答。")) text = "/研究 " + text;
   }
   if (!literal && !handoff && !resume && !pendingFiles.length && /^\/(项目|改进) /.test(text) && !/~?\/[^\s/]+\//.test(text)) {
     const key = data.self_project || Object.keys(data.projects)[0];
     if (!key) return warn(Error("请在问题中指定服务器项目路径"));
     return projectHandoff(text,key);
   }
-  if(typed && pendingFiles.length && pathRequest) return warn(Error("访问服务器路径时请先移除上传附件"));
   portrait.dismiss();
   let declined = false,
     failed = false,
@@ -878,7 +1017,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
   busy(true);
   window.dispatchEvent(new CustomEvent("linger-state", { detail: "warming" }));
   $("#intro").hidden = true;
-  if (!resume) input.value = "";
+  if (!resume) { input.value = ""; syncRequired(); }
   const started = performance.now();
   let received = 0,
     phase = "连接中";
@@ -901,7 +1040,8 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
   let reply,
     buf = "",
     finished = false;
-  let answerSource = providerSource(provider.value);
+  let fileChoices;
+  let answerSource = providerSource(provider.value), requestId;
   const useRouter = automatic && typed && !plain && !handoff && !resume && !continuation && !review && !sentAttachments.length && !text.startsWith("/");
   try {
     const res = await api(
@@ -912,6 +1052,8 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
         provider: useRouter ? "auto" : provider.value,
         routing_revision: useRouter ? data.model_roles.revision : undefined,
         unified: true,
+        ask_extra_memory: askExtraMemory.checked,
+        quick_reads: quickReads.checked,
         auto_route: !!typed, literal,
         project: handoff?.key || "",
         continuation,
@@ -926,7 +1068,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
       },
       true,
     );
-    const requestId=res.headers.get("X-Linger-Request");
+    requestId=res.headers.get("X-Linger-Request");
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     while (true) {
       const { done, value } = await reader.read();
@@ -934,7 +1076,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
       const lines = (buf + value).split("\n");
       buf = lines.pop();
       for (const line of lines) {
-        const { kind, value: v } = JSON.parse(line);
+        const { kind, value: v, failure } = JSON.parse(line);
         if (kind === "sid") {
           sid = v;
           localStorage.setItem("linger.last", String(sid));
@@ -959,8 +1101,13 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
             renderTray();
             syncRequired();
           }
+        } else if (kind === "clear_file_choices") {
+          log.querySelectorAll(".filePicker").forEach(picker => picker.remove());
+          fileChoices = null;
+        } else if (kind === "file_choices") {
+          fileChoices = v;
         } else if (kind === "refresh_style") {
-          for(const link of document.querySelectorAll('link[rel=stylesheet]'))if(new URL(link.href).pathname==="/"+v)link.href="/"+v+"?v="+Date.now();
+          refreshStyle(v);
         } else if (kind === "identity") {
           applyIdentity(await api("profile"));
         } else if (kind === "route") {
@@ -999,38 +1146,41 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
           approval(v);
         } else if (kind === "close") approval(null);
         else if (kind === "text") {
+          if (!reply && failed) expireChatFailures();
           received += v.length;
           portrait.pulse(v.length);
           reply ??= streamReply(answerSource);
           reply.append(v);
         } else {
-          if (kind === "error") failed = true;
+          if (kind === "error" || failure) failed = true;
           if (kind === "notice") declined = true;
           reply?.finish(kind === "error");
           reply = null;
-          if(kind==="error") failureCard(v,requestId); else message(kind, v);
+          if(kind==="error" || failure) failureCard(v,requestId,failure,answerSource); else message(kind, v);
         }
       }
     }
     if (!finished) throw Error("连接中断，请查看操作记录");
+    return !failed && !declined && accepted;
   } catch (err) {
     failed = true;
-    if (!accepted && !input.value && !resume) input.value = text;
-    if(err.name==="AbortError")message("error","已停止生成");
+    if(err.name==="AbortError")failureCard("已停止生成",requestId,{stage:phase,category:"用户中止",model:answerSource,effects:"已完成动作不会自动撤销，请检查操作记录",completed:`已接收 ${received} 字`,pending:"剩余步骤",next:"核对回执后决定是否继续"});
     else {
-      const card=failureCard(err.message,err.request);
+      const card=failureCard(err.message,err.request||requestId,accepted || err.status >= 500 ? {effects:"结果未确认，请检查操作记录",completed:`已收到 ${received} 字`,model:answerSource}:{model:"未调用（已选 "+answerSource+"）"});
       if(!accepted && !literal && !resume && !sentAttachments.length && /路径|目录|项目|授权/.test(err.message)){
-        action(card,"按普通文本发送",()=>{
-          if(providerKind()==="offline")return warn(Error("请先选择聊天模型"));
-          if(input.value.trim()!==text||pendingFiles.length)return warn(Error("输入已变化，请重新发送"));
+        action(card,"按普通文本发送",async()=>{
+          if(providerKind()==="offline")return hint.textContent="请先选择聊天模型";
+          if(input.value.trim()||pendingFiles.length)return hint.textContent="输入已变化，请重新发送";
           return sendChat(text,null,"",true,false,null,null,true);
         });
-        add(card,"small","仅把文本和普通对话上下文交给当前模型，不读取路径或执行工具。");
+        card.dataset.retryPath="";
+        const hint=add(card,"small","仅把文本和普通对话上下文交给当前模型，不读取路径或执行工具。");
       }
     }
   } finally {
     clearInterval(timer);
     reply?.finish(!finished);
+    if (finished && reply && fileChoices) showFileChoices(reply.el, fileChoices);
     controller = null;
     approval(null);
     busy(false);
@@ -1116,41 +1266,67 @@ $("#memory").onclick = () => openNotes();
 async function openNotes(name = "USER.md") {
   modal("记忆手册");
   const select = add(panel, "select", "");
-  const [notes,identity]=await Promise.all([api("notes"),api("profile")]);
-  if(identity.address_info)add(panel,"p",identity.address_info+" · 可在称呼设置修改，或说“撤销称呼修改”。");
+  const [notes, identity, saved] = await Promise.all([
+    api("notes"),
+    api("profile"),
+    api("memory/summaries"),
+  ]);
   if (!select.isConnected) return;
   select.ariaLabel = "记忆文件";
-  for (const key of Object.keys(notes)) {
-    const label =
-      { "USER.md": "用户档案", "MEMORY.md": "长期记忆" }[key] || "日记";
-    add(
-      select,
-      "option",
-      label === "日记" ? label + " · " + key.slice(0, 10) : label,
-    ).value = key;
-  }
-  select.value = name;
-  const hint = add(panel, "p", "");
-  const field = add(panel, "textarea", "");
+  const address = add(panel, "p", identity.address_info || "");
+  const generated = add(panel, "div", "");
+  const editor = add(panel, "details", "");
+  const caption = add(editor, "summary", "");
+  const field = add(editor, "textarea", "");
   field.maxLength = 12000;
   field.ariaLabel = "记忆内容";
-  select.onchange = () => {
-    hint.textContent =
-      select.value === "MEMORY.md"
-        ? "这里已是长期记忆，直接保存即可，无需再次整理。"
-        : (select.value === "USER.md"
-            ? "在设置的「整理记忆」中点击「立即整理」可提取本档案中的标记行。"
-            : "手动或定期整理会提取本日记中的标记行。") +
-          "每条单独一行，例如「长期：学习人工智能 Agent 技术」。";
-    draft = notes[select.value];
-    field.value = draft;
-  };
-  select.onchange();
-  add(panel, "button", "保存修改", "primary").onclick = async () => {
+  const saveNote = add(editor, "button", "保存修改", "primary");
+  const drafts = new Map();
+  field.oninput = () => drafts.set(select.value, field.value);
+
+  function listNotes() {
+    const current = select.value || name;
+    const files = new Set([...Object.keys(notes), ...saved.map(r => r.file)]);
+    const days = [...files].filter(key => /^\d{4}-\d{2}-\d{2}\.md$/.test(key)).sort().reverse();
+    select.replaceChildren();
+    for (const key of ["USER.md", "MEMORY.md", ...days]) {
+      const rows = saved.filter(r => r.file === key);
+      const count = rows.filter(r => r.state === "已保存").length;
+      const labels = [summaryFile(key)];
+      if (count) labels.push(`已保存 ${count} 条`);
+      if (rows.length > count) labels.push(`待确认 ${rows.length - count} 条`);
+      if (notes[key]?.trim()) labels.push("有手写笔记");
+      add(select, "option", labels.join(" · ")).value = key;
+    }
+    select.value = files.has(current) ? current : "USER.md";
+  }
+  function showNotes() {
+    const key = select.value;
+    address.textContent = key === "USER.md" && identity.address_info
+      ? identity.address_info + " · 可在称呼设置修改，或说“撤销称呼修改”。" : "";
+    const hasText = !!notes[key]?.trim();
+    const hasSummaries = saved.some(r => r.file === key);
+    renderSummaries(generated, key, saved, () => {
+      if (!select.isConnected) return;
+      listNotes();
+      showNotes();
+    });
+    if (!hasText && !hasSummaries) {
+      add(generated, "p", `${summaryFile(key)}还没有记录。可从「整理记忆」核对历史资料，或在下方手写。`);
+    }
+    editor.hidden = !Object.hasOwn(notes, key);
+    editor.open = hasText || drafts.has(key) || !hasSummaries;
+    caption.textContent = hasText ? "手写笔记 · 仅修改下方内容" : "添加手写笔记";
+    field.value = drafts.get(key) ?? notes[key] ?? "";
+  }
+  select.onchange = showNotes;
+  listNotes();
+  showNotes();
+  saveNote.onclick = async () => {
     await api("note", {
       name: select.value,
       content: field.value,
-      original: draft,
+      original: notes[select.value],
     });
     dialog.close();
     daily.sync();

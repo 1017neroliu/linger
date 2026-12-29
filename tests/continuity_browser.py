@@ -136,6 +136,7 @@ async def run(root, out):
             await page.locator(".outlineReview", has_text="引用进展").wait_for()
             await shot("outline")
             await click("确认并执行")
+            await page.locator("#approval", has_text="本次只读路径检查").locator(".primary").click()
             await page.wait_for_selector("#approval .primary")
             await page.click("#approval .primary")
             await page.wait_for_selector("#new:enabled")

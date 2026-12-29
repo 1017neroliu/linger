@@ -151,6 +151,21 @@ async function experienceDesk() {
   action(container, "返回任务中心", tasks);
   const info = await api("experience");
   if (!container.isConnected) return;
+  for (const item of info.skill_candidates || []) {
+    const box = card(container, "建议保存为技能", `近 30 天在 ${item.sessions} 个会话成功 ${item.successes}/${item.runs} 次，平均耗时 ${item.ms} 毫秒。`);
+    add(box,"pre",item.body);
+    const name=field(box,"技能名称","recipeName","","text",false);
+    name.maxLength=40;
+    async function decide(save) {
+      const value=name.value.trim();
+      if (save && !value) return name.focus();
+      if (save && !await confirmChange("保存并启用技能",`运行方式：/运行技能 ${value}。仅保存方法与合成示例。`,"确认保存")) return;
+      await api(`skill-candidates/${item.recipe}`,{name:save?value:"",latest:item.latest,version:item.version});
+      await experienceDesk();
+    }
+    action(box,"保存并启用",()=>decide(true));
+    action(box,"暂不保存",()=>decide(false));
+  }
   function edit(box, item = {}) {
     if (box.querySelector("form")) return;
     const f = add(box, "form", "");
@@ -284,13 +299,27 @@ async function recoveryDesk() {
   add(
     container,
     "p",
-    "输入 /改进 加问题描述，可请 Pi 为记忆模块或界面样式生成单文件候选。写回前需通过固定回归并确认差异。应用或恢复后请在空闲时重启服务。",
+    "输入 /改进 加问题描述，可请 Pi 修改一个记忆模块或一组界面样式。隔离评估后确认差异，样式自动刷新，记忆代码需要重启服务。",
   );
   const [info, points] = await Promise.all([
     api("experience"),
     api("recovery"),
   ]);
   if (!container.isConnected) return;
+  for (const issue of info.proposals || []) {
+    const box=card(container,`${issue.priority} · ${issue.kind} · 七天内 ${issue.hits} 次`,issue.proposal);
+    action(box,"核对改进任务",()=>{
+      if (controller || input.value.trim() || pendingFiles.length) return warn(Error("请先处理当前草稿或附件"));
+      dialog.close();
+      input.value=`/改进 ${issue.kind}：${issue.proposal}`;
+      input.dispatchEvent(new Event("input"));
+      input.focus();
+    });
+    action(box,"忽略本批",async()=>{
+      await api(`improvements/${encodeURIComponent(issue.kind)}/dismiss`,{latest:issue.latest});
+      await recoveryDesk();
+    });
+  }
   for (const issue of info.issues) {
     const box = card(container, `重复反馈 · ${issue.n} 次`, issue.reason);
     action(box, "填入改进请求", () => {
@@ -306,21 +335,35 @@ async function recoveryDesk() {
       point.file + (point.reason ? " · " + point.reason : ""),
       new Date(point.stamp * 1000).toLocaleString() + " · " + point.candidate,
     );
+    if (point.status) {
+      add(box, "small", `${point.status} · ${point.quality.状态}`);
+      const details = add(box, "details", "");
+      add(details, "summary", "查看评估记录与版本");
+      add(details, "pre", JSON.stringify({原版: point.baseline, 评估: point.quality, 原版指纹: point.before, 候选指纹: point.version}, null, 2));
+    }
+    if (point.canary) action(box, "灰度启动并观察", async () => {
+      if (!await confirmChange("切换本机服务？", `版本 ${point.version}。先运行独立实例验收，空闲时短暂中断连接并切换。观察 60 秒，健康检查失败会回退文件并重启。`, "确认灰度")) return;
+      await api("recovery/canary",{key:point.key,version:point.version});
+      await recoveryDesk();
+    });
     if (!point.available) {
-      add(box, "p", "文件版本已变化，无法直接恢复。");
+      if (point.canary || ["已回退", "灰度观察中", "等待灰度预检", "等待服务回退"].includes(point.status)) continue;
+      add(box, "p", point.status === "待恢复" ? "发布中断，等待启动核验。" : "文件版本已变化，无法直接恢复。");
       continue;
     }
     action(box, "回滚文件", async () => {
       if (
         !(await confirmChange(
           "恢复文件",
-          `将 ${point.file} 恢复到本次修改前。不会自动重启。`,
+          `将 ${point.file} 恢复到本次修改前。${point.managed ? "空闲核对通过后将重启服务，连接会短暂中断。" : "不会自动重启。"}`,
           "确认回滚",
         ))
       )
         return;
       await api("recovery", point);
-      if(point.file.endsWith(".css"))for(const link of document.querySelectorAll('link[rel=stylesheet]'))if(new URL(link.href).pathname==="/"+point.file.slice(4))link.href=new URL(link.href).pathname+"?v="+Date.now();
+      for (const file of point.files || [point.file]) {
+        if (file.endsWith(".css")) refreshStyle(file.slice(4));
+      }
       await recoveryDesk();
     });
   }
@@ -414,10 +457,10 @@ async function executionDesk(suggestion) {
   }
   form.onchange = compose;
   compose();
-  const names = await api("workspace/files");
+  const names = plan ? plan.files : await api("workspace/files");
   if (!form.isConnected) return;
   if (!names.length)
-    add(files, "small", "工作区暂无可读文本。可用离线指令 /写入 创建。");
+    add(files, "small", plan ? "此计划没有指定输入文件。" : "工作区暂无可读文本。可用离线指令 /写入 创建。");
   for (const name of names) {
     if (plan?.scope && !plan.files.includes(name)) continue;
     const choice = field(files, name, "file", name, "checkbox", false);
@@ -431,16 +474,6 @@ async function executionDesk(suggestion) {
     output.value = plan.output;
     output.readOnly = !!plan.scope;
     compose();
-    const missing = plan.files.filter((n) => !names.includes(n));
-    if (missing.length) {
-      add(
-        form,
-        "p",
-        "无法读取这些文件，请核对工作区与大小：" + missing.join("、"),
-        "error",
-      );
-      return;
-    }
     if (!plan.scope)
       action(form, "仅普通回答", () => {
         if (startingSid !== sid || controller || input.value !== originalInput)
@@ -620,6 +653,15 @@ async function executionHistory() {
         `${labels[item.tool] || item.tool} · ${item.state} ${item.receipt}`,
       );
     if (row.steps) add(box, "p", "待核对 · " + row.steps);
+    if (row.recovery) {
+      add(box, "small", `任务 ${row.recovery.trace} · 已尝试 ${row.recovery.attempts}/3 次`);
+    }
+    if (row.recovery && ["排队中", "分析中", "等待恢复"].includes(row.state)) {
+      action(box, "取消后台分析", async () => {
+        await api(`recovery-tasks/${encodeURIComponent(row.recovery.trace)}/cancel`, {});
+        await executionHistory();
+      });
+    }
     if (row.linked) add(box, "small", "已接续，请查看后续记录");
     else if (
       row.mode === "本地执行" &&

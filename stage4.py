@@ -4,7 +4,6 @@ import asyncio
 import re
 import secrets
 import time
-from typing import Literal
 from contextlib import contextmanager
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -149,7 +148,9 @@ def routes(app, jobs, active):
 
     @app.get("/api/security")
     async def audit():
-        return await asyncio.to_thread(maintenance.inspect, store.root)
+        issues = await asyncio.to_thread(maintenance.inspect, store.root)
+        summary = await asyncio.to_thread(maintenance.pi_check, store.root)
+        return [summary, *(issues or ["未发现已知风险"])]
 
     @app.post("/api/channels/{channel}/config")
     async def configure(channel: Channel, b: Bot):

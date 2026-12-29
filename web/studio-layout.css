@@ -1,0 +1,596 @@
+/* 保留机甲和水墨主题的原有布局。 */
+#toggleNav,
+#quickActions,
+#dailyToggle,
+.bloom,
+.skyLines,
+.historyTitle,
+.sessionTools > svg {
+  display: none;
+}
+.welcome {
+  display: contents;
+}
+.welcome > .indexWarning,
+:root:is([data-theme="studio"], [data-theme="geek"]) #examples .indexWarning {
+  display: none;
+}
+:root:is([data-theme="studio"], [data-theme="geek"]) .welcome > .indexWarning {
+  display: block;
+  max-width: 100%;
+  margin: 14px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+:root[data-theme="studio"] {
+  color-scheme: light;
+  --paper: #fff;
+  --panel: #fff;
+  --soft: #f5f7fb;
+  --ink: #172137;
+  --muted: #627089;
+  --edge: #e1e6ef;
+  --hover: #e9eef8;
+  --accent: #245cdb;
+  --on-primary: white;
+  --primary-hover: #194bc6;
+  --danger: #b53343;
+  --positive-bg: #edf4ff;
+  --positive: #2351ab;
+  --warning: #fff5e0;
+  --bubble: #f0f4fc;
+  --wash: #e7efff;
+  --subtle: #f6f8fc;
+  --elevation: 0 8px 32px #243a6f0e, 0 2px 6px #243a6f08;
+}
+:root[data-theme="geek"] {
+  --paper: #151820;
+  --panel: #1d222d;
+  --soft: #11151d;
+  --ink: #f1f4fc;
+  --muted: #acb7cc;
+  --edge: #343c4d;
+  --hover: #252e40;
+  --accent: #9dbdff;
+  --on-primary: #10244e;
+  --primary-hover: #bad1ff;
+  --positive-bg: #202f4c;
+  --positive: #a4c6ff;
+  --bubble: #263248;
+}
+:root:is([data-theme="studio"], [data-theme="geek"]) {
+  --round: 11px;
+  --avatar: url("/bloom.svg");
+  font-family:
+    "Avenir Next", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC",
+    sans-serif;
+  & body,
+  & main,
+  & header {
+    background: var(--paper);
+    color: var(--ink);
+  }
+  & aside {
+    flex: none;
+    width: clamp(224px, 18vw, 276px);
+    padding: 18px 14px 14px;
+    background: var(--soft);
+    border-right: 1px solid var(--edge);
+  }
+  & .brand {
+    padding: 0 10px 24px;
+    gap: 9px;
+  }
+  & .brand strong {
+    color: var(--ink);
+    font:
+      700 22px/1.3 "Avenir Next",
+      "Trebuchet MS",
+      sans-serif;
+    letter-spacing: -0.8px;
+    text-transform: lowercase;
+  }
+  & .brand strong::first-letter {
+    text-transform: uppercase;
+  }
+  & aside #new {
+    min-height: 43px;
+    margin: 0 0 17px;
+    font-size: 15px;
+    border-radius: 12px;
+  }
+  & .destinations {
+    gap: 3px;
+    margin: 0;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--edge);
+  }
+  & aside .destinations button {
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+  & .destinations button:not([aria-current="true"]) .lineIcon {
+    color: var(--muted);
+  }
+  & .sessionTools {
+    margin: 18px 0 0;
+    position: relative;
+    align-items: center;
+  }
+  & .sessionTools > svg {
+    position: absolute;
+    left: 10px;
+    width: 17px;
+    display: block;
+    color: var(--muted);
+  }
+  & .sessionTools #searchSessions {
+    padding: 8px 8px 8px 34px;
+    font-size: 13px;
+  }
+  & .historyTitle {
+    display: block;
+    margin: 23px 10px 6px;
+    font:
+      500 12px/1.6 "PingFang SC",
+      "Noto Sans CJK SC",
+      sans-serif;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  & nav .sessionItem {
+    margin: 1px 0;
+  }
+  & nav .sessionItem button {
+    font-size: 14px;
+    font-weight: 400;
+  }
+  & nav .emptyState {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+    gap: 8px;
+    padding: 26px 12px;
+  }
+  & footer #companion #face::after {
+    background: var(--accent);
+  }
+  & footer #companion {
+    gap: 10px;
+  }
+  & main header {
+    min-height: 64px;
+    padding: 12px 24px;
+    gap: 10px;
+    border: 0;
+  }
+  & header .chatTitle {
+    font-size: 15px;
+    font-weight: 500;
+  }
+  & header #provider {
+    border: 1px solid var(--edge);
+    background-color: var(--panel);
+    font-size: 14px;
+    color: var(--ink);
+    border-radius: 12px;
+  }
+  & #conversation {
+    padding-inline: clamp(14px, 3cqw, 36px);
+    scrollbar-gutter: stable both-edges;
+  }
+  & main:has(#dresser:not([hidden])) #intro:not([hidden]),
+  & #intro:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 760px);
+    padding: 0;
+    margin: 0 auto;
+  }
+  & .welcome {
+    isolation: isolate;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-height: calc(100cqh - 64px);
+    text-align: center;
+    padding: 40px 0 104px;
+  }
+  & .skyLines {
+    display: block;
+    position: absolute;
+    pointer-events: none;
+    width: min(100%, 100cqw);
+    height: clamp(145px, 27cqh, 260px);
+    top: 29%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: -1;
+    stroke: var(--accent);
+    stroke-width: 0.8;
+    fill: none;
+    opacity: 0.14;
+    mask-image: linear-gradient(
+      90deg,
+      transparent,
+      black 9%,
+      transparent 40% 60%,
+      black 91%,
+      transparent
+    );
+  }
+  & .bloom {
+    display: block;
+    width: clamp(58px, 8.5cqh, 84px);
+    margin: 0 0 20px;
+    filter: drop-shadow(0 8px 15px #3573ff24);
+  }
+  & main #conversation #intro .welcome h1 {
+    font:
+      600 clamp(28px, 4.1cqw, 39px)/1.4 "PingFang SC",
+      "Microsoft YaHei",
+      "Noto Sans CJK SC",
+      sans-serif;
+    color: var(--ink);
+    letter-spacing: -0.025em;
+    margin: 0;
+    max-width: 100%;
+    text-align: center;
+  }
+  & #intro #hint {
+    font-size: 16px;
+    margin: 10px 0 30px;
+    text-align: center;
+  }
+  & .welcome .bottom {
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+  }
+  & main > .bottom {
+    width: min(100%, 816px);
+    padding: 8px 20px 14px;
+  }
+  & main .bottom #chat {
+    position: relative;
+    border: 1px solid color-mix(in srgb, var(--edge) 80%, var(--muted));
+    border-radius: 24px;
+    padding: 18px 14px 12px;
+    background: var(--panel);
+    box-shadow: var(--elevation);
+    text-align: left;
+  }
+  & main .bottom #chat:focus-within {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 3px var(--wash),
+      var(--elevation);
+  }
+  & main .bottom #chat textarea {
+    font: inherit;
+    font-size: 16px;
+    line-height: 1.65;
+    min-height: 48px;
+    margin: 0 0 10px;
+    padding-inline: 8px;
+  }
+  & main #chat textarea::placeholder,
+  & #searchSessions::placeholder {
+    color: var(--muted);
+    opacity: 0.85;
+  }
+  & main .bottom #chat > div:last-child {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  & main #chat #attach {
+    background: var(--subtle);
+    border-radius: 50%;
+    width: 40px;
+  }
+  & main #chat #voice {
+    margin-left: auto;
+  }
+  & #chat .keyHint {
+    margin: 0;
+  }
+  & main #chat .keyHint + #send {
+    margin: 0;
+  }
+  & main #chat #send svg {
+    width: 21px;
+    height: 21px;
+  }
+  & main #chat .keyHint {
+    display: none;
+  }
+  & main .bottom {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 10px;
+  }
+  & main #chat {
+    width: 100%;
+  }
+  & main .bottom #privacy {
+    margin: 6px 0;
+    font-size: 12px;
+    line-height: 1.6;
+    text-align: center;
+  }
+  & main #contextUsage {
+    font-size: 12px;
+    color: var(--muted);
+    min-height: 30px;
+    margin: 0;
+  }
+  & .welcome #contextUsage {
+    display: none;
+  }
+  & #quickActions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 20px;
+  }
+  & #quickActions button {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 15px;
+    border: 1px solid var(--edge);
+    border-radius: 99px;
+    font-size: 14px;
+    font-weight: 450;
+    color: var(--ink);
+    background: var(--panel);
+  }
+  & #quickActions button:hover {
+    color: var(--accent);
+    background: var(--wash);
+    border-color: transparent;
+  }
+  & #quickActions .lineIcon {
+    width: 18px;
+    height: 18px;
+    color: var(--accent);
+  }
+  & #quickActions button:nth-child(2) svg {
+    color: #da7435;
+  }
+  & #quickActions button:nth-child(3) svg {
+    color: #9162e6;
+  }
+  & #quickActions button:nth-child(4) svg {
+    color: #cf526b;
+  }
+  & #dailyToggle {
+    position: absolute;
+    bottom: 24px;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  & #backToInput:not([hidden]) {
+    position: sticky;
+    bottom: 14px;
+    align-self: center;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    background: var(--ink);
+    color: var(--paper);
+    border-radius: 30px;
+    box-shadow: var(--elevation);
+    z-index: 3;
+  }
+  & #backToInput svg {
+    width: 16px;
+  }
+  & #dailyToggle svg {
+    transform: rotate(90deg);
+    width: 16px;
+  }
+  & #examples {
+    scroll-margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 0 0 32px;
+  }
+  & #examples > .discoveryHome {
+    order: 2;
+  }
+  & #examples > :is(.dailyText, .sourceList, .idea, .feedHead) {
+    margin: 0;
+  }
+  & #examples .dailyText {
+    background: var(--subtle);
+    border: none;
+    padding: 20px;
+  }
+  & #examples .idea {
+    background: var(--panel);
+  }
+  & main #conversation:has(#dresser.chat-fitting) #intro:not([hidden]) {
+    display: none;
+  }
+  & #log {
+    width: min(100%, 770px);
+  }
+  & #log .assistant::before {
+    color: var(--ink);
+  }
+  & #log .user {
+    border-radius: 20px 20px 5px 20px;
+    padding: 12px 18px;
+  }
+  & #log .replyActions button:not(.primary) {
+    font-size: 12px;
+  }
+  & #rail .railBody {
+    padding-inline: 18px;
+    background: var(--soft);
+  }
+  & #rail .railTitle {
+    padding: 0 0 0 5px;
+    font-size: 15px;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  & #rail #scene {
+    width: min(100%, 26dvh);
+    border-radius: 22px;
+  }
+  & #actorName {
+    font-size: 18px;
+    margin: 12px auto 2px;
+  }
+  & #activity {
+    margin-bottom: 14px;
+  }
+  & #rail #today {
+    text-align: left;
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    padding: 16px;
+    margin: 14px 0;
+  }
+  & #today .idea {
+    background: var(--soft);
+    border: none;
+  }
+  & #rail #today > button:enabled {
+    color: var(--accent);
+    background: transparent;
+    border: none;
+    text-align: left;
+    padding-left: 0;
+  }
+  & #inboxView,
+  & dialog.page {
+    box-shadow: -12px 0 40px #20396012;
+  }
+  & .tagEditor details {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--edge);
+  }
+  & .tagEditor summary {
+    cursor: pointer;
+    font-weight: 500;
+  }
+  @media (min-width: 761px) {
+    & #toggleNav {
+      display: grid;
+      place-items: center;
+      padding: 0;
+      color: var(--muted);
+    }
+    &.navCollapsed aside {
+      display: none;
+    }
+  }
+  @media (max-width: 760px) {
+    & aside {
+      width: min(310px, 88vw);
+      z-index: 90;
+    }
+    & main header {
+      padding: 8px 12px;
+      gap: 4px;
+      min-height: 56px;
+    }
+    & header #provider {
+      max-width: 44%;
+      font-size: 13px;
+    }
+    & #conversation {
+      scrollbar-gutter: auto;
+    }
+  }
+  @container (max-width: 580px) {
+    & #quickActions {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    & #quickActions button {
+      font-size: 13px;
+      padding: 8px 16px;
+    }
+    & main .bottom #chat {
+      padding: 14px 9px 9px;
+      border-radius: 20px;
+    }
+    & main .bottom #chat > div:last-child {
+      gap: 2px;
+    }
+    & main #chat :is(#voice, #chatLook, #shortcuts):not(#send) {
+      font-size: 0;
+      width: 40px;
+      padding: 0;
+      gap: 0;
+    }
+    & main #chat :is(#voice, #chatLook, #shortcuts) .lineIcon {
+      display: block;
+      height: 20px;
+      width: 20px;
+    }
+    & main > .bottom {
+      padding-inline: 12px;
+    }
+    & .welcome {
+      padding-block: 34px 85px;
+    }
+    & #intro #hint {
+      margin-bottom: 22px;
+      font-size: 15px;
+    }
+    & .skyLines {
+      opacity: 0.11;
+    }
+  }
+  @container (max-height: 540px) {
+    & .welcome {
+      min-height: 0;
+      padding: 16px 0;
+    }
+    & .welcome .bloom,
+    & #dailyToggle {
+      display: none;
+    }
+    & main .bottom #chat textarea {
+      min-height: 30px;
+    }
+    & #intro #hint {
+      margin-block: 4px 12px;
+    }
+  }
+}
+
+:root[data-theme="studio"] #scene[data-background="theme"]:has(.snowPack) {
+  background: radial-gradient(
+    ellipse at 50% 42%,
+    #f9fcff,
+    #dceaff 66%,
+    #bed5fa
+  );
+  box-shadow: inset 0 0 0 1px #a7c3ec47;
+}

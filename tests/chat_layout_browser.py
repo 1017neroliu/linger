@@ -51,7 +51,7 @@ async def check(root, out):
                   return rect('#chat textarea').top;
                 };
             }""")
-            for theme in ["geek", "armor", "ink"]:
+            for theme in ["studio", "geek", "armor", "ink"]:
                 for w, h in [(1366, 768), (375, 810), (375, 568), (812, 375)]:
                     await page.set_viewport_size(dict(width=w, height=h))
                     await page.evaluate(

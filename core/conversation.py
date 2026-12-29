@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timedelta
 from fastapi import HTTPException
 
-from core import notification_policy as policy, receipts
+from core import notification_policy as policy, receipts, experience, session_root
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notification_days(
@@ -96,7 +96,7 @@ def branch(db, sid, key, target, legacy=None):
             if target:
                 db.execute(
                     "INSERT INTO pi_paths VALUES(?,?,?)",
-                    (child, str(target.path), direct and target.single),
+                    (child, str(target.path), bool(target.single)),
                 )
     return binding(db, child)
 
@@ -110,9 +110,9 @@ def route(store, sid, text):
         and not re.search(r"/(?:home|srv|tmp|opt|var|mnt)/", text)
     ):
         return "", None
-    if text.startswith(("/目录 ", "/授权目录 ", "/命令 ", "/写入 ")) or re.fullmatch(
-        r"(?:ls|pwd|date|find|grep)(?:\s+.*)?", text
-    ):
+    if text.startswith(
+        ("/目录 ", "/授权目录 ", "/命令 ", "/写入 ", "/执行 ", "/临时工具 ", "/运行技能 ")
+    ) or re.fullmatch(r"(?:ls|pwd|date|find|grep)(?:\s+.*)?", text):
         return "", None
     if not text.startswith("/") and re.search(
         r"^(?:请|帮我)?(?:今天|明天|后天|每天|每周|以后|提醒我|请记住|记住).*(?:提醒我|别打扰|偏好|代码时|分析时)",
@@ -120,7 +120,7 @@ def route(store, sid, text):
     ):
         return "", None
     try:
-        target = paths.from_message(store, text)
+        target = paths.from_message(store, text, defer=True)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     if target:
@@ -191,7 +191,10 @@ def route(store, sid, text):
         return "", None
     if previous["path"]:
         try:
-            target = paths.resolve(previous["path"], store.root)
+            target = paths.PendingTarget(
+                paths.permitted_path(previous["path"], store.root),
+                bool(previous["single"]),
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if target.key != previous["project"] or target.single != bool(
@@ -212,6 +215,15 @@ def hour(period, value):
     return h
 
 
+def address_question(text):
+    # 判断请求的主体和对象，排除命令式称呼写入。
+    if not re.search(r"称呼|叫我|唤我|喊我|如何叫|怎么叫|昵称|叫法|对我的称谓", text):
+        return False
+    return bool(
+        re.search(r"什么|怎(?:么|样)|如何|哪个|哪种|记得|忘了|是啥|[?？]|吗$", text)
+    )
+
+
 def setting(text, now=None):
     """仅处理明确、可确定的表述，其他请求保留普通对话。"""
     now = now or datetime.now()
@@ -228,6 +240,8 @@ def setting(text, now=None):
     )
     if address and not re.match(r"什么|啥|怎么|谁|吗|什么名字", address[1]):
         return "address", dict(address=address[1])
+    if text in ("撤销目录授权", "取消目录授权", "/撤销目录授权"):
+        return "detach", {}
     if text in ("撤销称呼修改", "恢复上一次称呼", "撤销上次称呼", "撤销称呼"):
         return "undo_address", {}
     if re.fullmatch(
@@ -407,9 +421,9 @@ async def configure(run, text, *, suggestion=None):
             else "原项目已不可用，请重新指定路径。"
         )
     if kind == "preferences":
-        rows = store.rows(
-            "SELECT id,scene,rule FROM preferences WHERE enabled=1 ORDER BY id DESC LIMIT 30"
-        )
+        from identity import UserProfile
+
+        rows = UserProfile(store).preferences()[:30]
         return (
             "已启用的偏好（可说“停用偏好 #编号”）\n"
             + "\n".join(
@@ -468,7 +482,9 @@ async def configure(run, text, *, suggestion=None):
         previous = current(db, run.sid)
         if not previous:
             return "当前没有关联的项目。"
-        detail = {"影响": "后续问题不再自动沿用这个项目。原有聊天和项目历史保留。"}
+        detail = {
+            "影响": "撤销当前会话的目录授权、文件列表和项目关联。保留历史记录，设置中的可信目录不变。"
+        }
     elif kind == "cancel_reminder":
         before = db.execute(
             "SELECT text,due,cron FROM jobs WHERE id=? AND kind='reminder' AND status='等待中'",
@@ -483,6 +499,7 @@ async def configure(run, text, *, suggestion=None):
             "范围": "取消后续所有重复" if before["cron"] else "取消一次提醒",
         }
     elif kind == "disable_rule":
+        experience.invalidate(store)
         before = db.execute(
             "SELECT scene,rule,revision FROM preferences WHERE id=? AND enabled=1",
             (values["id"],),
@@ -517,6 +534,15 @@ async def configure(run, text, *, suggestion=None):
             "影响": "静默期间保留收件箱，不主动弹出提示。已安排的任务照常执行。",
         }
     elif kind == "preference":
+        experience.invalidate(store)
+        lookup = "SELECT id,revision,enabled FROM preferences WHERE rule=? AND scene=?"
+        key = (values["rule"], values["scene"])
+        before = db.execute(lookup, key).fetchone()
+        if before and before["enabled"]:
+            return f"偏好 #{before['id']} 已启用，无需重复保存。"
+        mid = db.execute(
+            "SELECT max(id) FROM messages WHERE sid=? AND role='user'", (run.sid,)
+        ).fetchone()[0]
         detail = {
             "适用场景": values["scene"],
             "偏好": values["rule"],
@@ -563,7 +589,10 @@ async def configure(run, text, *, suggestion=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
         if kind == "detach":
-            run.store.session_roots.pop(run.sid, None)
+            if tuple(current(db, run.sid) or ()) != tuple(previous):
+                raise ValueError("项目关联已变化，请重新确认")
+            session_root.revoke(store, run.sid)
+            run.send("clear_file_choices", None)
             db.execute(
                 "DELETE FROM conversation_focus WHERE parent=? AND child=?",
                 (run.sid, previous["sid"]),
@@ -577,11 +606,15 @@ async def configure(run, text, *, suggestion=None):
                 raise ValueError("提醒已变化，请重新确认")
             answer = f"已取消提醒 #{values['id']}。"
         elif kind == "disable_rule":
-            if not db.execute(
-                "UPDATE preferences SET enabled=0,revision=revision+1 WHERE id=? AND enabled=1 AND revision=?",
-                (values["id"], before["revision"]),
-            ).rowcount:
-                raise ValueError("规则已变化，请重新确认")
+            try:
+                experience.save_preference(
+                    store,
+                    experience.Preference(
+                        id=values["id"], enabled=False, **dict(before)
+                    ),
+                )
+            except HTTPException as exc:
+                raise ValueError(exc.detail) from exc
             answer = f"已停用偏好 #{values['id']}。"
         elif kind in ("reduce_notifications", "restore_notifications"):
             now = datetime.now()
@@ -615,13 +648,17 @@ async def configure(run, text, *, suggestion=None):
                 raise ValueError("静默时段已变化，请重新核对")
             answer = "已设置每天静默时段，" + detail["每天静默"] + "。"
         elif kind == "preference":
-            mid = db.execute(
-                "SELECT max(id) FROM messages WHERE sid=? AND role='user'", (run.sid,)
-            ).fetchone()[0]
-            db.execute(
-                """INSERT INTO preferences(rule,scene,enabled,revision,source) VALUES(?,?,1,1,?) ON CONFLICT(rule,scene) DO UPDATE SET enabled=1,revision=revision+1,source=excluded.source""",
-                (values["rule"], values["scene"], f"m{mid}"),
+            if db.execute(lookup, key).fetchone() != before:
+                raise ValueError("偏好已变化，请重新确认")
+            pref = experience.Preference(
+                **values,
+                id=before["id"] if before else 0,
+                revision=before["revision"] if before else 0,
             )
+            try:
+                experience.save_preference(store, pref, confirmed_source=f"m{mid}")
+            except HTTPException as exc:
+                raise ValueError(exc.detail) from exc
             answer = f"已记下{values['scene']}偏好：{values['rule']}。"
         else:
             if not operation:

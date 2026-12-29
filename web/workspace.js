@@ -78,6 +78,7 @@ const workspace = (() => {
     const ids = {
       chat: "conversations",
       activity: "inbox",
+      news: "news",
       ideas: "ideas",
       library: "library",
       settings: "preferences",
@@ -98,7 +99,7 @@ const workspace = (() => {
     $("#hide").click();
     if (drawerEl.hidden || path() !== page) drawerEl.scrollTop = 0;
     drawerEl.hidden = false;
-    drawerEl.ariaLabel = page === "ideas" ? "点子" : "动态";
+    drawerEl.ariaLabel = ({ideas:"点子",news:"新闻"})[page] || "动态";
     mark(page);
     drawerEl.focus({ preventScroll: true });
   }
@@ -120,6 +121,7 @@ const workspace = (() => {
     "settings/discovery": "memory",
     "settings/history": "data",
     "settings/migration": "data",
+    "settings/local-files": "data",
     "settings/backup": "data",
     "settings/schedule": "automation",
     "settings/watch": "automation",
@@ -191,6 +193,7 @@ const workspace = (() => {
     if (page === "settings") return modal("设置");
     if (page === "activity") return daily.inbox();
     if (page === "ideas") return daily.ideas();
+    if (page === "news") return newsDesk.open();
     if (page === "activity/tasks") return tasks();
     if (page === "activity/plan") return planner();
     if (page === "activity/notifications") return daily.rhythm();
@@ -200,6 +203,7 @@ const workspace = (() => {
     if (draft)
       return showDraft(+draft[1], draftTabs[+draft[2]] || "预览", +draft[3]);
     const id = {
+      "settings/local-files": "localFiles",
       "settings/profile": "personal",
       "settings/models": "config",
       "settings/model-roles": "modelRoles",
@@ -347,6 +351,7 @@ function friendlyError(value) {
 }
 // 固定线性图标，不解析用户或模型输入的标记。
 const symbols = {
+  news: "M5 19V4h16v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8h2M9 8h8M9 12h8M9 16h3m3 0h2",
   conversations:
     "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM9 9h8M9 13h5",
   inbox:
@@ -410,7 +415,7 @@ function lineIcon(name) {
 function iconLabel(button, icon, label) {
   button.replaceChildren(lineIcon(icon), label);
 }
-for (const name of ["chatLook", "shortcuts", "voice", "conversations", "inbox", "ideas", "library", "new", "attach"])
+for (const name of ["chatLook", "shortcuts", "voice", "conversations", "inbox", "news", "ideas", "library", "new", "attach"])
   document.getElementById(name).prepend(lineIcon(name));
 for (const id of ["menu", "close", "hide", "fold", "send", "preferences"])
   document

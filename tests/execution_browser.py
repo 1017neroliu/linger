@@ -74,6 +74,7 @@ async def check(root, out):
             await p.check("article [name=file]")
             await p.get_by_text("填入普通对话", exact=True).click()
             await p.click("#send")
+            await p.locator("#approval", has_text="本次只读路径检查").locator(".primary").click()
             await p.locator("#approval", has_text="摘要.md").wait_for()
             assert not (store.workspace / "摘要.md").exists()
             await p.click("#approval .primary")
@@ -90,6 +91,7 @@ async def check(root, out):
             assert not (store.workspace / "汇总.md").exists()
             await p.click("#send")
             await p.get_by_text("确认并执行", exact=True).click()
+            await p.locator("#approval", has_text="本次只读路径检查").locator(".primary").click()
             await p.locator("#approval", has_text="汇总.md").wait_for()
             await p.locator("#approval").get_by_text("拒绝", exact=True).click()
             await p.wait_for_selector("#new:enabled")
@@ -101,6 +103,7 @@ async def check(root, out):
             assert await p.input_value("article [name=destination]") == "汇总.md"
             await p.screenshot(path=out / "continuation.png")
             await p.get_by_text("确认并执行", exact=True).click()
+            await p.locator("#approval", has_text="本次只读路径检查").locator(".primary").click()
             await p.locator("#approval", has_text="汇总.md").wait_for()
             await p.click("#approval .primary")
             await p.wait_for_selector("#new:enabled")

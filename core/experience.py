@@ -7,7 +7,9 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-SCHEMA = """
+from core import improvement_signals
+
+SCHEMA = improvement_signals.SCHEMA + """
 CREATE TABLE IF NOT EXISTS skill_use(mid INTEGER PRIMARY KEY,name TEXT,revision INTEGER);
 CREATE TABLE IF NOT EXISTS preference_history(rule_id INTEGER,revision INTEGER,rule TEXT,scene TEXT,enabled INTEGER,PRIMARY KEY(rule_id,revision));
 CREATE TABLE IF NOT EXISTS progress_entries(sid INTEGER PRIMARY KEY,mid INTEGER,stamp REAL);
@@ -23,7 +25,7 @@ CREATE TRIGGER IF NOT EXISTS forget_preference AFTER DELETE ON preferences BEGIN
  DELETE FROM rule_use WHERE rule=old.id;
 END;
 """
-TABLES = {
+TABLES = improvement_signals.TABLES | {
     "skill_use",
     "preference_history",
     "progress_entries",
@@ -183,14 +185,51 @@ def invalidate(store):
             )
 
 
-def rules(store, text, coding=False):
+def save_preference(store, p: Preference, *, confirmed_source=""):
+    """设置和聊天均在写事务中调用。聊天来源只能由服务端绑定。"""
+    if confirmed_source and not source_valid(store, confirmed_source):
+        raise HTTPException(409, "原发言已失效，请重新确认")
+    if not p.rule.strip() or store.clean(p.rule) != p.rule:
+        raise HTTPException(400, "规则为空或包含敏感内容")
+    if store.rows(
+        "SELECT 1 FROM preferences WHERE rule=? AND scene=? AND id!=?",
+        p.rule,
+        p.scene,
+        p.id,
+    ):
+        raise HTTPException(409, "规则已存在")
+    if p.id:
+        existing = store.db.execute(
+            "SELECT source FROM preferences WHERE id=?", (p.id,)
+        ).fetchone()
+        source = confirmed_source or (existing["source"] if existing else "")
+        if p.enabled and not source_valid(store, source):
+            raise HTTPException(409, "原依据已失效，无法重新启用")
+        if not store.db.execute(
+            "UPDATE preferences SET rule=?,scene=?,enabled=?,source=?,revision=revision+1 WHERE id=? AND revision=?",
+            (p.rule, p.scene, p.enabled, source, p.id, p.revision),
+        ).rowcount:
+            raise HTTPException(409, "规则版本已变化")
+    else:
+        if p.source and not any(c["source"] == p.source for c in candidates(store)):
+            raise HTTPException(409, "依据已变化")
+        store.db.execute(
+            "INSERT INTO preferences(rule,scene,source,enabled,revision) VALUES(?,?,?,?,1)",
+            (p.rule, p.scene, confirmed_source or p.source, p.enabled),
+        )
+
+
+def active_preferences(store):
     invalidate(store)
-    rows = store.rows(
+    return store.rows(
         "SELECT id,rule,scene,revision FROM preferences WHERE enabled=1 ORDER BY id DESC"
     )
+
+
+def rules(store, text, coding=False):
     return [
         r
-        for r in rows
+        for r in active_preferences(store)
         if (
             r["scene"] == "编程"
             if coding
@@ -208,6 +247,7 @@ def applied(store, mid, rows):
 
 
 def routes(app, store):
+    improvement_signals.routes(app,store)
     @app.get("/api/experience")
     async def listing():
         invalidate(store)
@@ -226,6 +266,8 @@ def routes(app, store):
             ).fetchone()[0]
         return dict(
             saved=saved,
+            proposals=improvement_signals.discover(store),
+            skill_candidates=list(improvement_signals.recommendations(store)),
             skills=store.rows(
                 """SELECT s.name,s.revision,count(u.mid) uses,count(f.mid) reviews,sum(CASE WHEN f.rating=1 THEN 1 ELSE 0 END) likes FROM skills s LEFT JOIN skill_use u ON s.name=u.name AND s.revision=u.revision LEFT JOIN response_feedback f ON f.mid=u.mid GROUP BY s.name ORDER BY uses DESC"""
             ),
@@ -250,33 +292,9 @@ def routes(app, store):
 
     @app.post("/api/experience")
     async def save(p: Preference):
-        if not p.rule.strip() or store.clean(p.rule) != p.rule:
-            raise HTTPException(400, "规则为空或包含敏感内容")
-        if store.rows(
-            "SELECT 1 FROM preferences WHERE rule=? AND scene=? AND id!=?",
-            p.rule,
-            p.scene,
-            p.id,
-        ):
-            raise HTTPException(409, "规则已存在")
-        if p.id:
-            existing = store.db.execute(
-                "SELECT source FROM preferences WHERE id=?", (p.id,)
-            ).fetchone()
-            if p.enabled and existing and not source_valid(store, existing["source"]):
-                raise HTTPException(409, "原依据已失效，无法重新启用")
-            if not store.db.execute(
-                "UPDATE preferences SET rule=?,scene=?,enabled=?,revision=revision+1 WHERE id=? AND revision=?",
-                (p.rule, p.scene, p.enabled, p.id, p.revision),
-            ).rowcount:
-                raise HTTPException(409, "规则版本已变化")
-        else:
-            if p.source and not any(c["source"] == p.source for c in candidates(store)):
-                raise HTTPException(409, "依据已变化")
-            store.db.execute(
-                "INSERT INTO preferences(rule,scene,source,enabled,revision) VALUES(?,?,?,?,1)",
-                (p.rule, p.scene, p.source, p.enabled),
-            )
+        with store.db:
+            store.db.execute("BEGIN IMMEDIATE")
+            save_preference(store, p)
         store.audit(None, "场景偏好", "启用" if p.enabled else "停用")
         return True
 

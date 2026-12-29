@@ -104,6 +104,15 @@ class BingRedirect(ValueError):
         self.url = url
 
 
+class SearchResults(str):
+    """保留搜索结果真实链接，避免把标题里的网址当作来源。"""
+
+    def __new__(cls, rows):
+        value = super().__new__(cls, "\n".join(f"{title} {link}" for title, link in rows))
+        value.links = tuple(link for _, link in rows)
+        return value
+
+
 def webpage(url, search=False, raw=False, *, image=False):
     u = urlsplit(url)
     if (
@@ -176,10 +185,10 @@ def webpage(url, search=False, raw=False, *, image=False):
             hits = []
             for a in doc.select("li.b_algo h2 a[href]")[:5]:
                 link = a["href"]
-                hits.append(a.get_text(strip=True) + " " + link)
+                hits.append((a.get_text(strip=True), link))
             if not hits:
                 raise ValueError("未取得搜索结果，可能受到访问限制")
-            return "\n".join(hits)
+            return SearchResults(hits)
         return doc.get_text(" ", strip=True)[:5000]
     except TimeoutError as exc:
         raise ValueError("网页连接或读取超时，请稍后重试") from exc

@@ -284,7 +284,7 @@ NDJSON 事件流返回浏览器
 
 1. 绑定当前模型和预算作用域。
 2. 拦截密钥原文请求。
-3. 优先处理本地休息、明确设置和记忆写入，符合分级条件时选择本轮回答模型。
+3. 优先处理本地休息、明确设置、记忆变更和可直接核验的个人事实问题。其他请求再按配置选择回答模型。
 4. 读取会话压缩摘要与近期正文。
 5. 读取身份、技能与跟进线索，离线指令在此返回。
 6. 按授权精简早期摘录，匹配已确认事实与关系。
@@ -394,6 +394,18 @@ NDJSON 事件流返回浏览器
 
 知识图谱记录实体、关系、来源和适用项目。图谱候选需要用户确认才进入有效关系。删除关系不会删除原始记忆。
 
+### 9.4 跨会话个人资料核对
+
+同一 `Store.root` 的 `USER.md`、`MEMORY.md`、日期文件与 SQLite 记录跨 `sid` 共享。用户切换须由不同数据根和本机访问权限隔离，`sid` 仅关联消息及来源。普通聊天资料不向 Pi 项目自动传递。
+
+1. `app.chat` 保存用户发言，`Run.loop` 先处理显式指令。`memory_request` 识别前置与句尾保存请求，`memory_name` 为档案、长期决定和日记分流。`Run.tool` 校验参数并等待本轮批准。`tools.execute` 去重、检查容量和脱敏差异，原子替换、回读比对，再调用 `index.files` 检查文件版本。原文已写而索引不可用与回读未确认有各自回执。普通消息历史与记忆文件是独立来源，明确记忆指令通过 `excluded` 排除，避免拒绝后从原话重现。
+2. `personal.resolve_query` 判断本轮意图和追问指代。直接核对按亲属、属性、上位概念、用户自定义字段匹配原文。`lookup` 合并近期陈述、核心文件、当天日记、有效全局事实和可核验总结。缺少主体或属性时，回查日期归档和普通历史。历史先按展开词做本机 SQL 预筛，再排除提问、假设、附件、归档、项目、已配对外部会话及已排除来源。按来源优先级排序，每层最多 32 条合格候选，输出最多 8 个片段。分值用于排序，不代表概率。`extract` 检查属性，`answer` 只从证据构造回答。明确个人事实直答不经过聊天模型、外部检索或任务路由模型。
+3. 普通模型回答仍由 `Store.context` 组装当前会话。`visible_notes` 过滤过期、已排除和显式私密记录，`select_notes` 对每份笔记按 2000 字预算选择相关行。`Run.loop` 在发出请求前记录装配统计。`recall.search`、`retrieve`、`ranked_search` 以及 `/api/recall` 对个人查询复用原文核对，普通搜索保留 FTS5、语义和精排。云端补充额外历史仍需用户确认，审批后校验证据。流式输出按回执检查常见写入及检索声明，不能证明任意生成文本都真实。
+4. `memory.revisions` 生成更正或遗忘预览，`Run.change_memory` 审批后重算计划，版本有变化即中止。修改目标文件后回读，并用 `excluded` 撤销列出的来源，依靠现有触发器失效关联项。多文件操作在捕获异常时尝试恢复原文，进程崩溃不具备跨文件和 SQLite 的原子事务保证。独立保留的总结、转述、第三方数据及旧备份需分别核对。
+5. 新日志复用 `audit`。`个人资料核对` 记录来源类别、编号、排序分、可用片段数、补查和服务状态，`记忆写入核验` 记录文件及结果，`记忆上下文装配` 记录字符数及请求组装检查。它们不记录问题和家庭正文。`injected` 仅表示发往模型的消息已组装，不能证明服务端最终采用。
+
+详见 [复现及回归记录](verification/2026-12-28-personal-memory.md)。
+
 ## 10. 任务和后台调度
 
 `jobs.py` 维护任务队列并执行以下类型。
@@ -410,6 +422,12 @@ NDJSON 事件流返回浏览器
 - 继续生成：沿用已保存断点，禁用工具并追加后文。
 - 重试原任务：清除旧断点并重新提交原任务，可能再次计费。
 
+### 10.1 独立公开新闻监测
+
+`core.hot_lists` 解析公开热榜与财经、科技快讯。榜单快照按平台独立保存，`TrendIndex` 按标题相邻词组关联媒体事件，每个平台只计一次，日榜归档不参与评分。榜单不会作为验证来源。
+
+`stage2.lifecycle` 管理 `core.news_watch.Watch`，通过 `discovery_state` 中的 `news_watch_*` 键持久化设置、轮询时间、报道、关注状态和已发标记。`Watch.refresh` 并发读公开源、合并并核对候选，和每日 `Discovery.tick` 分开运行。纯公开资讯模式跳过对话兴趣读取，混合模式只在本机进行兴趣加分。`deliver` 在 SQLite 事务中检查额度、写入已公告的 `activity_items`、更新 `rhythm`、统计与审计。网页与可选桌面提示共享一次投递，失败时不重复扣额，收件箱保留记录。`GET /api/news` 读取新闻页，`POST /api/news/settings`、`/api/news/refresh` 和 `/api/news/{id}/{mode}` 分别处理设置、刷新和反馈。见 [实测记录](verification/2026-12-28-news-watch.md)。
+
 ## 11. 工作台与研究
 
 ### 11.1 多步执行
@@ -421,6 +439,12 @@ NDJSON 事件流返回浏览器
 ### 11.2 持续研究
 
 `core/workflows.py` 保存研究目标、公开 URL、计划期次、步骤、检查点和版本。研究运行时调用网页读取、模型分析和产物保存，步骤状态支持暂停、继续、取消、重试和验收。来源、模型、目标或上游结论变化时，旧检查点不能直接复用。
+
+### 11.3 本机文件工作流
+
+`app.chat` 在普通模型选择之前调用 `core.local_files.parse` 和 `pi_bridge.paths.read_intent`。文件任务沿用 `path_question` / `path_result` 保存，普通聊天上下文和用户消息索引不自动收录。`Store.file_context` 按可见会话维护目录、结果路径、已选路径和过期时间，不缓存正文。`pi_bridge.preview` 执行受限读取。多文件分析使用单独的无工具模型请求，审批后核实模型绑定、授权和实际预览。
+
+可信目录使用数据根下的 `trusted-directories.json`，原子写入规范绝对路径、设备号、inode 和过期时间。默认空，重启后仍按有效期和目录身份核对。使用 `/api/local-files/roots` 读取设置，`/add` 和 `/remove` 变更。没有数据库迁移，不将此文件作为跨机器授权转移。原有 `session_roots`、Pi 项目审批、文件写回和对外分享均独立处理。见[验证记录](verification/2026-12-28-local-files.md)。
 
 ## 12. Pi 项目隔离
 
@@ -454,7 +478,7 @@ Pi RPC
 - 文件变化后旧读写计划失效。
 - Pi RPC 的模型登录和费用不计入普通模型预算。
 
-`/改进` 限制为灵儿自身指定的三个记忆模块或三个 CSS 文件中一个文件。记忆模块在只读隔离副本上跑固定对照，样式走第 22 节的静态预览。两类均要求单独审批。
+`/改进` 限制为灵儿自身三个指定记忆模块中的一个，或七个指定 CSS 中的一组已有文件。记忆模块在只读隔离副本上跑固定对照，样式走第 22 节的静态预览。两类均要求单独审批。
 
 ## 13. 主动性与通知
 
@@ -483,6 +507,10 @@ Pi RPC
 `discovery.py` 管理兴趣、主题、公开资讯、搜索服务、封面缓存和推荐卡片。支持自动搜索、DuckDuckGo、SearXNG、Tavily、Brave 和公开订阅模式。推荐来源按内容模式区分是否可读取私人历史。
 
 联网推荐有独立的每日搜索和卡片上限，失败也计搜索次数。网页原文需经过读取和来源核对，卡片反馈支持收藏、忽略、不感兴趣、主题暂停和提醒。
+
+`discovery.recent_sources` 在增量游标之外补查近七天已确认且当前生效的单条记忆。`discovery_state.confirmed_sources` 保存成功处理的消息编号，清空画像时重置。`memory_sources` 复核已保存总结版本和原始引用。`valid_evidence` 核对消息签名、排除状态、隐私和候选状态。`card_available` 在卡片发布、封面读取、操作和主动投递前核对引用。
+
+`GET /api/discovery` 的 `quality.personal` 与 `quality.news` 分开统计。`discovery_cards` 新增 `reaction` 和 `reminded`，前者只写被用户直接操作的卡片，后者标记曾成功设过提醒。旧备份缺少字段时按空字符串和 0 恢复。`feedback_window` 每次从最近七天的卡片重算，不把新反馈永久写入基础兴趣分。`interests[].feedback` 返回本轮反馈修正值。
 
 ### 14.2 Google
 
@@ -651,14 +679,15 @@ Pi RPC
 
 | 领域 | 写入与读取 | 数据边界和失败行为 |
 |---|---|---|
-| 对话 | `web/main.js` → `POST /api/chat` → `core/conversation.route`、`pi_bridge/paths.parse` → `agent.Run` 或 `PiRun` | `literal=true` 使用普通文本、禁止工具和项目。响应头 `X-Linger-Request` 对应运行审计。诊断提示目前覆盖聊天入口与流错误，其他模块仍有独立提示 |
+| 对话 | `web/main.js` → `POST /api/chat` → `core/conversation.route`、`pi_bridge/paths.parse` → `agent.Run` 或 `PiRun` | `literal=true` 使用普通文本、禁止工具和项目。本机访问检查通过后，响应头 `X-Linger-Request` 对应运行审计。聊天与通用错误卡可通过 `GET /api/audit/{trace}` 查询本次请求最近 100 条记录中的脱敏摘要。API 错误按路由模板、状态码、耗时记录，流式执行失败沿用运行审计。部分模块仍有独立提示 |
 | 身份 | `identity.UserProfile`、`GET/POST /api/profile`、`core/conversation.configure` | 称呼当前值、修订号及最近 20 条更改前值、时间和来源原子写入 `memory/identity.json`。首页、设置、记忆手册、称呼检索和普通及 Pi 人格读取同一份状态。不会改写旧聊天或清空旧笔记。旧称呼原文仍可能从历史命中 |
-| 项目 | `core/session_root.py`、`conversation_focus`、`pi_paths`、`pi_bridge/project.ts` | `/目录` 选择现有目录，按可见会话在 `Store.session_roots` 缓存 30 分钟授权。重新验证路径及设备号、inode。操作历史进入独立项目分支。授权不随重启恢复。手输命令对过滤副本做有限只读操作，普通模型需要分享确认，Pi 复用受限目录批准。普通 `/执行` 和 Pi 仍有不同执行器 |
-| 工具 | `agent.tool_set` 与 `SCHEMA` 生成该步实际工具列表，`agent.missing_tools` 检查核心注册 | `GET /api/today` 返回缺失工具、索引与候选告警。`/能力` 提供注册概览。注册存在不保证远端服务可连，模型自然语言自述仍可能错 |
+| 场景偏好 | `identity.UserProfile.preferences`、`core/experience.py`、`core/conversation.py` | `preferences` 表为唯一规则来源。对话和设置共用 `save_preference`，启用前核对依据及版本。`GET /api/profile` 返回生效规则，模型按场景选取至多 6 条。归档、排除等使来源失效后，下次读取会停用对应规则 |
+| 项目 | `core/session_root.py`、`conversation_focus`、`pi_paths`、`pi_bridge/project.ts` | `/目录` 选择现有目录，按可见会话在 `Store.session_roots` 缓存 30 分钟授权。重新验证路径及设备号、inode。操作历史进入独立项目分支。授权不随重启恢复。手输命令对过滤副本做有限只读操作，`core/file_access.py` 统一生成只读确认卡，目录绑定仅用于定位。普通模型与 Pi 分享审批独立，后续任务重新确认。设置撤销可信目录会清除重叠的会话授权与文件列表。Pi 在副本发送与写回前核对原授权，新文件按批展示差异，已有文件单独确认。普通 `/执行` 仍使用普通工作区，云端读取按任务确认文件快照 |
+| 工具 | `agent.tool_set` 与 `SCHEMA` 生成该步实际工具列表，`agent.missing_tools` 检查核心注册 | `GET /api/today` 返回缺失工具、索引与候选告警。`/能力` 提供注册概览。[执行环境能力清单](file-access.md) 与模型的能力问答共用 `core.file_access.description`，清单外的模型自述不能证明服务可连 |
 | 记忆 | `memory/candidates.py`、`stage2.lifecycle`、`core/model_roles.extract`、`memory/facts.py` | `model_roles` 的 `extract` 指纹单独授权；新增非离线普通发言经规则筛选后排队。`memory_candidates` 存消息 ID、来源摘要、目标指纹、创建时间、状态、重试次数与草稿。每 5 秒检查，失败后 60、120 秒各补试一次。确认前不写 `memory_facts`，拒绝清草稿，排除或删除会清理候选。原发言依然属于普通历史和独立检索授权范围 |
 | 动态 | `discovery.recent_sources` → `extract_interests` → `active_interests` → `news_agent.NewsAgent` → `personal_cards` → `publish_cards` | 最近 7 日普通发言及可用记忆，自动新主题先待确认。已确认主题按持续天数、搜索历史和衰减分筛前 5，缺少可用近期主题才选手动关注。仅公开资讯沿用独立模式。可用时本机编码器对个人卡片做相似度加权。最多每天 3 张新卡。仍有文本匹配和来源检查，不保证推荐精准 |
-| 任务 | `core/task_runtime.py` 接入 `agent.Run.loop`，复用 `budget` 与 `audit` | 五种规则分流。显式联网请求仍需审批。并行任务是同一所选模型的两次无工具调用，分别最多 384 输出 tokens、35 秒、问题前 1600 字，主模型接收结果后复核。顺序拆解产生计划；持久执行仍使用原 `/执行`。临时计算仅按行去重或词频统计，不执行生成代码 |
-| 自改 | `pi_bridge/improvement.py` → `pi_bridge/ui_review.py` → `web/main.js` 审批 | 仅 `web/style.css`、`web/themes.css`、`web/workspace.css` 中一个文件。桌面与手机静态首页各两张前后图，禁用页面脚本和外部请求。确认后再替换并检查静态画面，失败仅在当前文件仍为候选时回滚。恢复点保存原因、旧内容、指纹和核验信息。未覆盖任意页面交互、服务端部署和生产灰度 |
+| 任务 | `core/task_runtime.py`、`core/recovery.py`、`core/text_pipeline.py` | 复用 `planner.Outline` 规划 1 至 4 步，依赖满足的节点并发执行。`POST /api/decision` 的 `unattended` 仅适用于本轮分析审批。`stage2.lifecycle` 启动单消费者，恢复记录由 `GET /api/executions` 返回。临时工具支持固定文本算子及 `core/tool_forge.py` 的受限逐行表达式。沙箱测试和运行确认分离，保存沿用 `skills.save_skill` |
+| 自改 | `pi_bridge/improvement.py`、`pi_bridge/ui_review.py`、`pi_bridge/releases.py`、`core/quality_gate.py` | 审批绑定项目快照指纹。内置对照和可选独立评分通过后另行确认写入。双主题、双尺寸、三种场景检查。恢复点加密落盘，`stage2.lifecycle` 在启动时核对并回退未完成批次。保留旧版 JSON 恢复入口。 |
 
 候选接口 `GET /api/memory/candidates` 读取可核对的候选与失败项。`POST /api/memory/candidates/{mid}/{action}` 只处理 `retry`、`reject`。`POST /api/facts` 接受 `candidate` 和 `source`，核对后在同一事务保存事实和候选状态。配置关闭时清除排队任务，备份恢复不自动开启后台提取。
 
@@ -666,9 +695,16 @@ Pi RPC
 
 | 顺序 | 目标 | 当前差距与下一道验收条件 |
 |---|---|---|
-| 0 | 对话诊断与请求追踪 | 仍需贯通非聊天异常、按请求查日志、按实际供应商校准价格，复核具体凭据告警文件 |
-| 1 | `conversation / identity / projects / memory / tasks / discovery / extensions` 各自拥有唯一写入口 | 称呼已收敛；偏好、模型、兴趣与授权尚未统一成同一个服务。还需批量写入授权、撤销传播和更完整的跨进程一致性 |
-| 2 | 从活跃问题生成可解释动态 | 独立验收人测相关性、采纳、误推、隐私。语义排序依赖本机编码器，缺失时仍使用已有排序。不能把标签或模型提取当成确认 |
-| 3 | 有依赖、预算、检查点与降级的任务运行时 | 尚需独立可恢复子任务、动态工具授权、自动产物交付及技能沉淀。已实现的并行分析不具备任意工具调用能力 |
-| 4 | 自改前后统一盲评与发布回滚 | `tests/quality_gate.py` 仅核对两份外部脱敏评分，未接入生产发布。仍需独立题集、运行态预览、预发布和灰度回退。状态、权限、数据迁移需人工核对，不允许自动删数据或改密钥 |
+| 0 | 对话诊断与请求追踪 | 已支持错误卡按请求查询。仍需覆盖独立提示和后台任务、按实际供应商校准价格，复核具体凭据告警文件 |
+| 1 | `conversation / identity / projects / memory / tasks / discovery / extensions` 各自拥有唯一写入口 | 称呼、场景偏好已分别收敛。已实现任务内多文件确认及单进程撤销传播。模型、兴趣与目录授权仍由各自服务管理，未实现跨进程撤销广播。详见 [阶段 1 验证](verification/2026-12-29-phase1.md) |
+| 2 | 从活跃问题生成可解释动态 | 已接入来源复核、七天反馈统计和有限排序调整。[固定对照](verification/2026-12-29-phase2.md) 覆盖本机语义排序。仍需独立盲测和实际使用数据评估相关性、采纳与误推。 |
+| 3 | 有依赖、预算、检查点与降级的任务运行时 | [无人值守恢复演练](verification/2026-12-29-unattended.md) 已覆盖连续中断、完成节点及工具结果复用。自动恢复限明确授权的只读任务，写入和外发不自动重放。 |
+| 4 | 自改前后统一盲评与发布回滚 | [阶段 4 验证](verification/2026-12-29-phase4.md) 已接入构建绑定的外部评分、样式联合审批和中断回退。已接入[运行态交互、改进建议、技能评估和托管发布](verification/2026-12-29-runtime-release.md)。仍需独立题集和真实生产环境验收。权限、迁移、凭据不在自改范围。 |
 | 5 | 精简入口与视觉统一 | 取得七日真实主动使用次数、成本、失败率和维护成本后逐项定级。未取样前不隐藏核心入口，不根据模拟通过数决定去留 |
+
+
+## 24. 运行态验收和托管发布
+
+`core/improvement_signals.py` 按结构化事件汇总七天改进建议，并根据三十天临时工具使用记录生成技能候选。`GET /api/experience` 返回 `proposals` 与 `skill_candidates`。`POST /api/improvements/{kind}/dismiss` 忽略一批建议，`POST /api/skill-candidates/{key}` 绑定最近记录与方法版本，命名后保存，空名称表示暂不保存。统计表不进入逻辑备份。
+
+`pi_bridge/runtime_review.py` 使用 bubblewrap、独立 Uvicorn 进程和临时 Unix 套接字，浏览器只访问本机随机端口。完整项目在 `improvement.evaluate` 中依次验收基线及候选。托管模式的 `pi_bridge/canary.py` 使用固定入口转发 HTTP 和 WebSocket 字节流。`POST /api/recovery/canary` 将已经批准的 `.staged` 暂存记录切换到 `.requested`。通过独立预检和空闲检查后进入 `.trial`，健康观察通过后提交 `.release`，异常则恢复原版。`POST /api/recovery` 对托管版本提交 `.rollback` 请求。托管进程启动时优先处理未完成的 `.trial`，未执行的申请恢复为待批准状态。旧版恢复点仍保留原兼容逻辑。

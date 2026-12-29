@@ -80,6 +80,12 @@ def test_root(tmp_path):
             "kind"
         ] != "approval":
             pass
+        assert event["value"]["tool"] == "path_check"
+        model_run.pending[event["value"]["token"]].set_result(True)
+        while (event := await asyncio.wait_for(model_run.queue.get(), 2))[
+            "kind"
+        ] != "approval":
+            pass
         assert event["value"]["tool"] == "share_result"
         model_run.pending[event["value"]["token"]].set_result(True)
         assert "note.md" in await pending
@@ -91,7 +97,9 @@ def test_root(tmp_path):
             ("/命令 date", "T"),
         ]:
             answer, cards = await send(s, q)
-            assert word in answer and not cards, (q, answer, cards)
+            assert word in answer and cards == (
+                [] if q in ("/命令 pwd", "/命令 date") else ["path_check"]
+            ), (q, answer, cards)
         await send(s, "/写入 test.md ok", False)
         assert not (root / "test.md").exists()
         await send(s, "/写入 test.md ok")
@@ -264,7 +272,7 @@ def test_style_preview_and_rollback(tmp_path, monkeypatch):
         seen.append(tool)
         if tool == "pi_edit":
             assert (
-                len(kw["界面预览"]) == 4 and (base / rel).read_text() == original[rel]
+                len(kw["界面预览"]) == 16 and (base / rel).read_text() == original[rel]
             )
 
     monkeypatch.setattr(run, "approve", approve)

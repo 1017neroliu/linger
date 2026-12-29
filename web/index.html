@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
     <title>灵儿 · Linger</title>
-    <link rel="icon" href="/terminal.svg" />
+    <link rel="icon" href="/bloom.svg" />
     <link rel="stylesheet" href="/vendor/katex.min.css" />
     <link rel="stylesheet" href="/feed.css" />
     <script defer src="/vendor/katex.min.js"></script>
@@ -38,6 +38,10 @@
     <link rel="stylesheet" href="/workspace.css" />
     <script defer src="/model-roles.js"></script>
     <script defer src="/workspace.js"></script>
+    <script defer src="/local-files.js"></script>
+    <script defer src="/news.js"></script>
+    <link rel="stylesheet" href="/studio-layout.css" />
+    <script defer src="/studio-layout.js"></script>
   </head>
   <body>
     <aside>
@@ -50,6 +54,7 @@
       <div class="destinations" role="navigation" aria-label="主导航">
         <button id="conversations">对话</button>
         <button id="inbox">动态 <span id="inboxCount"></span></button>
+        <button id="news">新闻</button>
         <button id="ideas">点子</button>
         <button id="library">产物</button>
       </div>
@@ -74,8 +79,9 @@
       <header>
         <button
           id="menu"
-          aria-label="打开菜单，查看对话、动态、点子、产物与设置"
+          aria-label="打开菜单，查看对话、动态、新闻、点子、产物与设置"
         ></button>
+        <button id="toggleNav" aria-label="收起侧栏" title="收起侧栏" aria-expanded="true"></button>
         <button
           type="button"
           class="chatTitle"
@@ -97,11 +103,16 @@
       <section id="conversation" tabindex="0" aria-label="对话内容">
         <div id="intro">
           <div class="reactor" aria-hidden="true">
-            <img src="/pixel.svg" alt="" />
+            <img alt="" />
           </div>
-          <h1>你好，我是灵儿</h1>
-          <p id="hint"></p>
-          <div id="examples"></div>
+          <div class="welcome">
+            <img class="bloom" alt="" src="/bloom.svg" />
+            <h1>你好，我是灵儿</h1>
+            <p id="hint"></p>
+            <div id="quickActions" aria-label="常用操作"></div>
+            <button id="dailyToggle" type="button">今日概览</button>
+          </div>
+          <div id="examples" tabindex="-1"></div>
         </div>
         <div id="log" aria-live="polite"></div>
         <div
@@ -124,7 +135,7 @@
           <textarea
             maxlength="8000"
             rows="2"
-            placeholder="直接说想做什么，也可以粘贴文件或目录路径…"
+            placeholder="输入消息，或粘贴文件路径…"
             aria-label="消息"
             required
           ></textarea>
@@ -256,7 +267,8 @@
         <label class="themePicker"
           ><span>主题</span
           ><select id="theme" aria-label="切换主题" title="切换主题">
-            <option value="geek">极客简约</option>
+            <option value="studio">晴空白</option>
+            <option value="geek">深夜蓝</option>
             <option value="armor">暗黑机甲</option>
             <option value="ink">中式清雅</option>
           </select></label
@@ -309,7 +321,7 @@
           >
             <span class="settingsGroupText"
               ><strong>数据与安全</strong
-              ><small>数据检查、操作记录与加密备份</small></span
+              ><small>可信目录、数据检查、操作记录与加密备份</small></span
             >
           </button>
           <button
@@ -345,6 +357,12 @@
         <section class="settingsGroupPanel" data-panel="memory" hidden>
           <h3>记忆</h3>
           <button class="settingsBack">全部设置</button>
+          <label class="roleConsent">
+            <input id="askExtraMemory" type="checkbox" />
+            <span>云端问答时询问是否补充历史资料<br />
+              <small>默认跳过额外分享，保留当前对话、核心笔记和本机个人资料查询。开启后，发送额外事实、总结或旧对话前会询问。</small>
+            </span>
+          </label>
           <button id="memory">记忆手册</button>
           <button id="lookup">检索记忆</button>
           <button id="organize">整理记忆</button>
@@ -353,6 +371,11 @@
         <section class="settingsGroupPanel" data-panel="data" hidden>
           <h3>数据与安全</h3>
           <button class="settingsBack">全部设置</button>
+          <label class="roleConsent">
+            <input id="quickReads" type="checkbox" checked />
+            <span>公开网页与查询免确认<br /><small>仅用于本轮公开链接、原文关键词及 pwd、date。本机路径检查、列目录和读取文件每次都需确认。</small></span>
+          </label>
+          <button id="localFiles" data-icon="library">可信目录与文件搜索</button>
           <button id="migration">数据安全检查</button>
           <button id="audit">操作记录</button>
           <button id="backup">加密备份与恢复</button>

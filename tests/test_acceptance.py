@@ -135,7 +135,11 @@ def test_regressions(tmp_path):
     path = s.workspace / "验收副本.txt"
     for content in ("创建", "覆盖"):
         run_chat(s, 1, f"/写入 {path.name} {content}", accept=True)
-        assert path.read_text() == run_chat(s, 1, f"/读取 {path.name}")[0] == content
+        assert (
+            path.read_text()
+            == run_chat(s, 1, f"/读取 {path.name}", accept=True)[0]
+            == content
+        )
     for text, expected in [
         ("/命令 rm", "已拦截"),
         (f"/写入 {path.name} 拒绝", "已拒绝"),
