@@ -245,6 +245,8 @@ def restore(blob, password, target, *, ledger=()):
                 if name == "discovery_cards":
                     for row in rows:
                         row.setdefault("ticket_date", "")
+                        row.setdefault("reaction", "")
+                        row.setdefault("reminded", 0)
                 cols = [r[1] for r in db.execute(f'PRAGMA table_info("{name}")')]
                 db.execute(f'DELETE FROM "{name}"')
                 db.executemany(
@@ -255,6 +257,7 @@ def restore(blob, password, target, *, ledger=()):
             replay(store, ledger)
             # 恢复到另一台设备后必须重新确认定时联网和模型选择。
             db.execute("UPDATE discovery_config SET enabled=0")
+            db.execute("DELETE FROM discovery_state WHERE key GLOB 'news_watch_*'")
             db.execute("DELETE FROM capability_checks")
             db.execute("DELETE FROM model_roles WHERE role IN ('compress','router','rerank','embed','extract','batch_extract','auto_save')")
             db.execute("DELETE FROM memory_candidates WHERE state IN ('排队','待总结','已处理','总结失败')")

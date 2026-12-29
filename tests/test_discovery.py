@@ -643,7 +643,8 @@ def test_restore_previous_discovery_schema(tmp_path):
     store = Store(tmp_path / "before")
     Jobs(store)
     discovery.init(store)
-    store.db.execute("ALTER TABLE discovery_cards DROP COLUMN ticket_date")
+    for column in ("ticket_date", "reaction", "reminded"):
+        store.db.execute(f"ALTER TABLE discovery_cards DROP COLUMN {column}")
     store.db.execute("INSERT INTO discovery_cards(title) VALUES('历史推荐')")
     store.db.execute("UPDATE discovery_config SET enabled=1,provider='duckduckgo'")
     password = "synthetic-review-backup"
@@ -653,7 +654,7 @@ def test_restore_previous_discovery_schema(tmp_path):
     maintenance.restore(blob, password, target)
     restored = Store(target)
     assert not discovery.config(restored)["enabled"]
-    assert restored.rows("SELECT title,ticket_date FROM discovery_cards") == [
-        dict(title="历史推荐", ticket_date="")
+    assert restored.rows("SELECT title,ticket_date,reaction,reminded FROM discovery_cards") == [
+        dict(title="历史推荐", ticket_date="", reaction="", reminded=0)
     ]
     restored.db.close()

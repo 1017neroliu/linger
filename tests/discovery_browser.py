@@ -1,6 +1,8 @@
 import asyncio
 import json
+import sys
 import tempfile
+from pathlib import Path
 
 import uvicorn
 from playwright.async_api import async_playwright
@@ -163,6 +165,17 @@ async def check(root):
             )
             await p.evaluate("discovery.settings()")
             assert await p.input_value("article [name=model_provider]") == "profile:1"
+            quality = p.locator(".discoveryQuality")
+            await quality.get_by_text("个人推荐 · 1 张", exact=True).wait_for()
+            await quality.get_by_text("采纳 1 张（100%）", exact=False).wait_for()
+            await quality.get_by_text("这七天没有发布卡片，暂无比率。", exact=True).wait_for()
+            for width in (390, 1280):
+                await p.set_viewport_size(dict(width=width, height=820))
+                await quality.scroll_into_view_if_needed()
+                assert await quality.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                if len(sys.argv) > 1:
+                    out = Path(sys.argv[1])
+                    await quality.screenshot(path=out if width == 1280 else out.with_name('quality-mobile.png'))
             await p.locator("article").get_by_text("暂停", exact=True).click()
             await p.locator("article").get_by_text("恢复", exact=True).wait_for()
             assert not (await p.evaluate("api('discovery')"))["cards"]

@@ -121,12 +121,14 @@ class DiscoveryFailed(ValueError):
 def init(store):
     from memory import turn_topics
     store.db.executescript(SCHEMA + turn_topics.SCHEMA)
-    if "ticket_date" not in {
-        r[1] for r in store.db.execute("PRAGMA table_info(discovery_cards)")
-    }:
-        store.db.execute(
-            "ALTER TABLE discovery_cards ADD COLUMN ticket_date TEXT DEFAULT ''"
-        )
+    columns = {r[1] for r in store.db.execute("PRAGMA table_info(discovery_cards)")}
+    for name, definition in (
+        ("ticket_date", "TEXT DEFAULT ''"),
+        ("reaction", "TEXT NOT NULL DEFAULT ''"),
+        ("reminded", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if name not in columns:
+            store.db.execute(f"ALTER TABLE discovery_cards ADD COLUMN {name} {definition}")
     path = store.root / "discovery.enc"
     if path.is_symlink():
         raise ValueError("联网推荐密钥文件不可用")
@@ -449,18 +451,76 @@ def effective_score(row, ref=None):
 
 
 def memory_sources(store):
+    from memory import summaries
+
     for name, body in store.notes(archive=True).items():
-        for line in body.splitlines():
-            line = line.strip()
+        for number, raw in enumerate(body.splitlines(), 1):
+            line = raw.strip()
             if (
                 len(line) < 4
                 or line.startswith(("[反馈 ", "[已过期]"))
                 or studio.expired(line)
-                or has_sensitive(line)
+                or not summaries.safe(store, line)
+                or "[密钥]" in line
+                or store.rows(
+                    "SELECT 1 FROM excluded WHERE digest IN (?,?)",
+                    recall.signature(name, raw), recall.signature(f"{name}:{number}", raw),
+                )
             ):
                 continue
             digest = hashlib.sha256((name + "|" + line).encode()).hexdigest()
             yield digest, dict(id=0, sid=0, source=name, text=line[:800])
+
+
+    # 只使用已经保存的近期总结。逐个核对其来源，绝不把整批原文当成已确认。
+    floor = int(state_get(store, "clear_cursor", "0"))
+    cache = {}
+    today = date.today().isoformat()
+    since = (date.today() - timedelta(days=6)).isoformat()
+    for row in store.rows(
+        "SELECT id,version,summary,refs FROM memory_summaries WHERE state='已保存' ORDER BY id DESC"
+    ):
+        text = row["summary"]
+        if not summaries.safe(store, text) or "[密钥]" in text:
+            continue
+        refs = json.loads(row["refs"])
+        docs = [summaries.source(store, key, cache) for key in refs]
+        if not docs or not all(docs):
+            continue
+        if any(d["mid"] and d["mid"] <= floor for d in docs):
+            continue
+        days = [d["day"] for d in docs if d["mid"] and since <= d["day"] <= today]
+        if not days:
+            continue
+        label = f"已保存总结 #{row['id']} · 版本 {row['version']}"
+        yield recall.signature(label, text), dict(
+            id=0, sid=0, source=label, text=text, seen=max(days),
+        )
+
+
+def memory_evidence(store):
+    memory = {}
+    for _, item in memory_sources(store):
+        memory.setdefault(item["source"], []).append(item["text"])
+    return memory
+
+
+def candidate_allowed(store, mid, digest):
+    """单条候选必须对应当前有效的事实版本，批量总结不能直接授权整段原话。"""
+    row = store.db.execute(
+        "SELECT state,source FROM memory_candidates WHERE mid=?", (mid,)
+    ).fetchone()
+    if not row:
+        return True
+    if row["state"] != "已确认" or row["source"] != digest:
+        return False
+    today = date.today().isoformat()
+    return bool(store.db.execute(
+        """SELECT 1 FROM memory_facts f WHERE source=? AND start<=? AND NOT EXISTS (
+        SELECT 1 FROM memory_facts n WHERE n.scope=f.scope AND n.subject=f.subject
+        AND n.attribute=f.attribute AND n.start>f.start AND n.start<=?)""",
+        (row["source"], today, today),
+    ).fetchone())
 
 
 def recent_sources(store, limit=80, *, rescan=False):
@@ -496,43 +556,57 @@ def recent_sources(store, limit=80, *, rescan=False):
         rows.reverse()
         if not rescan:
             older = rows[0]["id"] if len(rows) == limit else 0
+    # 主游标可能早于人工确认。只补查近七天已确认、尚未成功提取的旧发言。
+    max_id = rows[-1]["id"] if rows and not backlog else cursor
+    confirmed = set(json.loads(state_get(store, "confirmed_sources", "[]")))
+    floor = int(state_get(store, "clear_cursor", "0"))
+    since = (date.today() - timedelta(days=6)).isoformat()
+    eligible = store.rows(
+        """SELECT m.id,m.sid,m.content,t.created FROM memory_candidates c
+        JOIN messages m ON m.id=c.mid JOIN message_time t ON t.id=m.id
+        WHERE c.state='已确认' AND m.role='user' AND m.content NOT LIKE '/%'
+        AND m.id>? AND t.created>=? ORDER BY m.id""", floor, since,
+    )
+    confirmed.intersection_update(r["id"] for r in eligible)
+    current_ids = {r["id"] for r in rows}
+    if not rescan:
+        rows.extend(r for r in eligible if r["id"] <= cursor
+                    and r["id"] not in current_ids and r["id"] not in confirmed)
     items = []
     for r in rows:
+        if len(items) >= limit:
+            break
         text = r["content"] or ""
         label = f"会话 {r['sid']} · 消息 {r['id']}"
         if (
-            not text.strip()
-            or not r["created"]
-            or r["created"][:10] < (date.today() - timedelta(days=6)).isoformat()
-            or store.rows(
-                "SELECT 1 FROM memory_candidates WHERE mid=? AND state!='已确认'",
-                r["id"],
-            )
-            or has_sensitive(text)
-            or store.clean(text) != text
-            or store.rows(
-                "SELECT 1 FROM excluded WHERE digest=?", recall.signature(label, text)
-            )
+            not text.strip() or not r["created"]
+            or not since <= r["created"][:10] <= date.today().isoformat()
+            or not valid_evidence(store, dict(mid=r["id"], sid=r["sid"], quote=text), {})
         ):
+            continue
+        if not rescan and r["id"] in confirmed:
             continue
         items.append(
             dict(
                 id=r["id"],
                 sid=r["sid"],
                 source=label,
+                digest=recall.signature(label, text),
                 text=text[:800],
                 seen=(r["created"] or now())[:10],
             )
         )
+    confirmed.update({r["id"] for r in eligible} & {r["id"] for r in items})
     memory = dict(memory_sources(store))
     seen = set(json.loads(state_get(store, "memory_lines", "[]"))) & memory.keys()
     batch = [] if rescan else [key for key in memory if key not in seen][:30]
     return (
         items,
         [memory[key] for key in batch],
-        rows[-1]["id"] if rows and not backlog else cursor,
+        max_id,
         seen.union(batch),
         older,
+        sorted(confirmed),
     )
 
 
@@ -630,20 +704,16 @@ async def ask_model(store, provider, system, payload, name, schema):
 
 
 async def extract_interests(store, provider, rescan=False):
-    items, memory_items, max_id, processed, older = recent_sources(store, rescan=rescan)
+    items, memory_items, max_id, processed, older, confirmed = recent_sources(store, rescan=rescan)
     if not items and not memory_items:
+        state_set(store, "confirmed_sources", agent.dump(confirmed))
         state_set(store, "older_cursor", older)
         state_set(store, "memory_lines", json.dumps(sorted(processed)))
         if max_id:
             state_set(store, "msg_cursor", max_id)
         return 0, 0
-    known = [
-        r["topic"]
-        for r in store.rows(
-            "SELECT topic FROM discovery_interests WHERE status='active'"
-        )
-        if not has_sensitive(r["topic"])
-    ]
+    known = [r["topic"] for r in active_interests(store)]
+    source_digests = {r["id"]: r.pop("digest") for r in items}
     payload = dict(
         today=date.today().isoformat(),
         sources=items + memory_items,
@@ -662,7 +732,12 @@ async def extract_interests(store, provider, rescan=False):
         store, provider, system, payload, "interests", INTEREST_SCHEMA
     )
     by_id = {s["id"]: s for s in items}
-    weak = {} if rescan else json.loads(state_get(store, "mentions", "{}"))
+    since = (date.today() - timedelta(days=6)).isoformat()
+    weak = {} if rescan else {
+        key: proof for key, proof in json.loads(state_get(store, "mentions", "{}")).items()
+        if isinstance(proof, dict) and since <= proof.get("seen", "") <= date.today().isoformat()
+    }
+    memory = memory_evidence(store)
     observed = set()
     accepted = 0
     pending = 0
@@ -756,25 +831,35 @@ async def extract_interests(store, provider, rescan=False):
         if any(e.get("mid") == ev["mid"] and (ev["mid"] or e.get("quote") == quote)
                and not e.get("manual") for e in evidence):
             continue
+        if source_id:
+            ev["digest"] = source_digests[source_id]
+        if not valid_evidence(store, ev, memory):
+            continue
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        previous = weak.pop(digest, None)
+        if previous and not existing and previous.get("mid") != ev["mid"]:
+            # 弱信号仅暂存来源编号。第二次提及时重新验证原文，恢复真实讨论天数。
+            prior = dict(previous, quote=topic)
+            if valid_evidence(store, prior, memory):
+                evidence.append(prior)
         evidence.append(ev)
         if existing and manual_tag(existing):
             kind = existing["kind"]
-            evidence = [e for e in evidence if not e.get("manual")][-4:] + [
+            evidence = [e for e in evidence if not e.get("manual")][-7:] + [
                 e for e in evidence if e.get("manual")
             ]
         else:
-            evidence = evidence[-5:]
+            evidence = evidence[-7:]
         stamp = src.get("seen", date.today().isoformat())
         if existing:
             stamp = max(stamp, existing["last_seen"] or "")
-        digest = hashlib.sha256(key.encode()).hexdigest()
-        previous = weak.pop(digest, None)
-        mentions = (existing["mentions"] if existing else int(bool(previous))) + 1
+        mentions = existing["mentions"] + 1 if existing else len(evidence)
         if existing and existing["status"] in ("paused", "rejected"):
             continue
         if not intent and mentions < 2:
             # 单次提及只留摘要，既不展示也不用于搜索。
-            weak[digest] = conf
+            if ev["mid"]:
+                weak[digest] = {k: ev[k] for k in ("mid", "sid", "source", "seen", "digest")}
             continue
         # 只有用户明确确认的主题才允许参与搜索。新增推断始终先待核。
         status = "active" if existing and existing["status"] == "active" else "pending"
@@ -828,6 +913,7 @@ async def extract_interests(store, provider, rescan=False):
             )
         accepted += 1
     state_set(store, "older_cursor", older)
+    state_set(store, "confirmed_sources", agent.dump(confirmed))
     state_set(store, "mentions", json.dumps(weak))
     state_set(store, "memory_lines", json.dumps(sorted(processed)))
     state_set(store, "msg_cursor", max_id)
@@ -890,10 +976,6 @@ CARD_SCHEMA = {
 
 
 def valid_evidence(store, ev, memory):
-    if ev.get("mid") and store.rows(
-        "SELECT 1 FROM memory_candidates WHERE mid=? AND state!='已确认'", ev["mid"]
-    ):
-        return False
     if ev.get("sid") and paused(store, ev["sid"]):
         return False
     if not ev.get("quote") or has_sensitive(ev["quote"]):
@@ -906,29 +988,78 @@ def valid_evidence(store, ev, memory):
         """SELECT content FROM messages WHERE id=? AND sid=? AND role='user'
         AND NOT EXISTS(SELECT 1 FROM session_flags WHERE sid=? AND archived=1)
         AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=messages.sid)
-        AND NOT EXISTS(SELECT 1 FROM peers WHERE sid=?)""",
+        AND NOT EXISTS(SELECT 1 FROM peers WHERE sid=?)
+        AND NOT EXISTS(SELECT 1 FROM message_attachments WHERE mid=messages.id)""",
         ev["mid"],
         ev["sid"],
         ev["sid"],
         ev["sid"],
     )
+    from memory.summaries import safe
+
     if (
         not rows
         or ev["quote"] not in rows[0]["content"]
-        or has_sensitive(rows[0]["content"])
+        or not safe(store, rows[0]["content"])
+        or "[密钥]" in rows[0]["content"]
     ):
         return False
     label = f"会话 {ev['sid']} · 消息 {ev['mid']}"
-    return not store.rows(
-        "SELECT 1 FROM excluded WHERE digest=?",
-        recall.signature(label, rows[0]["content"]),
-    )
+    digest = recall.signature(label, rows[0]["content"])
+    if not candidate_allowed(store, ev["mid"], digest):
+        return False
+    if ev.get("digest") and digest != ev["digest"]:
+        return False
+    return not store.rows("SELECT 1 FROM excluded WHERE digest=?", digest)
+
+
+def feedback_window(store):
+    """按发布日统计近七天的卡片。每张卡的直接反馈只计一次。"""
+    today = date.today()
+    since = today - timedelta(days=6)
+    quality = {}
+    for name in ("personal", "news"):
+        quality[name] = dict(
+            published=0, opened=0, saved=0, reminded=0, adopted=0,
+            ignored=0, rejected=0, paused=0,
+        )
+    weights = {}
+    for card in store.rows(
+        """SELECT day,interest,opened,saved,reminded,reaction,updated FROM discovery_cards
+        WHERE day BETWEEN ? AND ? AND interest IS NOT NULL""",
+        since.isoformat(), today.isoformat(),
+    ):
+        try:
+            event_day = date.fromisoformat((card["updated"] or card["day"])[:10])
+            age = max(0, (today - event_day).days)
+        except ValueError:
+            continue
+        ident = card["interest"]
+        group = quality["personal" if ident else "news"]
+        group["published"] += 1
+        for field in ("opened", "saved", "reminded"):
+            group[field] += int(bool(card[field]))
+        reaction = card["reaction"]
+        if reaction:
+            field = {"ignore": "ignored", "not_interested": "rejected", "ignore_topic": "paused"}[reaction]
+            group[field] += 1
+            value = -1.25 if reaction == "not_interested" else -0.5
+        elif card["saved"] or card["reminded"]:
+            group["adopted"] += 1
+            value = 1.0
+        else:
+            value = 0.15 if card["opened"] else 0.0
+        if ident:
+            weights[ident] = weights.get(ident, 0) + value * 0.5 ** (age / 3)
+    for group in quality.values():
+        total = group["published"]
+        group["adoption_rate"] = round(100 * group["adopted"] / total, 1) if total else None
+        group["rejection_rate"] = round(100 * group["rejected"] / total, 1) if total else None
+    return quality, {key: round(max(-1.5, min(1.5, value)), 3) for key, value in weights.items()}
 
 
 def active_interests(store):
-    memory = {}
-    for _, item in memory_sources(store):
-        memory.setdefault(item["source"], []).append(item["text"])
+    memory = memory_evidence(store)
     muted = {
         r["topic"]
         for r in store.rows(
@@ -960,11 +1091,13 @@ def active_interests(store):
             )
         )
     # 多日持续推进优先，手动关注仅补充剩余名额。
+    _, weights = feedback_window(store)
     recent = []
     manual = []
     today = date.today()
     for item in rows:
         proofs = json.loads(item["evidence"])
+        item["effective"] = max(0.05, item["effective"] + weights.get(item["id"], 0))
         dates = set()
         fresh = []
         for proof in proofs:
@@ -1001,15 +1134,31 @@ def active_interests(store):
             item["evidence"] = agent.dump([e for e in proofs if e.get("manual")])
             manual.append(item)
     history = json.loads(state_get(store, "searched_topics", "{}"))
+    yesterday = time.time() - 86400
     ranked = sorted(
         recent + manual,
         key=lambda r: (
             -r.get("days", 0),
+            -r["effective"] + int(history.get(str(r["id"]), 0) > yesterday) * 0.5,
             history.get(str(r["id"]), 0),
-            -r["effective"],
         ),
     )
     return ranked[:min(5, len(recent) + 1) if recent else 5]
+
+
+def interest_valid(store, interest):
+    """异步检索的每个外发边界都复核原来选定的证据，不受本轮轮换排序影响。"""
+    proofs = json.loads(interest["evidence"])
+    memory = memory_evidence(store) if any(not e.get("mid") and not e.get("manual") for e in proofs) else {}
+    active = store.db.execute(
+        """SELECT 1 FROM discovery_interests WHERE id=? AND topic=? AND status='active'
+        AND NOT EXISTS(SELECT 1 FROM discovery_muted WHERE topic=? AND until>?)""",
+        (interest["id"], interest["topic"], norm(interest["topic"]), time.time()),
+    ).fetchone()
+    return bool(active and proofs) and all(
+        (not e.get("manual") or manual_tag(interest)) and valid_evidence(store, e, memory)
+        for e in proofs
+    )
 
 
 def query_for(store, cfg, interest):
@@ -1085,8 +1234,8 @@ def expire_cards(store):
                 end = base + timedelta(days=7 if row["kind"] == "dynamic" else 30)
         if (end and end < today) or (not end and start and start < today):
             store.db.execute(
-                "UPDATE discovery_cards SET status='expired',updated=? WHERE id=?",
-                (now(), row["id"]),
+                "UPDATE discovery_cards SET status='expired' WHERE id=?",
+                (row["id"],),
             )
 
 
@@ -1200,6 +1349,8 @@ async def build_cards(store, cfg, provider, progress):
         if interests and cfg["provider"] == "auto":
 
             async def plan(payload):
+                if not all(interest_valid(store, item) for item in interests):
+                    raise DiscoveryFailed("兴趣依据已变化，请重新生成推荐")
                 if progress.get("local_plan"):
                     return []
                 try:
@@ -1218,6 +1369,8 @@ async def build_cards(store, cfg, provider, progress):
                     return []
 
             async def search(engine, query):
+                if not all(interest_valid(store, item) for item in interests):
+                    raise DiscoveryFailed("兴趣依据已变化，请重新生成推荐")
                 return await search_web(store, engine, query, 5)
 
             results = await worker.research(
@@ -1228,6 +1381,8 @@ async def build_cards(store, cfg, provider, progress):
             for interest in interests:
                 if not worker.remaining:
                     break
+                if not interest_valid(store, interest):
+                    continue
                 query = query_for(store, cfg, interest)
                 spec = PROVIDERS[cfg["provider"]]
                 progress.update(phase="搜索兴趣主题", source=spec["label"], round=1)
@@ -1253,15 +1408,15 @@ async def build_cards(store, cfg, provider, progress):
                         )
                     )
         if results:
+            # 检索期间可能发生撤回或归档，不能把旧证据继续发送给卡片模型。
             ids = {r["interest_id"] for r in results}
-            candidates = await personal_cards(
-                store,
-                cfg,
-                provider,
-                [i for i in interests if i["id"] in ids],
-                results,
-                worker,
-            )
+            verified = [i for i in interests if i["id"] in ids and interest_valid(store, i)]
+            allowed = {i["id"] for i in verified}
+            if verified:
+                candidates = await personal_cards(
+                    store, cfg, provider, verified,
+                    [r for r in results if r["interest_id"] in allowed], worker,
+                )
     except DiscoveryFailed:
         if mode != "mixed":
             raise
@@ -1292,10 +1447,6 @@ async def build_cards(store, cfg, provider, progress):
         progress.update(phase="整理原文配图")
         await article_media.collect(store, sorted(pending_images)[:12], worker.pages)
     if mode != "news":
-        live = {i["id"]: i for i in active_interests(store)}
-        candidates = [
-            c for c in candidates if not c["interest"] or c["interest"] in live
-        ]
         # 仅用本机已加载的编码器，不扩大远程检索的外发范围。
         personal = [c for c in candidates if c["interest"] and c.get("reason_quote")]
         if store.encoder and personal:
@@ -1310,6 +1461,9 @@ async def build_cards(store, cfg, provider, progress):
                     c["score"] += float(vectors[2 * i] @ vectors[2 * i + 1]) * 2
             except (ValueError, TypeError, RuntimeError, IndexError):
                 progress["ranking"] = "向量不可用，沿用已核验的来源排序"
+    if any(c["interest"] for c in candidates):
+        memory = memory_evidence(store)
+        candidates = [c for c in candidates if card_available(store, dict(c, status="active"), memory)]
     result = publish_cards(store, candidates, existing, day, count, cap, worker.queries)
     article_media.prune(store)
     if not result["generated"]:
@@ -1333,7 +1487,8 @@ async def personal_cards(store, cfg, provider, interests, results, worker):
                 topic=i["topic"],
                 kind=i["kind"],
                 level=i["level"],
-                evidence=json.loads(i["evidence"]),
+                evidence=[{k: v for k, v in proof.items() if k != "digest"}
+                          for proof in json.loads(i["evidence"])],
             )
             for i in interests
         ],
@@ -1404,7 +1559,8 @@ async def personal_cards(store, cfg, provider, interests, results, worker):
         ):
             continue
         if interest.get("days"):
-            reason = f"近七天有 {interest['days']} 天讨论「{topic}」，最近一次在 {interest['age']} 天前。依据：{proof['source']}"
+            latest = "今天" if not interest["age"] else f"{interest['age']} 天前"
+            reason = f"近七天有 {interest['days']} 天提及「{topic}」，最近一次是{latest}。依据：{proof['source']}"
         else:
             reason = f"手动关注「{topic}」· 补充近期兴趣"
         card = dict(
@@ -1884,6 +2040,31 @@ class InterestAction(BaseModel):
     action: Literal["pause", "resume", "delete", "confirm"]
 
 
+def card_available(store, row, memory=None):
+    """已显示的旧卡片在点击、提醒和主动投递前也要复核当前依据。"""
+    if not row or row["status"] != "active" or has_sensitive(row["topic"], row["reason_quote"]):
+        return False
+    if not row["interest"]:
+        return True
+    if content_mode(store) == "news":
+        return False
+    track = store.db.execute(
+        "SELECT * FROM discovery_interests WHERE id=? AND status='active'", (row["interest"],)
+    ).fetchone()
+    if not track or store.clean(track["topic"]) != track["topic"]:
+        return False
+    for proof in json.loads(track["evidence"] or "[]"):
+        if proof.get("manual") and not manual_tag(track):
+            continue
+        if row["reason_quote"] != proof.get("quote") or not quote_in(track["topic"], proof["quote"]):
+            continue
+        if not proof.get("mid") and not proof.get("manual") and memory is None:
+            memory = memory_evidence(store)
+        if valid_evidence(store, proof, memory or {}):
+            return True
+    return False
+
+
 def public_card(row):
     return dict(
         id=row["id"],
@@ -1933,25 +2114,27 @@ def state(store):
         date.today().isoformat(),
         date.today().isoformat(),
     )
+    quality, weights = feedback_window(store)
     interests = []
     visible_ids = set()
     evidence_by_interest = {}
-    notes = store.notes(archive=True) if mode != "news" else {}
+    notes = memory_evidence(store) if mode != "news" else {}
     for r in store.rows(
         "SELECT * FROM discovery_interests ORDER BY status='active' DESC, id DESC"
     ):
-        if has_sensitive(r["topic"]):
+        if has_sensitive(r["topic"]) or store.clean(r["topic"]) != r["topic"]:
             continue
         proofs = []
-        for e in json.loads(r["evidence"] or "[]"):
+        stored = json.loads(r["evidence"] or "[]")
+        for e in stored:
             if e.get("manual") and not manual_tag(r):
                 continue
             if mode == "news" and not e.get("manual"):
                 continue
-            if valid_evidence(
-                store, e, {e.get("source"): notes.get(e.get("source"), "").splitlines()}
-            ):
+            if valid_evidence(store, e, notes) and quote_in(r["topic"], e["quote"]):
                 proofs.append(e)
+        if mode == "news" and not manual_tag(r):
+            continue
         if r["status"] == "active" and proofs:
             visible_ids.add(r["id"])
             evidence_by_interest[r["id"]] = {e["quote"] for e in proofs}
@@ -1962,13 +2145,14 @@ def state(store):
                 kind=r["kind"],
                 level=r["level"],
                 status="inactive"
-                if r["status"] == "active" and effective_score(r) < 0.3
+                if r["status"] == "active" and (effective_score(r) < 0.3 or (stored and not proofs))
                 else r["status"],
                 manual=manual_tag(r),
                 manual_until=manual_until(r),
                 mentions=r["mentions"],
-                score=round(effective_score(r), 2),
-                evidence=proofs[:3],
+                score=round(max(0, effective_score(r) + weights.get(r["id"], 0)), 2),
+                feedback=weights.get(r["id"], 0),
+                evidence=[{k: v for k, v in e.items() if k != "digest"} for e in proofs[-3:]],
                 last_seen=r["last_seen"],
             )
         )
@@ -2013,6 +2197,7 @@ def state(store):
         last_status=cfg["last_status"],
         next_run_at=next_run(store),
         usage=used,
+        quality=quality,
         cards=[
             dict(public_card(r), has_image=article_media.cache_key(r["url"]) in covers)
             for r in cards
@@ -2021,10 +2206,7 @@ def state(store):
                 not r["interest"]
                 or (
                     r["interest"] in visible_ids
-                    and (
-                        not r["reason_quote"]
-                        or r["reason_quote"] in evidence_by_interest[r["interest"]]
-                    )
+                    and r["reason_quote"] in evidence_by_interest[r["interest"]]
                 )
             )
             and not has_sensitive(r["topic"], r["reason_quote"])
@@ -2065,12 +2247,10 @@ def routes(app, jobs):
 
     @app.get("/api/discovery/cards/{ident}/cover")
     async def cover(ident: int):
-        rows = store.rows(
-            "SELECT url FROM discovery_cards WHERE id=? AND status='active'", ident
-        )
+        row = store.db.execute("SELECT * FROM discovery_cards WHERE id=?", (ident,)).fetchone()
         value = (
-            state_get(store, article_media.cache_key(rows[0]["url"]))
-            if rows and config(store)["enabled"]
+            state_get(store, article_media.cache_key(row["url"]))
+            if config(store)["enabled"] and card_available(store, row)
             else ""
         )
         if not value:
@@ -2202,6 +2382,8 @@ def routes(app, jobs):
     async def clear():
         disc.require_idle()
         memory = list(dict(memory_sources(store)))
+        app.state.news_watch.revision += 1
+        store.db.execute("DELETE FROM discovery_state WHERE key GLOB 'news_watch_*'")
         store.db.execute("DELETE FROM turn_topics")
         store.db.execute("DELETE FROM discovery_interests")
         store.db.execute("DELETE FROM discovery_cards")
@@ -2209,6 +2391,7 @@ def routes(app, jobs):
         store.db.execute("DELETE FROM discovery_seen")
         store.db.execute("DELETE FROM discovery_muted")
         state_set(store, "memory_lines", json.dumps(memory))
+        state_set(store, "confirmed_sources", "[]")
         state_set(store, "mentions", "{}")
         state_set(store, "searched_topics", "{}")
         state_set(store, "older_cursor", 0)
@@ -2240,7 +2423,7 @@ def routes(app, jobs):
                 row = known.get(key)
                 proof = manual_proof(topic)
                 if row:
-                    evidence = [e for e in json.loads(row["evidence"]) if not e.get("manual")][-4:] + [proof]
+                    evidence = [e for e in json.loads(row["evidence"]) if not e.get("manual")][-7:] + [proof]
                     store.db.execute(
                         "UPDATE discovery_interests SET evidence=?,updated=? WHERE id=?",
                         (agent.dump(evidence), stamp, row["id"]),
@@ -2326,7 +2509,7 @@ def routes(app, jobs):
             "(SELECT id FROM discovery_interests WHERE status='active')",
             (ident,),
         ).fetchone()
-        if not row:
+        if not card_available(store, row):
             raise HTTPException(404, "卡片不存在或已下线")
         due = body.due
         if not time.time() < due < 32503680000:
@@ -2337,6 +2520,7 @@ def routes(app, jobs):
         job = jobs.create(
             Job(kind="reminder", text=text[:4000], due=due, provider="offline")
         )
+        store.db.execute("UPDATE discovery_cards SET reminded=1,updated=? WHERE id=? AND reminded=0", (now(), ident))
         return job
 
     @app.post("/api/discovery/cards/{ident}/{action}")
@@ -2349,67 +2533,45 @@ def routes(app, jobs):
         row = store.db.execute(
             "SELECT * FROM discovery_cards WHERE id=?", (ident,)
         ).fetchone()
-        if not row or row["status"] not in ("active",):
+        if not card_available(store, row):
             raise HTTPException(404, "卡片不存在或已下线")
         track = store.db.execute(
             "SELECT * FROM discovery_interests WHERE id=?", (row["interest"],)
         ).fetchone()
-        if row["interest"] == 0:
+        if row["interest"] and (not track or track["status"] != "active"):
+            raise HTTPException(404, "该主题已暂停或删除")
+        with store.db:
+            store.db.execute("BEGIN IMMEDIATE")
             if action == "open":
                 store.db.execute(
-                    "UPDATE discovery_cards SET opened=1 WHERE id=?", (ident,)
+                    "UPDATE discovery_cards SET opened=1,updated=? WHERE id=? AND opened=0",
+                    (now(), ident),
                 )
             elif action == "save":
                 store.db.execute(
-                    "UPDATE discovery_cards SET saved=1-saved WHERE id=?", (ident,)
+                    "UPDATE discovery_cards SET saved=1-saved,updated=? WHERE id=?",
+                    (now(), ident),
                 )
             else:
+                # 只有被操作的卡片记录反应，同主题连带下线不算多次负反馈。
                 store.db.execute(
-                    "UPDATE discovery_cards SET status='ignored' WHERE id=?", (ident,)
+                    "UPDATE discovery_cards SET reaction=?,status=?,updated=? WHERE id=?",
+                    (action, "ignored" if action == "ignore" else "not_interested", now(), ident),
                 )
-            return state(store)
-        if not track or track["status"] != "active":
-            raise HTTPException(404, "该主题已暂停或删除")
-        if action == "open":
-            store.db.execute(
-                "UPDATE discovery_cards SET opened=1,updated=? WHERE id=?",
-                (now(), ident),
-            )
-            if track and not row["opened"]:
-                store.db.execute(
-                    "UPDATE discovery_interests SET score=score+0.5,updated=? WHERE id=?",
-                    (now(), track["id"]),
-                )
-        elif action == "save":
-            value = 0 if row["saved"] else 1
-            store.db.execute(
-                "UPDATE discovery_cards SET saved=?,updated=? WHERE id=?",
-                (value, now(), ident),
-            )
-            if track:
-                store.db.execute(
-                    "UPDATE discovery_interests SET score=score+?,updated=? WHERE id=?",
-                    (1.0 if value else -1.0, now(), track["id"]),
-                )
-        else:
-            status = "ignored" if action == "ignore" else "not_interested"
-            store.db.execute(
-                "UPDATE discovery_cards SET status=?,updated=? WHERE interest=? AND status='active'",
-                (status, now(), row["interest"]),
-            )
-            until = time.time() + (7 * 86400 if action == "ignore" else 30 * 86400)
-            if action == "ignore_topic":
-                until = time.time() + 30 * 86400
-            store.db.execute(
-                "INSERT OR REPLACE INTO discovery_muted(topic,until,reason) VALUES(?,?,?)",
-                (norm(row["topic"]), until, status),
-            )
-            if track:
-                store.db.execute(
-                    "UPDATE discovery_interests SET score=score*0.3,"
-                    "status=CASE WHEN ? IN ('not_interested','ignore_topic') THEN 'paused' ELSE status END,"
-                    "updated=? WHERE id=?",
-                    (action, now(), track["id"]),
-                )
+                if track:
+                    store.db.execute(
+                        "UPDATE discovery_cards SET status='ignored' WHERE interest=? AND status='active'",
+                        (row["interest"],),
+                    )
+                    until = time.time() + (7 if action == "ignore" else 30) * 86400
+                    store.db.execute(
+                        "INSERT OR REPLACE INTO discovery_muted(topic,until,reason) VALUES(?,?,?)",
+                        (norm(row["topic"]), until, action),
+                    )
+                    if action != "ignore":
+                        store.db.execute(
+                            "UPDATE discovery_interests SET status='paused',updated=? WHERE id=?",
+                            (now(), track["id"]),
+                        )
         store.audit(None, "联网推荐反馈", action)
         return state(store)

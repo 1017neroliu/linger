@@ -13,17 +13,20 @@ THRESHOLD = 0.80
 
 
 def rank(store, stamp: float) -> list[dict]:
-    from discovery import config, content_mode
+    from discovery import card_available, config, content_mode
 
     today = datetime.fromtimestamp(stamp).date().isoformat()
     news = []
-    if config(store)["enabled"] and content_mode(store) != "news":
+    from core.news_watch import running
+    # 持续监测启用后由同一条新闻投递链统一控制门槛，避免旧卡重复打扰。
+    if config(store)["enabled"] and content_mode(store) != "news" and not running(store):
         news = store.rows(
-            """SELECT id,title,url,interest FROM discovery_cards WHERE day=? AND status='active' AND kind='dynamic'
+            """SELECT id,title,url,interest,status,topic,reason_quote FROM discovery_cards WHERE day=? AND status='active' AND kind='dynamic'
         AND opened=0 AND (interest=0 OR interest IN (SELECT id FROM discovery_interests WHERE status='active'))
         ORDER BY score DESC LIMIT 32""",
             today,
         )
+        news = [card for card in news if card_available(store, card)]
     sent = {
         r["key"]
         for r in store.rows(

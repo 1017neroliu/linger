@@ -140,6 +140,8 @@ def create_app(root=None):
     identity.routes(app, jobs, active)
     live.routes(app, db)
     discovery.routes(app, jobs)
+    from core import news_watch
+    news_watch.routes(app, jobs)
 
     @app.middleware("http")
     async def local(request: Request, call_next):

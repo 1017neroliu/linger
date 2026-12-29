@@ -140,14 +140,14 @@ const discovery = (() => {
       async function refreshRecommendations(rescan = false) {
         if (
           running ||
-          !(await askPermission(
+          ((rescan || state.content_mode !== "news" || !quickReads.checked) && !(await askPermission(
             rescan ? "重新分析近期对话" : "刷新联网推荐",
             rescan
               ? "将重新向所选推荐模型发送最多 80 条经过筛选的近期发言，新主题经确认后才用于搜索。云端模型和第三方搜索可能计费。不会重读清空画像之前的发言。"
               : state.content_mode === "news"
                 ? "仅访问公开订阅和原文，不读取聊天或调用模型。"
-                : `使用${state.provider_label}。将新增的历史发言与记忆交给推荐设置中的模型处理，搜索只发送主题词和本地活动的确认城市。${state.content_mode === "mixed" ? "同时读取公开订阅。" : ""}云端模型与第三方搜索可能计费。`,
-          ))
+                : `使用${state.provider_label}。将经过筛选的近期发言和记忆（含已保存的近期总结）交给推荐模型处理，搜索只发送主题词和本地活动的确认城市。${state.content_mode === "mixed" ? "同时读取公开订阅。" : ""}云端模型与第三方搜索可能计费。`,
+          )))
         )
           return;
         running = true;
@@ -728,7 +728,7 @@ const discovery = (() => {
             : "兴趣检索只使用指定服务，每个主题一次。第三方服务可能收费。",
         );
         summary.push(
-          "从最近七天发言和记忆提取候选，确认后才检索。每天最多三张，服务可能计费。",
+          "从最近七天发言和记忆（含已保存的近期总结）提取候选，确认后才检索。每天最多三张，服务可能计费。",
         );
       }
       summary.push(
@@ -769,6 +769,25 @@ const discovery = (() => {
       await load();
     });
 
+    if (state.quality) {
+      const feedback = add(panel, "section", "", "discoveryQuality");
+      add(feedback, "h3", "近七天推荐反馈");
+      for (const [key, label] of [["personal", "个人推荐"], ["news", "公开资讯"]]) {
+        const q = state.quality[key];
+        const row = add(feedback, "div", "", "row");
+        add(row, "strong", `${label} · ${q.published} 张`);
+        if (!q.published) {
+          add(row, "small", "这七天没有发布卡片，暂无比率。");
+          continue;
+        }
+        add(row, "p", `打开 ${q.opened} · 收藏 ${q.saved} · 设过提醒 ${q.reminded}`);
+        add(row, "p", `采纳 ${q.adopted} 张（${q.adoption_rate}%） · 忽略 ${q.ignored} 张`);
+        if (key === "personal") {
+          add(row, "p", `不感兴趣 ${q.rejected} 张（${q.rejection_rate}%） · 暂停主题 ${q.paused} 次`);
+        }
+      }
+      add(feedback, "small", "按近七天发布的卡片统计。收藏或设过提醒计为采纳，同一张只计一次，直接负反馈优先。打开含展开聊聊，未打开不算负反馈。", "discoveryHint");
+    }
     add(panel, "h3", "兴趣画像（仅存本地）");
     action(panel, "管理兴趣标签", editTags);
     action(panel, "关注主题", followTopic);
@@ -805,6 +824,9 @@ const discovery = (() => {
           }[it.status] || it.status
         } · ${it.level === "high" ? "强信号" : it.level === "medium" ? "重复提及" : "弱信号"}`,
       );
+      if (it.feedback) {
+        add(row, "small", `近七天反馈对排序的影响 ${it.feedback > 0 ? "+" : ""}${it.feedback} 分，随时间减弱。`);
+      }
       if (it.evidence?.length) {
         const det = add(row, "details", "");
         add(det, "summary", "查看依据");

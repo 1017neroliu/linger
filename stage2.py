@@ -46,6 +46,7 @@ def lifecycle(jobs):
         app.state.scheduler = task
         extraction=asyncio.create_task(candidates.maintain(jobs.store))
         proactive_task = asyncio.create_task(proactive.maintain(app, jobs))
+        news_task = asyncio.create_task(app.state.news_watch.maintain())
         indexing = asyncio.create_task(index.maintain(jobs.store))
         vector_worker = asyncio.create_task(embeddings.maintain(jobs.store))
         embedding = asyncio.create_task(semantic.maintain(jobs.store))
@@ -58,11 +59,12 @@ def lifecycle(jobs):
         finally:
             task.cancel()
             proactive_task.cancel()
+            news_task.cancel()
             extraction.cancel()
             indexing.cancel()
             embedding.cancel()
             vector_worker.cancel()
-            await asyncio.gather(task, proactive_task, extraction, indexing, embedding, vector_worker, return_exceptions=True)
+            await asyncio.gather(task, proactive_task, news_task, extraction, indexing, embedding, vector_worker, return_exceptions=True)
             if discovery_task:
                 discovery_task.cancel()
                 await asyncio.gather(discovery_task, return_exceptions=True)
