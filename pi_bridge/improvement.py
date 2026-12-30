@@ -1,6 +1,7 @@
 """受控的记忆模块和样式改进。测试与候选分开，恢复点仅存在本机私有目录。"""
 
 import asyncio
+from . import python_env
 import json
 import os
 import tempfile
@@ -10,7 +11,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from . import workspace, ui_review, releases, runtime_review
 from .releases import digest, location
-from core import quality_gate
+from core import quality_gate, decision_events
 
 FILES = ui_review.FILES | {
     Path("recall.py"),
@@ -52,15 +53,7 @@ async def sandbox(folder, quality=False):
         "--ro-bind",
         str(folder),
         "/project",
-        "--ro-bind",
-        str(workspace.BASE / ".venv/lib"),
-        "/venv/lib",
-        "--ro-bind",
-        str(workspace.BASE / ".venv/pyvenv.cfg"),
-        "/venv/pyvenv.cfg",
-        "--symlink",
-        "/usr/bin",
-        "/venv/bin",
+        *python_env.mounts(),
         "--chdir",
         "/project",
         "/usr/bin/prlimit",
@@ -181,6 +174,7 @@ async def evaluate(run, temp, originals):
         raise
 
 
+@decision_events.tracked
 async def _evaluate(run, temp, originals):
     if run.root != workspace.BASE:
         raise ValueError("自我改进仅支持灵儿自身")
@@ -223,6 +217,7 @@ async def _evaluate(run, temp, originals):
         if ui
         else "断网启动原版和候选临时实例，运行浏览器交互、隔离回归与记忆评估。写回前另行确认。",
     )
+    decision_events.start("pi_verify")
     preview = {}
     runtime = (run.root / "app.py").exists()
     if runtime and Path("app.py") not in originals:
@@ -261,8 +256,12 @@ async def _evaluate(run, temp, originals):
             candidate_live = await runtime_review.verify(base)
             baseline = dict(baseline, 运行态=baseline_live)
             candidate = dict(candidate, 运行态=candidate_live)
+    decision_events.finish("pi_verify")
     managed = os.getenv("LINGER_MANAGED") == "1"
     report = quality_gate.assess(run.root, before, after)
+    if runtime and not report.get("可试用"):
+        run.record("tool", "仅内置回归通过，缺少独立评分，保留当前版本。")
+        return
     await run.approve(
         "pi_edit",
         文件=files,
@@ -288,6 +287,7 @@ async def _evaluate(run, temp, originals):
         validate_baseline(run, originals)
         if quality_gate.assess(run.root, before, after) != report:
             raise ValueError("验收结果已变化，请重新评估")
+        decision_events.start("pi_edit")
         path, entry = releases.prepare(
             run,
             changes,
@@ -346,6 +346,10 @@ class Restore(BaseModel):
     version: str = Field(pattern="^[0-9a-f]{64}$")
 
 
+class TrialRound(Restore):
+    number: int = Field(ge=1, le=10000)
+
+
 def routes(app, store, active):
     @app.get("/api/recovery")
     async def listing():
@@ -377,6 +381,10 @@ def routes(app, store, active):
                             baseline=entry["baseline"],
                             before=entry["before"],
                             quality=entry["report"],
+                            rounds=store.rows(
+                                "SELECT number,benefit,reason FROM quality_rounds WHERE release_key=? ORDER BY number",
+                                path.stem,
+                            ),
                             status={
                                 ".release": "已发布",
                                 ".staged": "待灰度确认",
@@ -420,6 +428,53 @@ def routes(app, store, active):
             except (OSError, ValueError, KeyError):
                 continue
         return sorted(result, key=lambda item: item["stamp"], reverse=True)
+
+    @app.post("/api/recovery/round")
+    async def review_round(req: TrialRound):
+        release = location(store) / (req.key + ".release")
+        try:
+            with releases.lock(store):
+                entry = releases.load(store, release, FILES)
+                if (
+                    active
+                    or workspace.BASE not in workspace.projects(store.root).values()
+                    or entry["version"] != req.version
+                    or not releases.available(store, entry)
+                ):
+                    raise ValueError("版本变化、未授权或仍在工作")
+                previous = store.db.execute(
+                    "SELECT number,benefit,reason FROM quality_rounds WHERE release_key=? ORDER BY number DESC LIMIT 1",
+                    (req.key,),
+                ).fetchone()
+                if req.number != (previous["number"] + 1 if previous else 1) or (
+                    previous and previous["reason"]
+                ):
+                    raise ValueError("轮次已变化或已经撤下")
+                result = quality_gate.trial_round(workspace.BASE, entry, req.number)
+                reason = ""
+                if not result["eligible"]:
+                    reason = "试用退化或关键检查未通过"
+                elif not result["benefit"] and previous and not previous["benefit"]:
+                    reason = "连续两轮无收益"
+                store.db.execute(
+                    "INSERT INTO quality_rounds VALUES(?,?,?,?)",
+                    (req.key, req.number, result["benefit"], reason),
+                )
+                store.audit(
+                    None,
+                    "候选试用 " + req.key,
+                    f"第 {req.number} 轮 · "
+                    + (reason or ("有收益" if result["benefit"] else "无收益")),
+                )
+        except (ValueError, OSError, KeyError) as exc:
+            raise HTTPException(
+                409,
+                str(exc) if isinstance(exc, ValueError) else "试用报告或恢复点不可用",
+            ) from exc
+        if reason:
+            # 复用现有恢复入口，再次核对授权、空闲与文件版本。冲突时保留人工恢复点。
+            await restore(req)
+        return dict(withdraw=bool(reason), reason=reason, benefit=result["benefit"])
 
     @app.post("/api/recovery")
     async def restore(r: Restore):

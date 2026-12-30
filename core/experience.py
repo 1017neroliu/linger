@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS preference_history(rule_id INTEGER,revision INTEGER,r
 CREATE TABLE IF NOT EXISTS progress_entries(sid INTEGER PRIMARY KEY,mid INTEGER,stamp REAL);
 CREATE TABLE IF NOT EXISTS pi_usage(id INTEGER PRIMARY KEY,sid INTEGER,stamp TEXT,model TEXT,tokens INTEGER);
 CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY,rule TEXT,scene TEXT,enabled INTEGER,revision INTEGER,source TEXT,UNIQUE(rule,scene));
+CREATE INDEX IF NOT EXISTS preferences_source ON preferences(source);
 CREATE TABLE IF NOT EXISTS rule_use(mid INTEGER,rule INTEGER,revision INTEGER,PRIMARY KEY(mid,rule));
 CREATE TABLE IF NOT EXISTS topic_pause(sid INTEGER PRIMARY KEY,until REAL,mid INTEGER);
 CREATE TRIGGER IF NOT EXISTS save_preference_revision BEFORE UPDATE ON preferences BEGIN
@@ -36,6 +37,7 @@ TABLES = improvement_signals.TABLES | {
 }
 SCENES = {
     "技术分析": r"技术|架构|分析|故障|调试|代码|性能|报错|SQL|Python",
+    "总结": r"总结|摘要|概括|归纳|综述|小结",
     "写作": r"撰写|写作|写一|故事|小说|文章",
     "推荐": r"推荐|建议|周末|去哪",
     "编程": r"代码|项目|实现|修改|编程|测试|修复",
@@ -44,7 +46,7 @@ SCENES = {
 
 class Preference(BaseModel):
     rule: str = Field(min_length=2, max_length=240)
-    scene: Literal["技术分析", "写作", "推荐", "编程", "全局"]
+    scene: Literal["技术分析", "写作", "推荐", "编程", "总结", "全局"]
     source: str = Field(default="", max_length=40)
     id: int = 0
     revision: int = 0
@@ -139,6 +141,7 @@ def candidates(store):
         for c in choices
         if store.clean(c["rule"]) == c["rule"]
         and not store.rows("SELECT 1 FROM preferences WHERE source=?", c["source"])
+        and not store.rows("SELECT 1 FROM excluded WHERE digest=?", signature("偏好候选", c["source"]))
     ]
 
 
@@ -185,6 +188,25 @@ def invalidate(store):
             )
 
 
+def retire_source(store, source):
+    from memory.forget import exclude_source
+    from recall import signature
+
+    if source.startswith("m"):
+        mid = int(source[1:])
+        message = store.db.execute(
+            "SELECT sid,content FROM messages WHERE id=? AND role='user'", (mid,)
+        ).fetchone()
+        if message:
+            sid, text = message
+            digest = signature(f"会话 {sid} · 消息 {mid}", text)
+            exclude_source(store, digest, mid=mid, sid=sid)
+    elif source.startswith("f"):
+        store.db.execute(
+            "INSERT OR IGNORE INTO excluded VALUES(?)", (signature("偏好候选", source),)
+        )
+
+
 def save_preference(store, p: Preference, *, confirmed_source=""):
     """设置和聊天均在写事务中调用。聊天来源只能由服务端绑定。"""
     if confirmed_source and not source_valid(store, confirmed_source):
@@ -200,16 +222,22 @@ def save_preference(store, p: Preference, *, confirmed_source=""):
         raise HTTPException(409, "规则已存在")
     if p.id:
         existing = store.db.execute(
-            "SELECT source FROM preferences WHERE id=?", (p.id,)
+            "SELECT source,rule,scene FROM preferences WHERE id=?", (p.id,)
         ).fetchone()
         source = confirmed_source or (existing["source"] if existing else "")
         if p.enabled and not source_valid(store, source):
             raise HTTPException(409, "原依据已失效，无法重新启用")
+        changed = existing and (p.rule, p.scene) != (existing["rule"], existing["scene"])
+        if changed and not confirmed_source:
+            # 手动替代是新的直接依据。原消息不能再作为独立风格要求或原文摘要进入上下文。
+            source = ""
         if not store.db.execute(
             "UPDATE preferences SET rule=?,scene=?,enabled=?,source=?,revision=revision+1 WHERE id=? AND revision=?",
             (p.rule, p.scene, p.enabled, source, p.id, p.revision),
         ).rowcount:
             raise HTTPException(409, "规则版本已变化")
+        if changed and existing["source"] and existing["source"] != source:
+            retire_source(store, existing["source"])
     else:
         if p.source and not any(c["source"] == p.source for c in candidates(store)):
             raise HTTPException(409, "依据已变化")
@@ -226,11 +254,41 @@ def active_preferences(store):
     )
 
 
+def exception(text):
+    """返回仅当前消息跳过的编号，0 表示临时表达要求优先于全部风格规则。"""
+    match = re.match(r"(?:本次|这次|本轮)例外\s*#(\d{1,9})(?=\s|[，,。:：]|$)", text)
+    if match:
+        return int(match[1])
+    if re.search(r"(?:本次|这次|这一回|本轮|这回)(?:请|想要|要|尽量|先|给我|说得|讲得|写得|总结|回答|回复|，|,| ){0,4}(?:详细|展开|简短|简洁|精简|长点|短点|例外|不按偏好|忽略偏好)", text):
+        return 0
+    return None
+
+
+def retry_feedback(store, sid, text):
+    """单条反馈只随同一回答的重写请求使用。"""
+    if not re.fullmatch(r"(?:请)?(?:重写|再写一次|重新回答|再来一次|重来|再答一次)[。！!]?", text):
+        return []
+    row = store.db.execute("""SELECT m.id,m.role,m.content,f.rating,f.reason FROM messages m
+        JOIN response_feedback f ON f.mid=m.id AND f.sid=m.sid WHERE m.sid=? AND m.role='assistant'
+        ORDER BY m.id DESC LIMIT 1""", (sid,)).fetchone()
+    if not row or not row['rating']:
+        return []
+    from memory.context import visible
+    if not visible(store, sid, row) or store.rows(
+        "SELECT 1 FROM messages WHERE sid=? AND id>? AND role='user' ORDER BY id LIMIT 1 OFFSET 1", sid, row['id']
+    ):
+        return []
+    return [dict(row)]
+
+
 def rules(store, text, coding=False):
+    skip = exception(text)
+    if skip == 0:
+        return []
     return [
         r
         for r in active_preferences(store)
-        if (
+        if r["id"] != skip and (
             r["scene"] == "编程"
             if coding
             else r["scene"] == "全局"
@@ -246,6 +304,18 @@ def applied(store, mid, rows):
     )
 
 
+def rule_sources(store, mid):
+    from identity import UserProfile
+
+    used = store.rows("""SELECT p.id,p.scene,p.rule FROM rule_use u JOIN preferences p ON p.id=u.rule
+        AND p.revision=u.revision WHERE u.mid=? AND p.enabled=1""", mid)
+    if used:
+        profile = UserProfile(store)
+        for row in used:
+            row['origin'] = profile.preference_source(row['id'])
+    return used
+
+
 def routes(app, store):
     improvement_signals.routes(app,store)
     @app.get("/api/experience")
@@ -254,6 +324,10 @@ def routes(app, store):
         saved = store.rows(
             """SELECT p.*,count(u.mid) uses,count(f.mid) reviews,sum(CASE WHEN f.rating=1 THEN 1 ELSE 0 END) likes FROM preferences p LEFT JOIN rule_use u ON p.id=u.rule AND p.revision=u.revision LEFT JOIN response_feedback f ON f.mid=u.mid GROUP BY p.id ORDER BY p.id DESC"""
         )
+        from identity import UserProfile
+        profile = UserProfile(store)
+        for item in saved:
+            item["origin"] = profile.preference_source(item["id"])
         progress = store.rows(
             """SELECT s.id,s.title,p.until,(SELECT substr(content,1,100) FROM messages m JOIN progress_entries e ON m.id=e.mid WHERE e.sid=s.id AND m.role='user') last_goal,(SELECT sum(tokens) FROM pi_usage WHERE sid=s.id) tokens,(SELECT content FROM messages m WHERE m.sid=s.id AND m.role='tool' AND m.content LIKE 'Pi · 已写入%' ORDER BY id DESC LIMIT 1) receipt FROM sessions s LEFT JOIN topic_pause p ON p.sid=s.id WHERE p.sid IS NOT NULL OR EXISTS(SELECT 1 FROM progress_entries e WHERE e.sid=s.id) OR EXISTS(SELECT 1 FROM pi_sessions WHERE sid=s.id) ORDER BY s.id DESC LIMIT 12"""
         )
@@ -296,6 +370,19 @@ def routes(app, store):
             store.db.execute("BEGIN IMMEDIATE")
             save_preference(store, p)
         store.audit(None, "场景偏好", "启用" if p.enabled else "停用")
+        return True
+
+    @app.post("/api/experience/{ident}/forget")
+    async def forget_rule(ident: int, revision: int):
+        with store.db as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT source FROM preferences WHERE id=? AND revision=?", (ident, revision)).fetchone()
+            if not row:
+                raise HTTPException(409, "规则版本已变化，请刷新")
+            source = row["source"] or ""
+            db.execute("DELETE FROM preferences WHERE id=?", (ident,))
+            retire_source(store, source)
+            store.audit(None, "忘记偏好", "已清除规则及版本，原聊天和旧备份保留")
         return True
 
     @app.post("/api/experience/{ident}/remove")

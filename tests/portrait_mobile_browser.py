@@ -65,6 +65,7 @@ async def check(root, out):
             await page.click("#orb")
             await page.wait_for_selector("#today > strong")
             await shot("04-rail")
+            await page.click(".avatarMenu summary")
             await page.click("#previewPoses")
             strip = page.locator(".poseStrip button")
             assert await strip.count() == 9
@@ -88,6 +89,8 @@ async def check(root, out):
                     and data["name"] in data["caption"]
                 ), data
             await page.click("#close")
+            # 精简后的待办在正常高度下可完整显示，缩短视口验证滚动。
+            await page.set_viewport_size(dict(width=390, height=480))
             await page.locator("#today > strong").evaluate(
                 'e=>e.scrollIntoView({block:"start"})'
             )
@@ -107,6 +110,7 @@ async def check(root, out):
                 and "核对伙伴栏" in r["reminder"]
             )
             await page.click("#fold")
+            await page.set_viewport_size(dict(width=390, height=844))
             await page.click("#orb")
             await shot("07-reopen")
             assert await page.eval_on_selector(".railContent", "el=>el.scrollTop===0")

@@ -48,8 +48,15 @@ async function loadJobs() {
   target.replaceChildren();
   if (!rows.length)
     add(target, "p", "暂无任务。可以设置提醒，或把分析交给后台模型。");
+  const legacy = (j) => j.kind === "reminder" && j.quiet && j.status === "等待中";
+  const count = rows.filter(legacy).length;
+  if (count) {
+    add(target, "strong", `待核对 · ${count} 条旧静默提醒`);
+    rows.sort((a, b) => Number(legacy(b)) - Number(legacy(a)));
+  }
   for (const j of rows) {
     const box = add(target, "div", "", "row");
+    box.dataset.job = j.id;
     add(
       box,
       "strong",
@@ -69,6 +76,18 @@ async function loadJobs() {
           ? " · 下次 " + new Date(j.due * 1000).toLocaleString()
           : ""),
     );
+    if (legacy(j)) {
+      add(box, "p", "旧选项曾阻止相同内容再次入箱。现在每次提醒都入箱，仍遵守全局静默。请核对是否继续。");
+      action(box, "确认移除旧静默选项", async () => {
+        if (!confirm(`保留提醒 #${j.id} 并移除结果去重？全局静默设置不变。`)) return;
+        await api(`jobs/${j.id}/confirm-reminder`, { runs: j.runs });
+        await loadJobs();
+      });
+    }
+    if (j.kind === "agent" && j.cron && j.status === "等待中" && j.result?.startsWith("本轮分析失败"))
+      add(box, "p", "本轮分析失败，不自动重试。下轮按计划执行，可取消任务。");
+    if (j.kind === "reminder" && j.status === "完成" && !j.due && !j.scheduled_at)
+      add(box, "p", "原定时间未知");
     if (j.received !== undefined)
       add(
         box,
@@ -120,7 +139,7 @@ async function loadJobs() {
         true,
       );
     }
-    if (["等待中", "运行中"].includes(j.status))
+    if (["等待中", "运行中", "已暂停"].includes(j.status))
       action(box, "取消任务", async () => {
         await api(`jobs/${j.id}/cancel`, {});
         await loadJobs();
@@ -144,7 +163,7 @@ function tasks() {
     daily.plan();
   });
   add(panel, "div", "").id = "taskRows";
-  loadJobs();
+  return loadJobs();
 }
 
 function planner(advanced = false) {
@@ -164,6 +183,27 @@ function planner(advanced = false) {
   e.due.value = new Date(d - d.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 19);
+  const clock = add($("#once"), "p", "");
+  function previewClock() {
+    const local = new Date(e.due.value);
+    e.due.setCustomValidity("");
+    clock.textContent = "";
+    if (!Number.isFinite(local.getTime())) return;
+    const wallTime = (date) => new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    const tomorrow = new Date(local.getTime() + 86400000);
+    const delta = tomorrow.getTimezoneOffset() - local.getTimezoneOffset();
+    if (!wallTime(local).startsWith(e.due.value) ||
+        (delta > 0 && wallTime(new Date(local.getTime() + delta * 60000)) === wallTime(local))) {
+      e.due.setCustomValidity("此时间因时区切换缺失或重复，请另选时间");
+      clock.textContent = e.due.validationMessage;
+      return;
+    }
+    clock.textContent = local.toLocaleString("zh-CN", {
+      dateStyle: "full", timeStyle: "long", hour12: false,
+    }) + " · " + Intl.DateTimeFormat().resolvedOptions().timeZone;
+  }
+  e.due.oninput = previewClock;
+  previewClock();
   function change() {
     $("#once").hidden = e.plan.value !== "once";
     $("#repeat").hidden = e.plan.value !== "cron";
@@ -173,15 +213,20 @@ function planner(advanced = false) {
     e.cron.disabled = $("#repeat").hidden;
     e.due.disabled = $("#once").hidden;
     const ai = e.kind.value === "agent";
+    e.quiet.disabled = !ai || e.plan.value !== "cron";
+    e.quiet.closest("label").hidden = e.quiet.disabled;
+    if (e.quiet.disabled) e.quiet.checked = false;
     const blocked = ai && providerKind() === "offline";
     $("#scope").textContent =
-      "结果将进入收件箱。" +
+      "结果可在动态中查看。" +
       (blocked
         ? "请先在主页面切换至模型。"
         : ai
           ? `仅向 ${provider.selectedOptions[0].textContent} 发送上方内容，不带历史或工具。每次执行可能计费。`
-          : "服务需保持运行。");
-    $("#schedule button").disabled = blocked;
+          : "请保持服务运行。离线期间错过的提醒只补发一次，静默时段不通知。");
+    const submitButton = f.querySelector("button");
+    submitButton.textContent = ai ? "安排分析" : "设置提醒";
+    submitButton.disabled = blocked || f.getAttribute("aria-busy") === "true";
   }
   e.kind.onchange = () => {
     e.plan.value = e.kind.value === "agent" ? "now" : "once";
@@ -191,6 +236,7 @@ function planner(advanced = false) {
   change();
   f.onsubmit = async (event) => {
     event.preventDefault();
+    if (f.querySelector("button").disabled) return;
     if (e.kind.value === "agent") {
       const when =
         e.plan.value === "cron"
@@ -205,8 +251,8 @@ function planner(advanced = false) {
       )
         return;
     }
-    const btn = $("#schedule button");
-    btn.disabled = true;
+    f.setAttribute("aria-busy", "true");
+    change();
     try {
       await api("jobs", {
         sid,
@@ -218,13 +264,14 @@ function planner(advanced = false) {
             ? new Date(e.due.value).getTime() / 1000
             : null,
         cron: e.plan.value === "cron" ? e.cron.value.trim() : "",
-        quiet: e.plan.value === "cron" && e.quiet.checked,
+        quiet: e.kind.value === "agent" && e.plan.value === "cron" && e.quiet.checked,
       });
       await refresh();
       daily.sync();
-      tasks();
+      if (f.isConnected) tasks();
     } finally {
-      btn.disabled = false;
+      f.removeAttribute("aria-busy");
+      if (f.isConnected) change();
     }
   };
 }
@@ -271,7 +318,7 @@ $("#lookup").onclick = () => {
         submit(edit,"确认登记原文",async values=>{
           const start=new Date().toLocaleDateString('sv-SE');
           const old=(await api("facts?when="+start)).find(f=>["subject","attribute","scope"].every(k=>f[k]===values[k].trim()));
-          if(!confirm(old?`确认替代「${old.内容}」？同日版本将被覆盖。`:"按以上字段登记原文，作为已确认事实？"))return;
+          if(!confirm(old?`确认替代「${old.内容}」（来源 ${old.来源 || "待核对"}）？同日版本将被覆盖。`:"按以上字段登记原文，作为已确认事实？"))return;
           await api("facts",{...values,source:r.source,candidate:r.mid,start,previous:old?.id||0});
           box.remove();await loadFacts();
         });
@@ -315,6 +362,7 @@ $("#lookup").onclick = () => {
           " · " +
           r.date,
       );
+      add(row, "small", `来源 ${r.source}`);
       add(row, "pre", r.text);
       if (r.summary_id) {
         action(row,"查看已保存总结及依据",()=>openNotes(r.file));
@@ -338,7 +386,7 @@ $("#lookup").onclick = () => {
         submit(edit, "确认登记", async (values) => {
           const { subject, attribute, scope, start } = values;
           const old = (await api("facts?when=" + start)).find(f => f.subject === subject.trim() && f.attribute === attribute.trim() && f.scope === scope.trim());
-          if (old && !confirm(`替代已有记录「${old.内容}」？同日版本会覆盖。`)) return;
+          if (old && !confirm(`替代已有记录「${old.内容}」（来源 ${old.来源 || "待核对"}）？同日版本会覆盖。`)) return;
           await api("facts", { ...values, source: r.digest, previous: old?.id || 0 });
           edit.remove();
           asOf.value = start;
@@ -365,7 +413,7 @@ $("#lookup").onclick = () => {
           if (
             !(await confirmChange(
               "排除检索记录",
-              "原对话保留，此后检索将不再返回这条记录。",
+              "整条发言将从聊天上下文、检索、关联总结和推荐中排除。保留原聊天、独立笔记、已设提醒和旧备份。无法撤回已外发内容。",
               "确认排除",
             ))
           )

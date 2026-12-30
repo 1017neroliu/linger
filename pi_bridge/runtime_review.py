@@ -1,9 +1,9 @@
 """在独立网络和临时资料库启动真实 FastAPI，通过私有 Unix 套接字验收。"""
 
 import asyncio
+from . import python_env
 from contextlib import asynccontextmanager
 from pathlib import Path
-import sys
 import shutil
 import tempfile
 import time
@@ -124,7 +124,6 @@ async def ready(proc, path, timeout=20):
 async def isolated(folder):
     with tempfile.TemporaryDirectory(prefix="linger-qa-") as bridge:
         path = Path(bridge) / "api.sock"
-        env = Path(sys.prefix)
         cmd = [
             "/usr/bin/bwrap",
             "--die-with-parent",
@@ -169,15 +168,7 @@ async def isolated(folder):
             "--ro-bind",
             str(folder),
             "/project",
-            "--ro-bind",
-            str(env / "lib"),
-            "/venv/lib",
-            "--ro-bind",
-            str(env / "pyvenv.cfg"),
-            "/venv/pyvenv.cfg",
-            "--symlink",
-            "/usr/bin",
-            "/venv/bin",
+            *python_env.mounts(),
             "--chdir",
             "/project",
             "/usr/bin/prlimit",
@@ -307,6 +298,7 @@ async def interact(origin, out=None):
             await page.reload()
             await page.locator("#log .delivery", has_text="模拟复核交付完成").wait_for()
             await page.evaluate("recoveryDesk()")
+            await page.get_by_text("选为本周问题", exact=True).first.click()
             await page.get_by_text("核对改进任务", exact=True).first.wait_for()
             if out:
                 await page.screenshot(path=out / "proposals.png")

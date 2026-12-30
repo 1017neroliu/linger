@@ -9,7 +9,7 @@
     toggle = $("#toggleNav");
   const feed = $("#examples"),
     history = $("#conversation");
-  const modern = () => ["studio", "geek"].includes(root.dataset.theme);
+  const modern = () => !["armor", "ink"].includes(root.dataset.theme);
   const sidebar = lineIcon("menu");
   sidebar
     .querySelector("path")
@@ -34,7 +34,7 @@
   searchBox.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
   document.addEventListener("keydown", (event) => {
     if (
-      !modern() ||
+      (!dailyLayout && !modern()) ||
       event.isComposing ||
       event.key.toLowerCase() !== "k" ||
       !(event.metaKey || event.ctrlKey) ||
@@ -56,14 +56,87 @@
   const recent = document.createElement("h4");
   recent.className = "historyTitle";
   recent.textContent = "历史对话";
-  $("nav").before(recent);
+  const historyHead = document.createElement("div");
+  historyHead.className = "historyHead";
+  $("nav").before(historyHead);
+  historyHead.append(recent, $("#cleanTests"));
+  $("#cleanTests").textContent = "批量归档";
+  $("#cleanTests").ariaLabel = "批量归档对话";
+  iconLabel(action(quick, "设置提醒", () => planner()), "calendar", "设置提醒");
+  let secondary = quick;
+  if (dailyLayout) {
+    input.placeholder = "说说你想办的事…";
+    // 输入框和快捷操作在日程之前，键盘顺序与视觉顺序保持一致。
+    quick.after($("#dailyHome"));
+    const find = action(quick, "找上次的内容", () => {
+      if (matchMedia("(max-width:760px)").matches) $("#menu").click();
+      else if (root.classList.contains("navCollapsed")) toggle.click();
+      searchBox.focus();
+      searchBox.select();
+    });
+    iconLabel(find, "search", "找上次的内容");
+    const more = add(quick, "button", "");
+    more.type = "button";
+    more.id = "quickMore";
+    more.setAttribute("aria-controls", "quickExtras");
+    secondary = add(quick, "div", "");
+    secondary.id = "quickExtras";
+    secondary.popover = "auto";
+    secondary.setAttribute("role", "group");
+    secondary.setAttribute("aria-label", "更多快捷操作");
+    function showState(open) {
+      more.ariaExpanded = String(open);
+      iconLabel(more, open ? "fold" : "more", open ? "收起" : "更多");
+    }
+    showState(false);
+    function placeExtras() {
+      if (!secondary.matches(":popover-open")) return;
+      const anchor = more.getBoundingClientRect();
+      const bounds = history.getBoundingClientRect();
+      if (!anchor.width || anchor.bottom <= bounds.top || anchor.top >= bounds.bottom) {
+        secondary.hidePopover();
+        return;
+      }
+      const room = innerHeight - anchor.bottom;
+      const above = room < secondary.offsetHeight + 16 && anchor.top > room;
+      const left = anchor.right - secondary.offsetWidth;
+      secondary.style.left = `${Math.max(8, Math.min(left, innerWidth - secondary.offsetWidth - 8))}px`;
+      secondary.style.top = `${above ? Math.max(8, anchor.top - secondary.offsetHeight - 8) : anchor.bottom + 8}px`;
+    }
+    secondary.onbeforetoggle = (e) => {
+      showState(e.newState === "open");
+      if (e.newState === "open") requestAnimationFrame(placeExtras);
+    };
+    secondary.ontoggle = () => {
+      const listen = secondary.matches(":popover-open") ? "addEventListener" : "removeEventListener";
+      window[listen]("resize", placeExtras);
+      history[listen]("scroll", placeExtras);
+    };
+    // 原生弹层通过触发按钮关联，点外部或按 Esc 时自动关闭并同步按钮状态。
+    more.popoverTargetElement = secondary;
+    secondary.addEventListener("click", (e) => {
+      if (e.target.closest("button")) secondary.hidePopover();
+    }, true);
+    iconLabel(action(secondary, "产物", () => desk("产物")), "library", "产物");
+    // iOS 的软键盘只改变可视视口，保留同一输入框及光标位置。
+    const viewport = window.visualViewport;
+    function resizeComposer() {
+      const editing = document.activeElement === input && innerWidth <= 760;
+      if (editing && viewport && viewport.scale === 1) {
+        document.body.style.height = `${viewport.height}px`;
+        $("#chat").scrollIntoView({ block: "nearest" });
+      } else document.body.style.removeProperty("height");
+    }
+    viewport?.addEventListener("resize", resizeComposer);
+    input.addEventListener("focus", resizeComposer);
+    input.addEventListener("blur", resizeComposer);
+  }
   for (const [label, icon, run] of [
-    ["设置提醒", "calendar", () => planner()],
     ["管理目标", "compass", () => desk("目标")],
     ["检索记忆", "memory", () => $("#lookup").click()],
-    ["找点灵感", "ideas", () => daily.ideas()],
+    ["找点灵感", "ideas", () => daily.openIdeas()],
   ])
-    iconLabel(action(quick, label, run), icon, label);
+    iconLabel(action(secondary, label, run), icon, label);
   $("#dailyToggle").append(lineIcon("fold"));
   $("#dailyToggle").onclick = () => {
     feed.focus({ preventScroll: true });
@@ -74,22 +147,9 @@
         : "smooth",
     });
   };
-  // 细线随画布宽度伸展。中间留白，避免压住标题和控件。
-  const ns = "http://www.w3.org/2000/svg";
-  const wave = document.createElementNS(ns, "svg");
-  wave.classList.add("skyLines");
-  wave.setAttribute("viewBox", "0 0 1000 260");
-  wave.setAttribute("preserveAspectRatio", "none");
-  wave.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < 36; i++) {
-    const path = document.createElementNS(ns, "path");
-    path.setAttribute(
-      "d",
-      `M-10 ${55 + i * 4} C180 ${240 - i * 3} 210 ${10 + i * 3} 500 135 S810 ${268 - i * 5} 1010 ${66 + i * 4}`,
-    );
-    wave.append(path);
-  }
-  welcome.prepend(wave);
+  // 仅带主题插画的配色使用此背景层。
+  const art = add(welcome, "div", "", "skyLines");
+  art.setAttribute("aria-hidden", "true");
   function layout() {
     const home =
       modern() &&

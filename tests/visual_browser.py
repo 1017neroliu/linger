@@ -79,7 +79,7 @@ async def samples(p, out):
         [
             "#send",
             "#new",
-            "#chatLook",
+            "#attach",
             "#voice",
             "#shortcuts",
             "#library",
@@ -142,7 +142,8 @@ def seed(root):
     store.db.execute(
         "UPDATE activity_items SET announced=1,stamp='2026-12-16T15:30:00+08:00'"
     )
-    import assistant_feed, studio
+    import assistant_feed
+    import studio
 
     items = [
         ("把 Linger 下一步打包成手机可确认的提示词", "整理这轮界面改造的待办，形成可以直接确认的下一步。"),
@@ -251,7 +252,7 @@ async def check(root, out):
                         await p.screenshot(
                             path=out / "320-toolbar.png", animations="disabled"
                         )
-                        positions = await p.locator("#chat button").evaluate_all(
+                        positions = await p.locator("#chat button:visible").evaluate_all(
                             "els=>els.map(e=>e.getBoundingClientRect().y)"
                         )
                         assert max(positions) - min(positions) < 1, positions

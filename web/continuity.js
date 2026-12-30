@@ -9,6 +9,10 @@ function projectChooser(root, selected, callback, personal = false) {
     add(root, "p", "尚未授权项目目录。");
     return;
   }
+  if (!personal && !Object.hasOwn(data.projects || {}, selected)) {
+    choices.unshift(["", "请选择项目"]);
+    selected = "";
+  }
   const select = field(root, "查看范围", "area", selected, choices);
   select.onchange = () => callback(select.value);
   return select;
@@ -177,12 +181,15 @@ async function knowledgeDesk(key = "", focus = "") {
 }
 async function timelineDesk(
   key = currentProject() && data.projects[currentProject()] ? currentProject() :
-    data.self_project ||
-    Object.keys(data.projects || {})[0],
+    data.self_project || "",
 ) {
   modal("项目时间线");
   const host = add(panel, "div", "", "knowledgeDesk");
   if (!projectChooser(host, key, timelineDesk)) return;
+  if (!key || !Object.hasOwn(data.projects, key)) {
+    add(host, "p", "请选择要查看的项目。");
+    return;
+  }
   action(host, "项目图谱", () => knowledgeDesk(key));
   const turns = await api(`projects/${key}/timeline`);
   if (!host.isConnected) return;

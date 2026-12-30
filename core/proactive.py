@@ -7,19 +7,27 @@ import time
 from datetime import datetime
 
 from memory import turn_topics
+from core.proactive_review import collect as review, configure as configure
 from news_agent import topic_match
 
 THRESHOLD = 0.80
 
 
-def rank(store, stamp: float) -> list[dict]:
+def rank(store, stamp: float, *, history=False) -> list[dict]:
     from discovery import card_available, config, content_mode
 
+    if turn_topics.ingest(store, stamp)[1]:
+        return []
     today = datetime.fromtimestamp(stamp).date().isoformat()
     news = []
     from core.news_watch import running
+
     # 持续监测启用后由同一条新闻投递链统一控制门槛，避免旧卡重复打扰。
-    if config(store)["enabled"] and content_mode(store) != "news" and not running(store):
+    if (
+        config(store)["enabled"]
+        and content_mode(store) != "news"
+        and not running(store)
+    ):
         news = store.rows(
             """SELECT id,title,url,interest,status,topic,reason_quote FROM discovery_cards WHERE day=? AND status='active' AND kind='dynamic'
         AND opened=0 AND (interest=0 OR interest IN (SELECT id FROM discovery_interests WHERE status='active'))
@@ -36,14 +44,18 @@ def rank(store, stamp: float) -> list[dict]:
     ranked = []
     for group in turn_topics.aggregate(store, stamp):
         age = stamp - group["stamp"]
-        if group["due"] and group["due"] < today:
+        if group["due"] and group["due"] < today and not history:
             continue
         # 每个主题一周内只主动提一次。日期提醒预留到当天。
         key = hashlib.sha256(group["key"].encode()).hexdigest()
         if key in sent:
             continue
         choices = []
-        if group["due"] == today or (not group["due"] and 600 <= age < 3 * 86400):
+        if (
+            group["due"] == today
+            or (history and group["due"] and group["due"] < today)
+            or (not group["due"] and 600 <= age < (7 if history else 3) * 86400)
+        ):
             choices = json.loads(group["choices"])
         for card in () if group["due"] else news:
             if (
@@ -64,13 +76,22 @@ def rank(store, stamp: float) -> list[dict]:
                         card=card["id"],
                     )
                 )
+        if history and not choices and group["preference"] and not group["due"]:
+            choices.append(
+                dict(
+                    kind="兴趣",
+                    text="可在本机主题中查看或纠正这条兴趣。",
+                    score=0.5,
+                    reason="近期对话提到了这项偏好，仅供回看。",
+                )
+            )
         if not choices:
             continue
         best = max(choices, key=lambda c: c["score"])
         score = round(
             min(0.99, best["score"] + min(0.05, 0.02 * (len(group["mids"]) - 1))), 3
         )
-        if score >= THRESHOLD:
+        if history or score >= THRESHOLD:
             ranked.append(
                 dict(
                     best,
@@ -85,49 +106,54 @@ def rank(store, stamp: float) -> list[dict]:
     return sorted(ranked, key=lambda c: (-c["score"], -c["weight"]))
 
 
-def deliver(store, stamp: float, trigger: str) -> list[str]:
-    # 调用方持有 BEGIN IMMEDIATE，多个页面轮询时一并提交去重、收件箱与配额。
-    selected = []
-    articles = set()
-    messages = set()
-    for row in rank(store, stamp):
-        if row.get("article") in articles or messages.intersection(row["mids"]):
-            continue
-        title = f"{row['kind']} · {row['topic']}"
-        body = (
-            row["text"]
-            + f"\n\n依据：会话 {row['sid']} · 消息 {row['mids'][0]} · {row['reason']}"
-        )
-        item = store.notify(row["sid"], row["kind"], title, body)
-        for key in [row["key"], row.get("article")]:
-            if key:
-                store.db.execute(
-                    "INSERT OR REPLACE INTO proactive_sent VALUES(?,?)", (key, stamp)
-                )
-        if row.get("article"):
-            articles.add(row["article"])
-        messages.update(row["mids"])
-        store.audit(
-            row["sid"],
-            "主动推送",
-            json.dumps(
-                dict(
-                    trigger=trigger,
-                    item=item,
-                    kind=row["kind"],
-                    reason=row["reason"],
-                    sid=row["sid"],
-                    mids=row["mids"],
-                    score=row["score"],
-                    card=row.get("card"),
-                ),
-                ensure_ascii=False,
+def prepare(store, stamp):
+    return review(store, stamp)["ready"]
+
+
+def deliver(store, stamp, trigger):
+    # 摘要事务内重读最新用户发言与目标状态，无效的排队记录不消耗额度。
+    from core import notification_policy as policy
+
+    if policy.delivery(policy.state(store.db), stamp) != "all":
+        return []
+    candidates = [r for r in review(store, stamp)["items"] if r["ready"]]
+    if not candidates:
+        return []
+    row = max(candidates, key=lambda c: c["score"])
+    day = datetime.fromtimestamp(stamp).date().isoformat()
+    if not store.db.execute(
+        "UPDATE proactive_trial SET day=? WHERE id=1 AND day<>? AND enabled=1",
+        (day, day),
+    ).rowcount:
+        return []
+    body = f"为什么现在：{row['reason']}\n下一步：{row['text']}"
+    item = store.notify(row["sid"], "目标变化", row["topic"], body)
+    store.db.execute(
+        "UPDATE proactive_review SET activity=?,queued=0 WHERE id=?", (item, row["id"])
+    )
+    store.db.execute(
+        "INSERT INTO proactive_activity SELECT activity,mid,source FROM proactive_review WHERE id=?",
+        (row["id"],),
+    )
+    store.audit(
+        row["sid"],
+        "主动推送",
+        json.dumps(
+            dict(
+                trigger=trigger,
+                item=item,
+                kind="目标变化",
+                sid=row["sid"],
+                mids=[row["mid"]] if row["mid"] else [],
+                score=row["score"],
+                review=row["id"],
             ),
-        )
-        selected.append(row["text"].splitlines()[0])
-        if len(selected) == 2:
-            break
-    return selected
+            ensure_ascii=False,
+        ),
+    )
+    from core import quality_events
+    quality_events.record(store, "proactive", "pending", item=item)
+    return [row["topic"] + " · " + row["reason"]]
 
 
 async def maintain(app, jobs):
@@ -161,9 +187,11 @@ async def maintain(app, jobs):
                     trigger = "历史回补"
                     await asyncio.sleep(0.05)
                     continue
-                app.state.proactive_ready = trigger if rank(store, stamp) else ""
+                app.state.proactive_ready = trigger if prepare(store, stamp) else ""
                 if app.state.proactive_ready:
                     jobs.presence.publish(dict(state="delivery"))
+            from runtime import success
+            success()
         except Exception as exc:
             store.audit(None, "主动候选整理失败", type(exc).__name__)
         try:

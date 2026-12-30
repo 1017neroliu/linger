@@ -204,6 +204,8 @@ async def maintain(store):
     while True:
         try:
             await tick(store)
+            from runtime import success
+            success()
         except Exception as exc:
             store.audit(None, "记忆提取异常", type(exc).__name__)
         await asyncio.sleep(5)

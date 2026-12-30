@@ -38,15 +38,17 @@
     <link rel="stylesheet" href="/workspace.css" />
     <script defer src="/model-roles.js"></script>
     <script defer src="/workspace.js"></script>
+    <script defer src="/help.js"></script>
     <script defer src="/local-files.js"></script>
     <script defer src="/news.js"></script>
     <link rel="stylesheet" href="/studio-layout.css" />
     <script defer src="/studio-layout.js"></script>
+    <script defer src="/calendar-local.js"></script>
   </head>
   <body>
     <aside>
       <div class="brand">
-        <img src="/terminal.svg" width="37" alt="" /><strong>LINGER</strong
+        <span class="brandMark" aria-hidden="true"></span><strong>LINGER</strong
         ><span id="brandName">灵儿</span
         ><button id="hide" aria-label="关闭菜单"></button>
       </div>
@@ -56,8 +58,17 @@
         <button id="inbox">动态 <span id="inboxCount"></span></button>
         <button id="news">新闻</button>
         <button id="ideas">点子</button>
+        <button id="goalLink" hidden>目标</button>
         <button id="library">产物</button>
+        <button id="moreDestinations" aria-expanded="false" aria-controls="occasional" hidden>更多</button>
+        <div id="occasional" hidden></div>
       </div>
+      <details id="navChoices" hidden>
+        <summary>自定义导航</summary>
+        <label><input type="checkbox" id="pinGoals" /> 固定目标</label>
+        <label><input type="checkbox" id="pinLibrary" /> 固定产物</label>
+        <button id="defaultNav">恢复默认</button>
+      </details>
       <div class="sessionTools">
         <input
           type="search"
@@ -67,7 +78,7 @@
         /><button id="archives">已归档</button>
       </div>
       <button id="cleanTests" hidden>批量归档对话</button>
-      <nav></nav>
+      <nav aria-label="历史对话"></nav>
       <footer>
         <button id="companion" aria-label="形象与运行状态">
           <span id="face"></span><span id="status" role="status">空闲</span>
@@ -88,7 +99,7 @@
           title="查看形象与运行状态"
           aria-label="对话，查看形象与运行状态"
           aria-haspopup="dialog"
-        ><img id="topPortrait" alt="" />对话</button>
+        ><img id="topPortrait" alt="" /><span id="chatHeading">对话</span></button>
         <button id="autoModel" type="button" aria-pressed="false" aria-label="智能路由" title="按任务难度自动选择回答模型" hidden>自动</button>
         <select
           id="provider"
@@ -106,9 +117,24 @@
             <img alt="" />
           </div>
           <div class="welcome">
-            <img class="bloom" alt="" src="/bloom.svg" />
+            <span class="bloom" aria-hidden="true"></span>
             <h1>你好，我是灵儿</h1>
             <p id="hint"></p>
+            <section id="dailyHome" aria-label="今天与接续" hidden>
+              <div class="modelLine">
+                <span id="modelAvailability" role="status"></span>
+                <button id="connectModel">连接模型</button>
+              </div>
+              <div class="taskCard agendaCard">
+                <div class="agendaHead"><strong>今日安排</strong><button id="agendaLink">查看全部</button></div>
+                <div id="todayReadOnly" aria-live="polite"></div>
+                <div id="agendaFallback">正在读取日程…</div>
+                <small id="agendaScope"></small>
+                <div id="agendaError" role="status" hidden>日程更新失败，无法确认最新安排。<button id="retryToday">重新读取</button></div>
+                <button id="tryReminder" hidden>20 分钟后提醒我休息</button>
+              </div>
+              <div id="resumeToday" hidden></div>
+            </section>
             <div id="quickActions" aria-label="常用操作"></div>
             <button id="dailyToggle" type="button">今日概览</button>
           </div>
@@ -127,6 +153,8 @@
         <button type="button" id="latestMessage" hidden>↓ 回到最新消息</button>
       </div>
       <div class="chatStatus">
+        <div id="speechStatus" role="status" hidden></div>
+        <button id="foldProgress" hidden aria-controls="progress" aria-expanded="true">收起执行状态</button>
         <div id="progress" role="status"></div>
         <div id="approval" hidden></div>
       </div>
@@ -148,7 +176,7 @@
             </button>
             <button id="shortcuts" type="button">快捷指令</button
             ><button id="voice" type="button">语音输入</button
-            ><span class="keyHint">Enter 发送 · Shift + Enter 换行</span
+            ><span class="keyHint">Enter 发送，Shift + Enter 换行</span
             ><button id="send" aria-label="发送"></button>
           </div>
         </form>
@@ -169,7 +197,7 @@
     <div id="rail" aria-label="伙伴信息栏" role="complementary" inert>
       <div class="railBody">
         <div class="railTitle">
-          <span>今日面板</span
+          <span>伙伴与待办</span
           ><button id="fold" aria-label="收起信息栏" title="收起为悬浮球"></button>
         </div>
         <div class="railContent">
@@ -201,6 +229,7 @@
           <div class="railDetails">
             <strong id="actorName"></strong>
             <div id="activity" role="status"></div>
+            <button id="railStop" hidden>停止生成</button>
             <small id="lookWarning" role="status"></small>
             <button id="inboxHint" hidden>查看新提醒</button>
             <div id="today"></div>
@@ -251,19 +280,23 @@
               >五段 cron · 服务所在时区<input name="cron" value="0 9 * * 1-5"
             /></label>
           </details>
-          <label><input type="checkbox" name="quiet" />结果不变时静默</label>
+          <label hidden><input type="checkbox" name="quiet" disabled />分析结果不变时静默</label>
         </div>
         <p id="scope"></p>
-        <button class="primary">确认创建</button>
+        <button class="primary">设置提醒</button>
       </form></template
     >
-    <dialog>
+    <dialog aria-labelledby="panelTitle">
       <div class="title">
         <button id="up" hidden>返回</button>
-        <h2></h2>
+        <h2 id="panelTitle"></h2>
         <button id="close" aria-label="关闭"></button>
       </div>
       <div id="settingsIndex" hidden>
+        <div id="helpFinder">
+          <input type="search" id="helpSearch" aria-label="搜索设置与功能" placeholder="搜索设置与功能" autocomplete="off" />
+          <div id="helpResults" aria-live="polite"></div>
+        </div>
         <label class="themePicker"
           ><span>主题</span
           ><select id="theme" aria-label="切换主题" title="切换主题">
@@ -271,8 +304,13 @@
             <option value="geek">深夜蓝</option>
             <option value="armor">暗黑机甲</option>
             <option value="ink">中式清雅</option>
+            <option value="folio">日照书房</option>
+            <option value="pine">雾松夜航</option>
+            <option value="iris">藤花来信</option>
+            <option value="deco">鎏金剧院</option>
           </select></label
         >
+        <div id="themeSamples" role="group" aria-label="新主题速选"></div>
         <div class="settingsGroups">
           <button
             class="settingsGroup"
@@ -321,7 +359,7 @@
           >
             <span class="settingsGroupText"
               ><strong>数据与安全</strong
-              ><small>可信目录、数据检查、操作记录与加密备份</small></span
+              ><small>联网免确认、可信目录、操作记录与备份</small></span
             >
           </button>
           <button
@@ -338,6 +376,7 @@
         <section class="settingsGroupPanel" data-panel="appearance" hidden>
           <h3>外观与伙伴</h3>
           <button class="settingsBack">全部设置</button>
+          <button id="switchLayout">切换首页布局</button>
           <button id="personal">称呼、外观与状态</button>
         </section>
         <section class="settingsGroupPanel" data-panel="models" hidden>
@@ -353,6 +392,14 @@
           <button class="settingsBack">全部设置</button>
           <button id="extensions">管理扩展与连接</button>
           <button id="tools">浏览器与 MCP</button>
+          <details>
+            <summary>本机日历与语音</summary>
+            <p>只读 ICS 快照，重新选择文件会替换快照。仅在本机保存前 31 天至未来 366 天的标题和时间，不自动同步。断开后清除快照，原聊天和备份仍保留。</p>
+            <label>导入日历 <input id="calendarFile" type="file" accept=".ics,text/calendar" /></label>
+            <p id="calendarState" role="status"></p>
+            <button id="calendarDisconnect" type="button">断开并清除快照</button>
+            <label><input type="checkbox" id="voiceEnabled" />启用语音输入（按住说话或点击开始，再点停止）</label>
+          </details>
         </section>
         <section class="settingsGroupPanel" data-panel="memory" hidden>
           <h3>记忆</h3>
@@ -373,9 +420,17 @@
           <button class="settingsBack">全部设置</button>
           <label class="roleConsent">
             <input id="quickReads" type="checkbox" checked />
-            <span>公开网页与查询免确认<br /><small>仅用于本轮公开链接、原文关键词及 pwd、date。本机路径检查、列目录和读取文件每次都需确认。</small></span>
+            <span>公开网页与查询免确认<br /><small>仅限本轮提供的公开 HTTPS 原链接、原文中的非敏感搜索词及 pwd、date。补入上文、访问新链接、列目录与读取本机文件仍需确认。此设置只保存在当前浏览器，从下一次请求生效。</small></span>
           </label>
           <button id="localFiles" data-icon="library">可信目录与文件搜索</button>
+          <button id="selfProject">自身项目</button>
+          <details id="eventSettings">
+            <summary>审批原因记录</summary>
+            <p>原因记录与执行回执分开保存。清理原因不会撤销操作或清除回执。</p>
+            <label><input id="eventEnabled" type="checkbox" disabled />保留审批原因</label>
+            <button id="clearEvents" disabled>清理审批原因</button>
+            <small role="status"></small>
+          </details>
           <button id="migration">数据安全检查</button>
           <button id="audit">操作记录</button>
           <button id="backup">加密备份与恢复</button>
@@ -392,9 +447,9 @@
       <article></article>
       <p role="alert" id="warning"></p>
     </dialog>
-    <dialog
-      id="dangerConfirm"
-      role="alertdialog"
+    <section
+      id="dangerConfirm" hidden
+      role="group"
       aria-labelledby="dangerTitle"
       aria-describedby="dangerDetail"
     >
@@ -404,7 +459,7 @@
         <button id="dangerCancel" autofocus>取消</button
         ><button id="dangerAccept" class="danger"></button>
       </div>
-    </dialog>
+    </section>
     <template id="settings"
       ><form>
         <label

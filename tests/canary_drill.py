@@ -33,12 +33,17 @@ async def drill(temp, out):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     records = []
+    # 仅临时副本使用协议夹具，验收灰度状态转换。不能作为真实留出题成绩。
+    from test_quality_v2 import report
+    evaluation = temp / 'fixture-reports'
+    evaluation.mkdir()
     with patch.object(workspace, "BASE", root), patch.dict(
         os.environ,
         {
             "LINGER_PI_PROJECTS": str(root),
             "LINGER_EMBED_DIR": "",
             "LINGER_MANAGED": "1",
+            "LINGER_EVAL_DIR": str(evaluation),
         },
     ):
         service = canary.Supervisor(store, temp, window=2, interval=0.25)
@@ -55,6 +60,9 @@ async def drill(temp, out):
 
                 async def approve(tool, **args):
                     assert tool in ("pi_verify", "pi_edit")
+                    if tool == "pi_verify":
+                        for build in (args['原版指纹'], args['候选指纹']):
+                            (evaluation / f'{build}.json').write_text(json.dumps(report(build)))
 
                 run = SimpleNamespace(
                     root=root,

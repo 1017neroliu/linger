@@ -100,6 +100,25 @@ class UserProfile:
 
         return active_preferences(self.store)
 
+    def preference_source(self, ident):
+        from core.experience import source_valid
+
+        row = self.store.db.execute("SELECT source,revision FROM preferences WHERE id=?", (ident,)).fetchone()
+        if not row:
+            return "未找到该偏好。"
+        source, version = row
+        if not source:
+            label = "手动设置"
+        elif not source_valid(self.store, source):
+            label = "原依据已失效"
+        else:
+            mid = int(source[1:])
+            sid = self.store.db.execute("SELECT sid FROM messages WHERE id=?", (mid,)).fetchone()
+            label = (f"会话 {sid[0]} · 消息 {mid}" if sid else "来源不可用")
+            if source.startswith("f"):
+                label = "跨会话一致反馈 · " + label
+        return f"偏好 #{ident} · 版本 {version} · 来源 {label}"
+
     def save(self, p, source):
         old = self.current
         if "address" not in p.model_fields_set:
@@ -479,6 +498,7 @@ def routes(app, jobs, active):
             scheduler=bool(
                 scheduler and not scheduler.done() and not app.state.restarting
             ),
+            workers=getattr(app.state,"workers",{}),
             uptime=int(time.monotonic() - start),
             free=shutil.disk_usage(store.root).free,
             active=len(active),

@@ -155,9 +155,10 @@ async def check(root, out):
             await p.locator("#examples").get_by_text("生成建议").click()
             await p.click("article .primary")
             await p.locator("#examples").get_by_text("协议建议 A").wait_for()
-            assert "核对结果" in await p.inner_text(
-                "#today"
-            ) and "协议提醒" in await p.inner_text("#today")
+            rail = await p.inner_text("#today")
+            assert "协议目标" in rail and "协议提醒" not in rail
+            assert "协议提醒" in await p.inner_text("#examples .dailyText")
+            assert not await p.locator("#today .idea").count()
             assert await p.locator("#examples .idea").count() == 1
             await p.locator('.ideaGeneration [role="status"]', has_text="已生成 4 条").wait_for()
             assert p.url.endswith("#ideas")
@@ -329,8 +330,61 @@ async def check(root, out):
         await task
 
 
+async def real_agenda(root, out):
+    from test_agenda_http import server
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(channel="chrome")
+        page = await browser.new_page(viewport={"width": 1440, "height": 980})
+        page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        for first in (True, False):
+            async with server(root) as url:
+                await page.goto(url)
+                if first:
+                    await page.get_by_text("先用默认形象", exact=True).click()
+                    await page.wait_for_selector("#examples .dailyText")
+                    await page.evaluate("planner(true)")
+                    assert await page.locator("#schedule [name=quiet]").is_disabled()
+                    await page.select_option("#schedule [name=kind]", "agent")
+                    await page.select_option("#schedule [name=plan]", "cron")
+                    await page.check("#schedule [name=quiet]")
+                    await page.select_option("#schedule [name=kind]", "reminder")
+                    assert not await page.is_checked("#schedule [name=quiet]")
+                    await page.select_option("#schedule [name=plan]", "now")
+                    await page.fill("#schedule textarea", "真实入箱核验")
+                    async with page.expect_response(
+                        lambda r: r.url.endswith("/api/jobs")
+                        and r.request.method == "POST"
+                    ) as created:
+                        await page.click("#schedule button")
+                    assert (await created.value).ok
+                    await page.locator("#taskRows", has_text="提醒 · 完成").wait_for()
+                    await page.reload()
+                summary = page.locator(
+                    "#examples .dailyText", has_text="真实入箱核验（已入箱）"
+                )
+                await summary.wait_for()
+                assert "真实入箱核验（已入箱）" not in await page.inner_text("#today")
+                data = await page.evaluate('api("today")')
+                assert (
+                    len(data["reminders"]) == 1 and data["reminders"][0]["activity_id"]
+                )
+                await page.screenshot(
+                    path=out / ("agenda-refresh.png" if first else "agenda-restart.png")
+                )
+                await page.goto("about:blank")
+        assert not errors, errors
+        await browser.close()
+        print("真实 HTTP 提醒创建、入箱、刷新和重启通过", flush=True)
+
+
 if __name__ == "__main__":
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as root:
-        asyncio.run(check(root, out))
+        asyncio.run(real_agenda(root, out))
+    if "--agenda-only" not in sys.argv:
+        with tempfile.TemporaryDirectory() as root:
+            asyncio.run(check(root, out))

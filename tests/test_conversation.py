@@ -176,3 +176,56 @@ def test_legacy_migration(tmp_path):
 
     asyncio.run(scenario(tmp_path, check))
     s.db.close()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["每天晚上12点提醒我睡觉", "每天早上18点提醒我出门", "明天下午零点提醒我开会"],
+)
+def test_ambiguous_clock(text):
+    with pytest.raises(ValueError):
+        conversation.setting(text)
+
+
+def test_clock_boundaries():
+    fixed = datetime(2026, 12, 31, 23, 50)
+    for text, due in [
+        ("明天9:30", datetime(2027, 1, 1, 9, 30)),
+        ("20 分钟后", datetime(2027, 1, 1, 0, 10)),
+        ("明天凌晨零点", datetime(2027, 1, 1)),
+        ("明天中午十二点", datetime(2027, 1, 1, 12)),
+    ]:
+        assert conversation.setting(text + "提醒我交稿", fixed) == (
+            "reminder",
+            dict(due=due.timestamp(), text="交稿"),
+        )
+    assert (
+        conversation.setting("下周一9点提醒我交稿", datetime(2027, 1, 3))[1]["due"]
+        == datetime(2027, 1, 4, 9).timestamp()
+    )
+
+
+def test_repeat_tomorrow(tmp_path, monkeypatch):
+    from jobs import Job
+    import jobs
+    from types import SimpleNamespace
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return cls(2026, 12, 31, 10)
+
+    monkeypatch.setattr(conversation, "datetime", Clock)
+    monkeypatch.setattr(
+        jobs, "time", SimpleNamespace(time=lambda: Clock.now().timestamp())
+    )
+    s = Store(tmp_path)
+    queue = Jobs(s)
+    queue.create(Job(kind="reminder", text="交稿", cron="59 23 * * *"))
+    before = s.rows("SELECT * FROM jobs")
+    answer = asyncio.run(
+        conversation.configure(agent.Run(s, 1, queue), "明天有什么安排？")
+    )
+    assert "2027-01-01" in answer and "23:59" in answer and "交稿" in answer
+    assert s.rows("SELECT * FROM jobs") == before
+    s.db.close()

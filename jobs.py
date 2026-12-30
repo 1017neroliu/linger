@@ -1,13 +1,16 @@
 import asyncio
+import logging
+import sqlite3
 import time
 from datetime import datetime
 from typing import Literal
 
-from croniter import croniter
+from core import agenda, notification_policy
+from core.agenda import next_due
 from pydantic import BaseModel, Field
 
 import budget
-from core import workflows
+from core import workflows, goal_service
 import continuity
 import studio
 from agent import MODEL_TIMEOUT, model, safe_chunk
@@ -26,21 +29,6 @@ class Job(BaseModel):
     due: float | None = None
     cron: str = Field("", max_length=80)
     quiet: bool = False
-
-
-def next_due(expr, timestamp):
-    if len(expr.split()) != 5 or not croniter.is_valid(expr):
-        raise ValueError("请输入五段 cron 表达式")
-    try:
-        return (
-            croniter(
-                expr, datetime.fromtimestamp(timestamp), max_years_between_matches=8
-            )
-            .get_next(datetime)
-            .timestamp()
-        )
-    except (ValueError, OverflowError) as e:
-        raise ValueError("未来八年内未找到触发时间") from e
 
 
 def parse_plan(kind, when, text, provider, sid):
@@ -63,6 +51,7 @@ def parse_plan(kind, when, text, provider, sid):
 class Jobs:
     def __init__(self, store):
         self.store = store
+        self.online_since = time.time()
         self.running = {}
         self.presence = None
         self.progress = {}
@@ -71,6 +60,10 @@ class Jobs:
             """
         CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,sid INTEGER,kind TEXT,text TEXT,provider TEXT,target TEXT,due REAL,cron TEXT,quiet INTEGER,status TEXT,result TEXT DEFAULT '',runs INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS job_parts(job INTEGER PRIMARY KEY,body TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS clear_job_delivery AFTER DELETE ON jobs BEGIN
+          DELETE FROM reminder_delivery WHERE activity_id IN
+            (SELECT activity_id FROM reminder_occurrences WHERE job_id=old.id);
+        END;
 
         """
         )
@@ -84,6 +77,14 @@ class Jobs:
         for j in store.rows("SELECT * FROM jobs WHERE status='运行中'"):
             with store.db as db:
                 db.execute("BEGIN IMMEDIATE")
+                # 本机提醒的入箱与完成原子提交。外部分析结果未知，继续要求人工核对。
+                if j["kind"] == "reminder" and j["due"] is not None:
+                    if db.execute(
+                        "UPDATE jobs SET status='等待中' WHERE id=? AND status='运行中' AND due=?",
+                        (j["id"], j["due"]),
+                    ).rowcount:
+                        store.audit(j["sid"], f"任务 #{j['id']}", "恢复未入箱提醒")
+                    continue
                 if not db.execute(
                     "UPDATE jobs SET status='中断' WHERE id=? AND status='运行中'",
                     (j["id"],),
@@ -113,6 +114,8 @@ class Jobs:
             "offline",
         ):
             raise ValueError("后台分析需要选择模型")
+        if job.quiet and (job.kind != "agent" or not job.cron):
+            raise ValueError("只有定期分析可以设置结果不变时静默")
         if job.cron and job.due is not None:
             raise ValueError("只能选择一种计划")
         due = next_due(job.cron, now) if job.cron else job.due
@@ -144,15 +147,18 @@ class Jobs:
 
     def retry(self, ident, runs, resume=False, again=False):
         row = self.store.db.execute(
-            "SELECT * FROM jobs WHERE id=? AND runs=? AND (status IN ('完成','失败','中断') OR (status='等待中' AND cron!='' AND runs>0))"
-            if again
-            else "SELECT * FROM jobs WHERE id=? AND kind='agent' AND status IN ('失败','中断') AND runs=? AND cron=''",
+            (
+                "SELECT * FROM jobs WHERE id=? AND runs=? AND (status IN ('完成','失败','中断') OR (status='等待中' AND cron!='' AND runs>0))"
+                if again
+                else "SELECT * FROM jobs WHERE id=? AND kind='agent' AND status IN ('失败','中断') AND runs=? AND cron=''"
+            ),
             (ident, runs),
         ).fetchone()
         if not row or ident in self.running:
             raise ValueError("任务状态已改变，请刷新任务中心")
         if row["kind"] == "agent" and self.target(row["provider"]) != row["target"]:
             raise ValueError("模型配置已变化，请重新创建任务")
+        goal_service.validate_job(self.store, row)
         draft = self.store.db.execute(
             "SELECT draft,revision FROM writing WHERE job=?", (ident,)
         ).fetchone()
@@ -189,9 +195,17 @@ class Jobs:
             row["sid"], f"任务 #{ident}", "手动续写" if resume else "手动重试"
         )
 
+    def stop_revoked_goals(self):
+        # 先提交撤销，再停止仍在运行的协程。晚到的返回值受 finish 的状态条件保护。
+        for ident, task in list(self.running.items()):
+            if self.store.rows(
+                "SELECT 1 FROM goal_grants WHERE job=? AND revoked=1", ident
+            ):
+                task.cancel()
+
     async def cancel(self, ident):
         changed = self.store.db.execute(
-            "UPDATE jobs SET status='已取消' WHERE id=? AND status IN ('等待中','运行中')",
+            "UPDATE jobs SET status='已取消' WHERE id=? AND status IN ('等待中','运行中','已暂停')",
             (ident,),
         ).rowcount
         if not changed:
@@ -212,6 +226,7 @@ class Jobs:
             return j["text"]
         if self.target(j["provider"]) != j["target"]:
             raise ValueError("模型设置已改变，请重新创建任务")
+        goal_service.validate_job(self.store, j)
         parts = j["parts"]
         messages = [{"role": "user", "content": j["text"]}]
         previous = self.store.rows("SELECT body FROM job_parts WHERE job=?", j["id"])
@@ -281,6 +296,21 @@ class Jobs:
                 )
                 return
             due, status = None, "失败"
+            if j["kind"] == "agent" and j["cron"]:
+                status = "已暂停"
+                if self.target(j["provider"]) != j["target"]:
+                    result += "。计划已暂停，请核对模型并重新创建。"
+                else:
+                    try:
+                        due = next_due(j["cron"], time.time())
+                    except ValueError:
+                        result += "。计划已暂停，请核对重复时间。"
+                    else:
+                        status = "分析失败"
+                        result = (
+                            f"本轮分析失败，不自动重试。下次按计划执行：{agenda.display(due)}。可在任务中心取消。\n"
+                            + result
+                        )
         finally:
             self.progress.pop(j["id"], None)
         try:
@@ -289,13 +319,25 @@ class Jobs:
             self.commit_result(j, str(exc), None, "失败")
 
     def commit_result(self, j, result, due, status):
+        scope = None
         # 在同一事务中关联通知，避免按全局最大编号推断任务归属。
         with self.store.db as db:
             db.execute("BEGIN IMMEDIATE")
-            if status in ("巡检失败", "巡检超时"):
+            if status in ("巡检失败", "巡检超时", "分析失败", "已暂停"):
                 if not db.execute(
-                    "UPDATE jobs SET result=?,due=?,status='等待中',runs=runs+1 WHERE id=? AND status='运行中' AND runs=?",
-                    ("检查失败，保留上次值：" + result, due, j["id"], j["runs"]),
+                    "UPDATE jobs SET result=?,due=?,status=?,runs=runs+1 WHERE id=? AND status='运行中' AND runs=? AND due IS ?",
+                    (
+                        (
+                            "检查失败，保留上次值：" + result
+                            if status.startswith("巡检")
+                            else result
+                        ),
+                        due,
+                        "已暂停" if status == "已暂停" else "等待中",
+                        j["id"],
+                        j["runs"],
+                        j["due"],
+                    ),
                 ).rowcount:
                     return
                 item = self.store.notify(j["sid"], status, j["text"], result)
@@ -305,9 +347,30 @@ class Jobs:
                     return
             if item is not None:
                 self.link(j, item)
+                if j["kind"] == "reminder" and status in ("等待中", "完成"):
+                    fired_at = time.time()
+                    agenda.record(db, j, item, fired_at)
+                    policy = notification_policy.state(db)
+                    scope = notification_policy.delivery(policy, fired_at)
+                    try:
+                        db.execute(
+                            "INSERT INTO reminder_delivery(activity_id,scope,cap,start,end) VALUES(?,?,?,?,?)",
+                            (item, scope, policy["cap"], policy["start"], policy["end"]),
+                        )
+                    except sqlite3.Error:
+                        if not db.in_transaction:
+                            raise
+                        logging.warning("未记录提醒的网页提示策略")
+                if j['kind'] == 'reminder' and status != '失败':
+                    from core import quality_events
+                    quality_events.reminder(self.store, j, item, self.online_since)
             self.store.audit(j["sid"], f"任务 #{j['id']}", status)
         if item is not None and self.presence:
-            self.presence.publish(dict(state="delivery", tool=""))
+            scope = scope or notification_policy.delivery(
+                notification_policy.state(self.store.db), time.time()
+            )
+            if scope == "all" or (scope == "reminders" and j["kind"] == "reminder"):
+                self.presence.publish(dict(state="delivery", tool=""))
 
     def link(self, j, item):
         self.store.db.execute(
@@ -317,9 +380,22 @@ class Jobs:
 
     def finish(self, j, result, due, status):
         ident = j["id"]
+        if (
+            j["kind"] == "reminder"
+            and self.store.db.execute(
+                "SELECT 1 FROM reminder_occurrences WHERE job_id=? AND scheduled_at=?",
+                (ident, j["due"]),
+            ).fetchone()
+        ):
+            # 恢复时游标可能回到已送达的时刻，仅推进游标，不重复计数或入箱。
+            self.store.db.execute(
+                "UPDATE jobs SET status=?,due=? WHERE id=? AND status='运行中' AND runs=? AND due=?",
+                (status, due, ident, j["runs"], j["due"]),
+            )
+            return False
         if not self.store.db.execute(
-            "UPDATE jobs SET status=?,due=?,result=?,runs=runs+1 WHERE id=? AND status='运行中' AND runs=?",
-            (status, due, result, ident, j["runs"]),
+            "UPDATE jobs SET status=?,due=?,result=?,runs=runs+1 WHERE id=? AND status='运行中' AND runs=? AND due IS ?",
+            (status, due, result, ident, j["runs"], j["due"]),
         ).rowcount:
             return False
         if status != "失败":
@@ -333,24 +409,43 @@ class Jobs:
             and (item := studio.finish_draft(self.store, j, result)) is not None
         ):
             return item
+        if j["kind"] == "reminder" and status != "失败":
+            if time.time() - j["due"] > 3:
+                result = (
+                    f"延迟补发 · 原定 {agenda.display(j['due'])}。"
+                    + ("错过多轮时只补发一次。" if j["cron"] else "")
+                    + "\n"
+                    + result
+                )
         if not (
-            j["quiet"] and j["runs"] and result == j["result"] and status != "失败"
+            j["kind"] == "agent"
+            and j["quiet"]
+            and j["runs"]
+            and result == j["result"]
+            and status != "失败"
         ):
             label = {"reminder": "提醒", "curate": "记忆整理"}.get(
                 j["kind"], "后台分析 · " + j["provider"]
             )
             return self.store.notify(
                 j["sid"],
-                label
-                if status != "失败"
-                else (
-                    "执行超时" if "时限" in result or "超时" in result else "执行失败"
+                (
+                    label
+                    if status != "失败"
+                    else (
+                        "执行超时"
+                        if "时限" in result or "超时" in result
+                        else "执行失败"
+                    )
                 ),
                 j["text"][:65],
                 result,
             )
 
     async def tracked(self, j):
+        # 提醒只由已提交的动态触发提示，避免执行状态动画绕过静默。
+        if j["kind"] == "reminder":
+            return await self.execute(j)
         key = j["id"]
         if self.presence:
             self.presence.update(key, "background", j["kind"])
@@ -362,22 +457,41 @@ class Jobs:
 
     def tick(self):
         workflows.tick(self)
-        for j in self.store.rows(
-            "SELECT * FROM jobs WHERE status='等待中' AND due<=? ORDER BY due LIMIT ?",
-            time.time(),
+        # 本机提醒不等待模型席位。每轮有界取数，避免积压独占事件循环。
+        now = time.time()
+        reminders = self.store.rows(
+            "SELECT * FROM jobs WHERE kind='reminder' AND status='等待中' AND due<=? ORDER BY due,id LIMIT 32",
+            now,
+        )
+        background = self.store.rows(
+            "SELECT * FROM jobs WHERE kind!='reminder' AND status='等待中' AND due<=? ORDER BY due,id LIMIT ?",
+            now,
             max(0, 4 - len(self.running)),
-        ):
+        )
+        for j in reminders + background:
             ident = j["id"]
-            self.store.db.execute(
-                "UPDATE jobs SET status='运行中' WHERE id=?", (ident,)
-            )
+            if (
+                ident in self.running
+                or not self.store.db.execute(
+                    "UPDATE jobs SET status='运行中' WHERE id=? AND status='等待中' AND due=?",
+                    (ident, j["due"]),
+                ).rowcount
+            ):
+                continue
             task = self.running[ident] = asyncio.create_task(self.tracked(j))
             task.add_done_callback(lambda _, key=ident: self.running.pop(key, None))
 
     async def serve(self):
+        from core import decision_events
+        next_prune = 0
         try:
             while True:
                 self.tick()
+                if time.monotonic() >= next_prune:
+                    decision_events.prune(self.store)
+                    next_prune = time.monotonic() + 3600
+                from runtime import success
+                success()
                 await asyncio.sleep(0.5)
         finally:
             tasks = list(self.running.values())

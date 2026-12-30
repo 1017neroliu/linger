@@ -107,12 +107,16 @@ def test_trial_requires_managed_version_and_idle(tmp_path, monkeypatch):
             {rel: ("old", "new")},
             staged={str(rel): "new"},
             candidate={"运行态": {}},
+            before="b" * 64,
+            report={"可试用": True},
             version=version,
         )
         path = releases.move(path, ".staged")
         with pytest.raises(ValueError):
             canary.request(store, entry["key"], version)
         monkeypatch.setenv("LINGER_MANAGED", "1")
+        assert not canary.eligible(store, dict(entry, report={}))
+        assert not canary.eligible(store, dict(entry, report={"可试用":False}))
         with pytest.raises(ValueError):
             canary.request(store, entry["key"], "b" * 64)
         canary.request(store, entry["key"], version)

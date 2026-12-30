@@ -105,7 +105,7 @@ async def check(root):
                 await p.get_by_text("测试聊天", exact=True).click()
                 await p.get_by_text("开始测试", exact=True).click()
                 await p.get_by_text("聊天 · 通过", exact=True).wait_for()
-                await p.check(".roleConsent input")
+                await p.locator(".roleForm").get_by_label("长对话自动精简").check()
                 await p.click(".roleForm button.primary")
                 await p.get_by_text("确认分配", exact=True).click()
                 await p.get_by_text("允许并保存", exact=True).click()

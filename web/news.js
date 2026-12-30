@@ -1,9 +1,6 @@
 // 只展示服务器核验过域名的公开链接，标题当纯文本处理。
 const newsDesk = (() => {
-  let platform = "微博热搜",
-    filter = "为你推荐",
-    limit = 10,
-    revision = 0,
+  let revision = 0,
     toastTimer;
   const drawer = $("#inboxView");
   const stamp = (time, full = false) =>
@@ -25,7 +22,7 @@ const newsDesk = (() => {
     "已关注",
     "已忽略",
   ];
-  const select = (event) => {
+  const select = (event, filter) => {
     if (event.mode === "mute") return filter === "已忽略";
     if (filter === "已关注") return event.mode === "follow";
     if (filter === "实时热点") return event.hot || event.eligible;
@@ -39,42 +36,58 @@ const newsDesk = (() => {
     a.target = "_blank";
     a.rel = "noopener noreferrer";
   }
-  async function open() {
+  async function open(initialFilter) {
+    const params = workspace.filters("news");
+    const requested = initialFilter || params.get("tab");
+    let filter = tabs.includes(requested) ? requested : tabs[0];
+    let platform = params.get("platform") || "微博热搜";
+    let limit = Number(params.get("limit"));
+    if (!Number.isSafeInteger(limit) || limit < 10 || limit % 10) limit = 10;
     const id = ++revision;
     workspace.drawer("news");
     drawer.replaceChildren();
     const head = add(drawer, "div", "", "feedHead");
     add(head, "strong", "新闻");
     const refresh = action(head, "立即刷新", () => reload("news/refresh", {}));
-    const options = action(head, "提醒设置", () => {
-      prefs.open = !prefs.open;
-    });
-    action(head, "关闭", workspace.close);
+    workspace.closeButton(head);
     const root = add(drawer, "div", "", "newsDesk");
     const status = add(root, "small", "正在读取新闻…");
     status.role = "status";
     const prefs = add(root, "details", "");
-    add(prefs, "summary", "新闻监测与关注城市");
+    add(prefs, "summary", "提醒设置");
     const form = add(prefs, "form", "", "profileForm");
-    function flag(text) {
-      const label = add(form, "label", "", "roleConsent");
+    const switches = add(form, "div", "", "newsSwitches");
+    function flag(key, text, hint) {
+      const label = add(switches, "label", "");
+      const copy = add(label, "span", "");
+      const title = add(copy, "span", text);
+      title.id = `news-${key}-label`;
       const input = add(label, "input", "");
       input.type = "checkbox";
-      add(label, "span", text);
+      input.setAttribute("role", "switch");
+      input.setAttribute("aria-labelledby", title.id);
+      if (hint) {
+        const detail = add(copy, "small", hint);
+        detail.id = `news-${key}-hint`;
+        input.setAttribute("aria-describedby", detail.id);
+      }
       return input;
     }
-    const enabled = flag("持续采集公开新闻"),
-      alerts = flag("仅提醒高影响、已核对的突发事件"),
-      desktop = flag("同时发送本机桌面通知（网页关闭时仍可提醒）");
-    const city = add(form, "label", "额外关注城市 · 最多 8 个");
+    const enabled = flag("enabled", "持续采集公开新闻"),
+      alerts = flag("alerts", "突发新闻提醒", "只提醒已核实、影响重大的事件"),
+      desktop = flag("desktop", "桌面通知", "关闭网页后仍可收到提醒");
+    const city = add(form, "label", "额外关注城市（最多 8 个）");
     const cities = add(city, "input", "");
     cities.placeholder = "例如 杭州、苏州";
     add(
       form,
       "small",
-      "重大事件不限城市。核心来源每 5 分钟更新，多数榜单每 10 分钟检查，B站每小时检查。没有达到标准的新闻就不提醒。遵守每日摘要上限、静默时段和临时减少通知设置。",
+      "重大事件不限城市。提醒遵守摘要上限、静默时段和临时减少通知设置。",
     );
-    add(form, "button", "保存设置", "primary");
+    const schedule = add(form, "details", "");
+    add(schedule, "summary", "多久更新一次？");
+    add(schedule, "p", "核心来源每 5 分钟更新，多数榜单每 10 分钟检查，B 站每小时检查。");
+    const save = add(form, "button", "保存提醒设置", "primary");
     action(form, "通知节奏", daily.rhythm);
     action(form, "联网推荐设置", discovery.settings);
     const checks = add(root, "details", "");
@@ -82,25 +95,36 @@ const newsDesk = (() => {
     const sources = add(checks, "div", "");
     const filters = add(root, "div", "", "newsTabs");
     const list = add(root, "div", "");
+    filters.hidden = true;
+    list.onclick = (event) => {
+      if (event.target.closest("a, button, details, .ideaActions") || !window.getSelection()?.isCollapsed) return;
+      event.target.closest(".newsRow")?.querySelector(":scope > a")?.click();
+    };
     let state;
+    function choose(tab, name) {
+      filter = tab;
+      if (name) platform = name;
+      limit = 10;
+      draw();
+      if (name) list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    }
+    for (const tab of tabs) action(filters, tab, () => choose(tab));
     function draw() {
       if (!state) return;
-      filters.replaceChildren();
+      filters.hidden = false;
+      if (!state.platforms.includes(platform)) platform = "微博热搜";
+      const params = {};
+      if (filter !== tabs[0]) params.tab = filter;
+      if (filter === "平台热榜") params.platform = platform;
+      if (limit > 10) params.limit = limit;
+      workspace.setFilters("news", params);
+      for (const button of filters.children)
+        button.ariaPressed = String(button.textContent === filter);
       list.replaceChildren();
-      for (const tab of tabs)
-        action(filters, tab, () => {
-          filter = tab;
-          limit = 10;
-          draw();
-        }).ariaPressed = String(tab === filter);
       if (filter === "平台热榜") {
         const choices = add(list, "div", "", "newsTabs");
         for (const name of state.platforms)
-          action(choices, name, () => {
-            platform = name;
-            limit = 10;
-            draw();
-          }).ariaPressed = String(platform === name);
+          action(choices, name, () => choose(filter, name)).ariaPressed = String(platform === name);
         const history =
           platform === "微博热搜" && !state.boards[platform]?.length;
         const rows =
@@ -158,7 +182,7 @@ const newsDesk = (() => {
           });
         return;
       }
-      const items = state.events.filter(select);
+      const items = state.events.filter(event => select(event, filter));
       if (filter === "最新") items.sort((a, b) => b.stamp - a.stamp);
       if (!items.length)
         add(
@@ -166,7 +190,7 @@ const newsDesk = (() => {
           "p",
           state.running
             ? "这个栏目暂时没有新报道。"
-            : "在上方开启监测，并确认联网推荐模式包含公开资讯。",
+            : "在「提醒设置」开启监测，并在联网推荐中选用含公开资讯的模式。",
           "emptyState",
         );
       for (const item of items.slice(0, limit)) {
@@ -205,7 +229,11 @@ const newsDesk = (() => {
             `${r.source} · ${stamp(r.stamp, r.timed)} · ${r.title}`,
           );
         const actions = add(row, "div", "", "ideaActions");
-        const update = (mode) => reload(`news/${item.id}/${mode}`, {});
+        const update = async (mode) => {
+          actions.inert = true;
+          try { await reload(`news/${item.id}/${mode}`, {}); }
+          finally { actions.inert = false; }
+        };
         if (item.mode !== "mute")
           action(
             actions,
@@ -232,10 +260,14 @@ const newsDesk = (() => {
         });
     }
     async function reload(path = "news", body) {
-      refresh.disabled = true;
+      if (refresh.disabled) return;
+      refresh.disabled = save.disabled = true;
+      if (!state) status.textContent = "正在读取新闻…";
+      root.setAttribute("aria-busy", "true");
+      form.inert = !state || path === "news/settings";
       try {
         const result = await api(path, body);
-        if (id !== revision || !root.isConnected) return;
+        if (id !== revision || !root.isConnected) return null;
         if (!state || path === "news/settings") {
           enabled.checked = result.settings.enabled;
           alerts.checked = result.settings.alerts;
@@ -243,6 +275,7 @@ const newsDesk = (() => {
           cities.value = result.settings.cities.join("、");
         }
         state = result;
+        discovery.updateStream(result);
         const time = Math.max(
           0,
           ...Object.values(state.checks).map((c) => c.time),
@@ -266,10 +299,16 @@ const newsDesk = (() => {
             `${name} · ${info.error || info.count + " 条"}${info.via ? " · " + info.via : ""} · ${stamp(info.time, true)}`,
           );
         draw();
+        if (path === "news/settings") status.prepend("已保存提醒设置。 ");
+        return true;
       } catch (e) {
-        status.textContent = e.message;
+        if (id !== revision || !root.isConnected) return null;
+        status.textContent = friendlyError(e.message);
+        return false;
       } finally {
-        refresh.disabled = false;
+        refresh.disabled = save.disabled = false;
+        form.inert = !state;
+        root.removeAttribute("aria-busy");
       }
     }
     form.onsubmit = async (e) => {
@@ -281,7 +320,7 @@ const newsDesk = (() => {
         cities: cities.value.split(/[，,、\s]+/).filter(Boolean),
       });
     };
-    await reload();
+    const loaded = await reload();
     const timer = setInterval(() => {
       if (id !== revision || !root.isConnected || drawer.hidden) {
         clearInterval(timer);
@@ -295,6 +334,7 @@ const newsDesk = (() => {
       )
         reload();
     }, 30000);
+    return loaded;
   }
   function notify(event) {
     portrait.delivery(event);
@@ -306,8 +346,7 @@ const newsDesk = (() => {
     clearTimeout(toastTimer);
     const toast = action(document.body, "重要新闻 · " + event.content, () => {
       toast.remove();
-      filter = "实时热点";
-      open();
+      open("实时热点");
     });
     toast.id = "newsToast";
     toast.role = "status";
@@ -316,7 +355,7 @@ const newsDesk = (() => {
   }
   $("#news").onclick = () => {
     $("#news").classList.remove("newsAlert");
-    open();
+    return navigationUsage.open("news", open);
   };
   return { open, notify };
 })();

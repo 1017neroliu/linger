@@ -7,7 +7,7 @@ import time
 from collections import Counter
 from urllib.parse import unquote, urlsplit
 from cryptography.fernet import InvalidToken
-from core import read_policy, session_root, receipts, planner
+from core import decision_events, read_policy, session_root, receipts, planner
 from storage import now
 
 import budget
@@ -23,6 +23,11 @@ NO_NETWORK = re.compile(
 
 
 def decide(text):
+    from core.intent import interpret
+    return interpret(text).runtime
+
+
+def legacy_decide(text):
     if re.search(
         r"(?:不要|不用|不必|禁止|无需|请勿|别)(?:再)?(?:拆解|派发|并行)|仅回答|如何创建子|什么是子",
         text,
@@ -184,6 +189,7 @@ async def approve_network(run, purpose, roles, plan=None, network=True):
     finally:
         run.recovery_spec = None
     if getattr(run, "queued", False):
+        decision_events.finish("subtask_network" if network else "subtask_plan", "queued")
         return None
     if (
         run.store.target(run.provider) != target
@@ -320,10 +326,12 @@ async def _authorized_worker(run, text, role, grant, context=""):
     return answer
 
 
+@decision_events.tracked
 async def run_readonly_network_subtask(run, text, role, *, allow_network):
     if not allow_network:
         return await run_analysis_subtask(run, text, role)
     grant = await approve_network(run, text, (role,))
+    decision_events.start("subtask_network")
     return await _authorized_worker(run, text, role, grant)
 
 
@@ -364,7 +372,8 @@ def report_requested(text):
 
 
 async def outline_for(run, text):
-    if re.search(
+    from core.turn_request import COMPLEX
+    if COMPLEX.search(text) or re.search(
         "自主规划|按需拆解|自动编排|自定角色|自行分工|拆解任务|拆成步骤|分步骤", text
     ):
         try:
@@ -435,8 +444,10 @@ async def execute_step(run, text, step, results, network, grant=None):
     )
 
 
+@decision_events.tracked
 async def perform(run, text):
-    kind, reason = decide(text)
+    turn = getattr(run, "turn", None)
+    kind, reason = turn.runtime if turn else decide(text)
     store = run.store
 
     def trace(stage, detail):
@@ -485,7 +496,7 @@ async def perform(run, text):
         raise ValueError("执行模型发生变化，已停止")
     roles = tuple(s.name for s in plan.ordered())
     grant = None
-    if wants_network or re.search(
+    if wants_network or reason == "多维比较与取舍" or re.search(
         "后台分析|自动恢复|无人值守|自主规划|按需拆解|自动编排|拆解任务|拆成步骤|分步骤|自定角色|自行分工",
         text,
     ):
@@ -521,6 +532,7 @@ async def perform(run, text):
     if wants_network:
         run.effects.append("已允许本轮公开检索，已发出的请求可能产生费用")
     run.send("state", f"按依赖执行 {len(roles)} 项分析")
+    decision_events.start()
     await waves(plan, results, bounded)
     if store.target(run.provider) != target:
         raise ValueError("执行模型发生变化，已停止")
@@ -530,6 +542,7 @@ async def perform(run, text):
         "主模型复核", f"收到 {count}/{len(roles)} 份 · {time.monotonic()-start:.1f} 秒"
     )
     if count < len(roles):
+        decision_events.finish("subtask_network" if wants_network else "subtask_plan", "partial" if count else "failed")
         run.record(
             "tool",
             f"子任务完成 {count}/{len(roles)}，缺失部分交由主模型说明。"

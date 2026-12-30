@@ -195,9 +195,9 @@ def article(name, row, now):
         title = " ".join(row["title"].split())[:150]
         if len(title) < 6 or not title.isprintable():
             return None
-        raw = row["published"]
+        raw = row.get("published_at") or row["published"]
         stamp = datetime.fromisoformat(raw).timestamp()
-        if not 0 <= now - stamp <= 36 * 3600:
+        if not 0 <= now - stamp < 48 * 3600:
             return None
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return None
@@ -268,7 +268,9 @@ def related(event, item, kind, place):
 
 def merge(events, item, cities):
     kind, place, category = classify(item["title"], cities)
-    if item["source"] == "财联社电报":
+    if item["source"] == "IT之家":
+        category = "科技"
+    elif item["source"] == "财联社电报":
         category = "财经"
     elif item["source"] == "36氪快讯" and category == "社会":
         category = "科技"
@@ -412,21 +414,27 @@ def interests(store):
 async def verify(row):
     try:
         text = await asyncio.wait_for(discovery.fetch_page(row["url"]), 10)
-        compact = lambda s: re.sub(r"[\W_]+", "", s)
+        def compact(s):
+            return re.sub(r"[\W_]+", "", s)
         return bool(text and compact(row["title"]) in compact(text[:2000]))
     except (ValueError, OSError, httpx.HTTPError, asyncio.TimeoutError):
         return False
 
 
+def recent_event(event, now):
+    hours = 48 if event["category"] == "科技" else 24
+    return 0 <= now - event["reports"][0]["stamp"] < hours * 3600
+
+
 def integrate(events, items, cities, now):
-    events = [e for e in events if now - e["reports"][0]["stamp"] < 36 * 3600]
+    events = [e for e in events if recent_event(e, now)]
     known = {r["url"] for e in events for r in e["reports"]}
     for row in items:
         if row["url"] not in known:
             merge(events, row, cities)
             known.add(row["url"])
     return sorted(
-        events,
+        (e for e in events if recent_event(e, now)),
         key=lambda e: (
             bool(e["sent"] or e["mode"] != "normal"),
             e["reports"][0]["stamp"],
@@ -441,7 +449,7 @@ def ranked(store, now):
     topics = interests(store)
     rows = []
     for event in load(store, "events", []):
-        if now - event["reports"][0]["stamp"] >= 36 * 3600:
+        if not recent_event(event, now):
             continue
         detail = evaluate(event, now, cities, trends, topics)
         rows.append(dict(event, **detail))
@@ -719,6 +727,8 @@ class Watch:
                 if running(self.store):
                     await self.refresh()
                     await self.notify()
+                from runtime import success
+                success()
             except Exception as exc:
                 self.store.audit(None, "公开新闻监测失败", type(exc).__name__)
             try:

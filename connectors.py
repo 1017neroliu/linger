@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import re
-import sys
 from contextlib import AsyncExitStack
 
 import httpx2
@@ -24,6 +23,7 @@ def check_endpoint(endpoint):
 
 def sandbox():
     # 只挂载运行库和固定版本的虚拟环境，不挂载用户目录或项目数据。
+    from pi_bridge.python_env import mounts
     args = [
         "--unshare-all",
         "--die-with-parent",
@@ -40,18 +40,16 @@ def sandbox():
         "--symlink",
         "usr/lib64",
         "/lib64",
-        "--ro-bind",
-        sys.prefix,
-        "/venv",
         "--dev",
         "/dev",
         "--proc",
         "/proc",
         "--tmpfs",
         "/tmp",
+        *mounts(),
         "--chdir",
         "/tmp",
-        "/venv/bin/python",
+        "/venv/bin/python3",
         "-I",
         "-B",
         "-c",

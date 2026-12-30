@@ -318,6 +318,7 @@ const server = spawn("./run.sh", [], {
       () => !document.querySelector("#actor .head").style.rotate,
     );
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    await click(".avatarMenu summary");
     await click("#motion");
     await page.selectOption("[name=sceneType]", "color");
     await page.fill("[name=sceneColor]", "#123456");

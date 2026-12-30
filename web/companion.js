@@ -46,6 +46,10 @@ window.addEventListener("linger-state", ({ detail }) => {
 function applyIdentity(info) {
   const { profile: p, pictures } = info;
   $("#brandName").textContent = p.name;
+  if (!sid) {
+    $("#chatHeading").textContent = p.name;
+    $(".chatTitle").ariaLabel = `${p.name}，查看形象与运行状态`;
+  }
   document.title = p.name + " · Linger";
   $("h1").textContent =
     `${new Date().getHours() < 12 ? "早上好" : new Date().getHours() < 18 ? "下午好" : "晚上好"}${p.address ? "，" + p.address : ""}，我是${p.name}`;
@@ -104,9 +108,10 @@ async function personal(selected) {
   currentImage.src = $("#topPortrait").src;
   currentImage.alt = p.name;
   currentImage.width = currentImage.height = 76;
+  if (dailyLayout) action(left, "定制形象", () => chatLook.begin());
   add(left, "h3", "称呼与语气");
   if(latest.address_info)add(left,"small",latest.address_info+" · 可说“撤销称呼修改”。");
-  if (latest.preferences) {
+  if (latest.preferences?.length) {
     const rules = add(left, "details", "");
     add(rules, "summary", `启用中的场景偏好 · ${latest.preferences.length} 条`);
     for (const r of latest.preferences) add(rules, "p", `#${r.id} · ${r.scene} · ${r.rule}`);
@@ -132,10 +137,11 @@ async function personal(selected) {
     "在本机从近 21 天的对话提取一个兴趣、城市和日期，模型模式会发送这些线索与当天相关的周末巡检结果。每天最多一次，不自动联网查询。也可以在记忆手册中写「跟进：我的第一场摄影展」。",
   );
   action(left, "生图设置 · Cloudflare / Muse", () => chatLook.settings("profile"));
+  if (latest.preferences && !latest.preferences.length) action(left, "管理场景偏好", experienceDesk);
   const preferences = portrait.settings(right, p, pictures);
   let current = selected ?? p.avatar;
   add(left, "h3", "我的头像 · 历史版本");
-  add(left, "small", "首项为 v1.1，其余为素材包和历史形象。选中后保存生效。");
+  add(left, "small", "选择头像后保存生效。");
   const choices = add(left, "div", "", "faces");
   for (const key of new Set([
     "",
@@ -254,9 +260,10 @@ async function personal(selected) {
   }
   action(right, "刷新状态", check);
   action(right, "打开任务中心", tasks);
-  add(right, "p", "以下会话有未完成正文。打开最近一次中断的会话可继续生成。");
   await check();
-  for (const r of await api("checkpoints"))
+  const checkpoints = await api("checkpoints");
+  if (checkpoints.length) add(right, "p", "打开最近中断的对话可继续生成。");
+  for (const r of checkpoints)
     action(right, r.title + " · " + r.size + " 字", () => {
       if (controller) return;
       dialog.close();
@@ -285,8 +292,50 @@ $("#shortcuts").onclick = () => {
   action(panel, "查看运行状态", () => personal());
 };
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-let recorder;
-$("#voice").onclick = () => {
+let recorder, voiceDraft = false;
+const mic = $("#voice"), voiceEnabled = $("#voiceEnabled"), speechStatus = $("#speechStatus");
+voiceEnabled.checked = localStorage.getItem("linger.voice") !== "off";
+mic.hidden = !voiceEnabled.checked;
+voiceEnabled.onchange = () => {
+  localStorage.setItem("linger.voice", voiceEnabled.checked ? "on" : "off");
+  mic.hidden = !voiceEnabled.checked;
+  if (mic.hidden) recorder?.stop();
+};
+function speechHint(message) {
+  speechStatus.hidden = !message;
+  speechStatus.textContent = message;
+}
+function confirmTranscript() {
+  if (recorder) {
+    recorder.stop();
+    speechHint("已停止录音。请核对日期、姓名和操作后再次发送。");
+    return false;
+  }
+  if (voiceDraft && !confirm("请核对语音转写中的日期、姓名和操作。仅提交到对话，外部动作仍需单独批准。\n" + input.value)) return false;
+  voiceDraft = false;
+  speechHint("");
+  return true;
+}
+let press, held = false;
+mic.style.touchAction = "none";
+mic.onpointerdown = (e) => {
+  if (e.button || recorder || !voiceEnabled.checked) return;
+  held = false;
+  if (mic.hasPointerCapture(e.pointerId) || e.isTrusted) mic.setPointerCapture(e.pointerId);
+  press = setTimeout(() => { held = true; startVoice(); }, 320);
+};
+function endHold() {
+  clearTimeout(press);
+  if (held) recorder?.stop();
+}
+mic.onpointerup = mic.onpointercancel = mic.onlostpointercapture = endHold;
+mic.oncontextmenu = e => e.preventDefault();
+mic.onclick = (e) => {
+  if (held && e.detail) { held = false; return; }
+  startVoice();
+};
+function startVoice() {
+  if (!voiceEnabled.checked) return;
   if (recorder) {
     recorder.stop();
     return;
@@ -305,6 +354,11 @@ $("#voice").onclick = () => {
   if (reading) readAloud("", reading);
   const r = new Recognition();
   r.lang = "zh-CN";
+  r.interimResults = true;
+  r.continuous = held;
+  const prefix = input.value, session = sid;
+  let previous = prefix, failure = "";
+  speechHint("正在听，松开或点击停止录音。不会自动发送。");
   let stream,
     context,
     ended = false;
@@ -341,23 +395,40 @@ $("#voice").onclick = () => {
     }
   };
   r.onresult = (e) => {
-    input.value += e.results[0][0].transcript;
-    input.focus();
+    if (recorder !== r || session !== sid || input.value !== previous) {
+      if (recorder === r) r.stop();
+      return;
+    }
+    const transcript = Array.from(e.results, item => item[0].transcript).join("");
+    previous = (prefix + transcript).slice(0, input.maxLength);
+    input.value = previous;
+    voiceDraft = true;
+    input.dispatchEvent(new Event("input", {bubbles:true}));
   };
-  r.onerror = () =>
-    warn(Error("语音识别失败，请检查麦克风权限与浏览器语音服务"));
+  r.onerror = (e) => {
+    failure = e.error === "not-allowed" ? "麦克风权限被拒绝，可继续打字。" : "语音识别失败，请核对文字或继续打字。";
+    speechHint(failure);
+  };
   r.onend = () => {
+    if (recorder !== r) return;
     release();
     recorder = null;
-    if ($("#progress").textContent === "麦克风音量不可用")
-      $("#progress").textContent = "";
+    if ($("#progress").textContent === "麦克风音量不可用") $("#progress").textContent = "";
     portrait.voice("");
-    iconLabel($("#voice"), "voice", "语音输入");
+    iconLabel(mic, "voice", "语音输入");
+    speechHint(failure || (voiceDraft ? "可修改转写，发送前请核对日期、姓名和操作。" : ""));
+    if (session === sid && !mic.hidden) input.focus();
   };
-  r.start();
   recorder = r;
-  iconLabel($("#voice"), "stop", "停止录音");
-};
+  iconLabel(mic, "stop", "停止录音");
+  try { r.start(); } catch { r.onerror({}); r.onend(); }
+}
+window.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (reading) readAloud("",reading);
+  localReader.stop();
+  recorder?.stop();
+});
 let reading;
 function readAloud(text, button) {
   localReader.stop();

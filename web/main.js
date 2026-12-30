@@ -1,4 +1,8 @@
 const $ = (s) => document.querySelector(s);
+// 查询参数仅覆盖本次预览，用户选择的布局另行保存。
+const layoutOverride = new URLSearchParams(location.search).get("layout");
+const dailyLayout = (layoutOverride || localStorage.getItem("linger.layout")) !== "legacy";
+if (dailyLayout) document.documentElement.dataset.layout = "daily";
 const provider = $("#provider"),
   input = $("#chat textarea"),
   log = $("#log"),
@@ -8,23 +12,9 @@ let simulate = false,
   sid = 0,
   data,
   controller;
-const quickReads = $("#quickReads");
-quickReads.checked = localStorage.getItem("linger.quickReads") !== "0";
-quickReads.onchange = () => localStorage.setItem("linger.quickReads", quickReads.checked ? "1" : "0");
-window.addEventListener("storage", (event) => {
-  if (event.key === "linger.quickReads" || event.key === null)
-    quickReads.checked = event.newValue !== "0";
-});
-const askExtraMemory = $("#askExtraMemory");
-const memoryPromptKey = "linger.askExtraMemory";
-askExtraMemory.checked = localStorage.getItem(memoryPromptKey) === "1";
-askExtraMemory.onchange = () => {
-  localStorage.setItem(memoryPromptKey, askExtraMemory.checked ? "1" : "0");
-};
-window.addEventListener("storage", (event) => {
-  if (event.key === memoryPromptKey || event.key === null)
-    askExtraMemory.checked = event.newValue === "1";
-});
+// 旧页面缺少控件时不报告该偏好，服务端按保守默认值执行。
+const quickReads = $("#quickReads") || {};
+const askExtraMemory = $("#askExtraMemory") || {};
 const pendingFiles = [];
 let uploadSession = 0, uploading = false;
 const attachmentUrls = new Map();
@@ -54,7 +44,7 @@ function switchNotice(value) {
   if (value === "offline")
     return data?.model_roles?.rerank && data.model_roles.rerank !== "off"
       ? "已切换至离线指令 · 使用 /回忆 时仍会请求已授权的 Rerank 服务"
-      : "已切换至离线指令 · 不调用聊天模型";
+      : "离线指令不调用模型，历史与记忆保留在本机。";
   return `已切换至 ${serviceName(value)} · 上下文与记忆继续保留，下一轮将发送给新模型`;
 }
 const LOST_SOURCE = "原模型配置已删除或失效，已切换为离线指令 · 历史与记忆保留在本机";
@@ -84,6 +74,7 @@ function userMessage(text, attachments = [], feedback = null) {
   const actions = add(wrap, "div", "", "userActions");
   action(actions, "复制", (e) => copyText(text, e.currentTarget));
   const copy = actions.firstChild;
+  copy.title = "复制消息";
   copy.prepend(lineIcon("copy"));
   if (attachments.length) renderAttachments(wrap, attachments, true);
   if (feedback) {
@@ -186,6 +177,8 @@ function renderTray() {
   tray.replaceChildren();
   tray.hidden = !pendingFiles.length;
   if (pendingFiles.length) renderAttachments(tray, pendingFiles);
+  if (pendingFiles.length === 3 && pendingFiles.every(f => f.kind === 'text'))
+    add(tray, 'small', '输入 /资料对照 属性名 核对三份文本中的“属性：值”。每份最多 2000 字，确认后分享给所选模型。');
 }
 
 function add(parent, tag, text, cls = "") {
@@ -195,9 +188,9 @@ function add(parent, tag, text, cls = "") {
   parent.append(el);
   return el;
 }
-async function api(path, body, stream = false, signal) {
+async function api(path, body, stream = false, signal, method) {
   const res = await fetch("/api/" + path, {
-    method: body ? "POST" : "GET",
+    method: method || (body ? "POST" : "GET"),
     headers: { "X-Linger": "1", "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal: stream ? controller.signal : signal,
@@ -229,7 +222,7 @@ input.addEventListener("input", () => {
 function failureCard(reason,id,detail={},fallbackModel="未调用",host=null) {
   const el=host ? add(host,"div",reason,"error") : message("error",reason);
   el.setAttribute("role","alert");
-  el.classList.add("failureCard");
+  el.classList.add("failureCard", "taskCard");
   const path=/路径|目录|授权|项目/.test(reason);
   const run=detail.id || id || `客户端-${crypto.randomUUID()}`;
   const key = `linger.failure.closed.${run}`;
@@ -255,6 +248,7 @@ function failureCard(reason,id,detail={},fallbackModel="未调用",host=null) {
       closeFailure();
     }
   };
+  add(el, "div", "下一步 · " + (detail.next || (path ? "核对路径及授权范围，或按普通文本发送" : "检查连接及操作记录后再试")), "nextStep");
   const fields=[
     ["阶段",detail.stage || (path?"路径授权":"请求处理")],
     ["模型 / 工具",`${detail.model || fallbackModel} / ${detail.tool || (path?"路径解析":"无")}`],
@@ -262,7 +256,6 @@ function failureCard(reason,id,detail={},fallbackModel="未调用",host=null) {
     ["副作用",detail.effects || (id?"未执行任务操作":"未确认，请先查看操作记录")],
     ["已完成",detail.completed || "无已确认步骤"],
     ["未完成",detail.pending || (path?"访问指定目标":"取得完整回答")],
-    ["下一步",detail.next || (path?"核对路径及授权范围，或按普通文本发送":"检查连接及操作记录后再试")],
     ["运行标识",run],
   ];
   for (const [label,value] of fields) add(el,"div",`${label} · ${value}`);
@@ -401,6 +394,18 @@ function message(role, text) {
       );
       add(detail, "div", readableStep(text));
     } else el.textContent = role === "error" ? friendlyError(text) : text;
+    if (dailyLayout && role === "notice" && /拒绝|已取消|确认超时/.test(text)) {
+      const draft = Array.from(log.querySelectorAll(".userText")).at(-1)?.textContent;
+      if (draft) action(el, "恢复草稿", () => {
+        if (controller || input.value || pendingFiles.length) {
+          $("#progress").textContent = "请先处理当前草稿、附件或任务。";
+          return;
+        }
+        input.value = draft;
+        syncRequired();
+        input.focus();
+      });
+    }
     if (
       ["error", "notice"].includes(role) &&
       /超时|执行时限|提前断开|未收到模型服务数据|网络|鉴权|限流|HTTP|记忆未保存|未知记忆文件/.test(
@@ -471,6 +476,7 @@ function streamReply(source = "") {
       if (incomplete) el.classList.add("partial");
       clearTimeout(timer);
       renderArtifact(content, text);
+      helpUI.hideDuplicate(el, text);
       replyActions(el, text, session);
       markSources();
     },
@@ -492,18 +498,48 @@ $("#autoModel").onclick = () => {
   syncRouting(!automatic);
   mode(false);
 };
+let checks = [], checkVersion = 0;
+function showAvailability() {
+  if (!dailyLayout || !data) return;
+  const id = provider.value;
+  const check = kind => checks.find(c => c.provider === id && c.capability === kind);
+  const chat = check("chat"), tools = check("tools");
+  const cloud = data.settings.find(c => c.provider === "openai");
+  const configured = cloud?.fingerprint || data.profiles?.length || checks.some(c => c.passed);
+  const label = id === "offline" ? configured ? "自由对话未启用" : "自由对话待连接"
+    : id === "openai" && !cloud?.fingerprint && !chat ? "模型未配置"
+    : simulate ? "模型不可达（模拟断开）"
+    : !chat ? "聊天未验证"
+    : !chat.passed ? "模型不可达或响应异常"
+    : "聊天可用";
+  const status = $("#modelAvailability");
+  status.textContent = "本机指令可用 · " + label + (id === "offline" ? "" :
+    !tools ? " · 工具调用未验证" : tools.passed ? " · 工具格式已验证" : " · 工具测试失败");
+  status.title = chat ? "上次测试 " + new Date(chat.stamp * 1000).toLocaleString() : "未自动请求模型";
+  $("#connectModel").textContent = id === "offline" ? "连接模型" : "模型设置";
+}
+async function readAvailability() {
+  if (!dailyLayout) return;
+  const version = ++checkVersion;
+  const records = data?.features?.includes("capability_checks")
+    ? await api("model-capabilities").catch(() => []) : [];
+  if (version !== checkVersion) return;
+  checks = records;
+  showAvailability();
+}
 function mode(announce = true) {
+  showAvailability();
   syncRouting(automatic && !announce);
   if (sid) localStorage.setItem(`linger.auto.${sid}`, String(automatic));
   const savedKey = `linger.provider.${sid}`;
   const previous = localStorage.getItem(savedKey);
   const kind = providerKind();
   const simple = kind === "offline";
-  $("#hint").textContent = simple
+  $("#hint").textContent = dailyLayout ? "" : simple
     ? "直接告诉我想做什么"
     : "今天，想一起完成什么？";
   $("#privacy").textContent = {
-    offline: "本机可设置提醒和偏好、处理项目路径。自由聊天需选择模型。",
+    offline: dailyLayout && !sid ? "支持本机提醒、偏好设置和项目路径。" : "本机可设置提醒和偏好、处理项目路径。自由聊天需选择模型。",
     openai: "历史、记忆与工具结果将发往所选云端模型",
     ollama: "Ollama · 使用本机模型服务",
   }[kind];
@@ -558,6 +594,11 @@ $("#contextUsage").onclick = async () => {
   add(panel, "div", info.summary || "尚未触发压缩", "contextSummary");
 };
 function list() {
+  const active = data.sessions.find(session => session.id === sid);
+  const heading = active ? sessionLabel(active) : $("#brandName").textContent;
+  $("#chatHeading").textContent = heading;
+  $(".chatTitle").ariaLabel = `${heading}，查看形象与运行状态`;
+  $(".chatTitle").title = active ? `${active.title}，查看形象与运行状态` : "查看形象与运行状态";
   $("nav").replaceChildren();
   for (const s of data.sessions) {
     if (
@@ -578,6 +619,7 @@ function list() {
       (s.pinned ? "置顶 · " : "") + sessionLabel(s),
       s.id === sid ? "current" : "",
     );
+    if (s.id === sid) btn.setAttribute("aria-current", "true");
     const more = action(wrap, "", () => optionsFor(s));
     more.append(lineIcon("more"));
     more.ariaLabel = "管理 " + sessionLabel(s);
@@ -594,15 +636,16 @@ function list() {
         ? "没有匹配的对话，换个关键词试试"
         : archiveMode
           ? "还没有归档对话"
-          : "开始聊天后，对话会保存在这里。",
+          : "暂无对话",
       "emptyState",
-    ).prepend(lineIcon($("#searchSessions").value.trim() ? "search" : "conversations"));
+    );
   }
   if (!sid || data.sessions[0]?.id === sid) $("nav").scrollTop = 0;
   else $("nav .current")?.scrollIntoView({ block: "nearest" });
 }
 async function refresh() {
   data = await api("home");
+  readAvailability();
   $("#cleanTests").hidden = !data.sessions.some((s) => !s.archived);
   daily.sync();
   list();
@@ -703,6 +746,12 @@ async function openSession(id) {
               : m.model || ""
             : "";
         if (src) el.dataset.source = src;
+        if (m.rule_sources) showRuleSources(el, m.rule_sources);
+        if (m.help_card) {
+          helpUI.render(el, m.help_card, true);
+          helpUI.hideDuplicate(el, m.content);
+        }
+        else if (m.open_read_settings) action(el, "查看联网确认设置", openReadSettings);
         if (m.role !== "user" && !m.decision && m.feedback)
           setFeedback(el, m.feedback);
         if (m.provider !== "pi" && m === last && m.role === "partial") attachResume(el, m);
@@ -718,14 +767,21 @@ async function openSession(id) {
 }
 $("#menu").onclick = () => $("aside").classList.add("open");
 $("#hide").onclick = () => $("aside").classList.remove("open");
-$("#new").onclick = () => openSession(0);
+$("#new").onclick = () => {
+  if (!controller && archiveMode) workspace.setFilters("chat", {});
+  return openSession(0);
+};
 function refreshStyle(name) {
   for (const link of document.querySelectorAll('link[rel=stylesheet]')) {
     if (new URL(link.href).pathname === "/" + name) link.href = `/${name}?v=${Date.now()}`;
   }
 }
-function approval(v) {
+function openReadSettings(event) {
+  helpUI.openReads(event.currentTarget);
+}
+function approval(v, result) {
   const box = $("#approval");
+  if (result?.expired && !box.hidden) helpUI.expired();
   box.parentElement.scrollTop = 0;
   box.replaceChildren();
   box.hidden = !v;
@@ -736,6 +792,7 @@ function approval(v) {
     read: "将核对过的工作区输入发送给云端模型",
     facts: "向模型补充已确认事实（拒绝后仍按普通对话发送）",
     detach: "解除当前项目关联",
+    reschedule: "更改一次提醒的时间",
     cancel_reminder: "取消这条提醒",
     disable_rule: "停用这条偏好",
     path_check: "本次只读路径检查",
@@ -753,6 +810,7 @@ function approval(v) {
     preference: "保存这条偏好",
     reminder: "创建一次提醒",
     repeat: "创建重复提醒",
+    compare_sources: "只读对照三份资料，确认后向所选模型分享全文，可能计费",
     pi_start: "允许灵儿读取以下范围并使用项目模型",
     pi_command: "运行项目检查命令，请核对命令",
     pi_verify: "隔离运行原版与候选固定测试",
@@ -777,7 +835,33 @@ function approval(v) {
         ? "后台分析 · 每次运行均向当前模型发送任务内容，可能计费"
         : "创建提醒 · 请核对时间与重复计划",
   }[v.tool];
-  add(box, "strong", verb + " · 60 秒内未确认将拒绝");
+  const object = [
+    "核对属性", "提醒内容", "偏好", "称呼", "目标文件", "title", "name", "path", "url", "query",
+    "command", "text", "主题", "目标", "内容", "时间", "目录", "项目", "服务", "endpoint",
+  ]
+    .map(key => v.args[key]).find(value => typeof value === "string" && value.trim());
+  const impact = ["reminder", "repeat", "cancel_reminder", "schedule"].includes(v.tool) ? "更改日程"
+    : ["write", "artifact", "pi_edit", "pi_create_batch", "remember", "preference"].includes(v.tool) ? "写入本机"
+    : ["read", "recall", "facts", "share_result", "subtask_network", "search", "browse", "fetch"].includes(v.tool) ? "数据将离开本机"
+    : "仅授权本次操作";
+  box.classList.add("taskCard");
+  add(box, "strong", [verb || v.tool, object && object.slice(0, 70) + (object.length > 70 ? "…" : ""), impact].filter(Boolean).join(" · "));
+  if (v.reason) {
+    const why = add(box, "details", "");
+    add(why, "summary", "为什么问我");
+    add(why, "p", v.reason);
+  }
+  const when = v.args["提醒时间"] || v.args.when;
+  if (when) add(box, "div", "计划时间 · " + when);
+  add(box, "div", v.tool === "compare_sources" ? "本次任务含确认限时 45 秒" : "60 秒内未确认将拒绝", "stateLabel");
+  const details = add(box, "details", "");
+  add(details, "summary", "核对依据、范围、费用与撤销限制");
+  const localSchedule = ["reminder", "repeat", "cancel_reminder"].includes(v.tool) ||
+    (v.tool === "schedule" && v.args.kind === "reminder");
+  add(details, "p", localSchedule
+    ? "依据为本次请求与下方时间。只更改本机提醒，无额外模型费用。任务中心可取消后续提醒，已触发的提醒无法撤回。"
+    : "依据为本次请求及下方参数。仅批准所列范围，外部调用可能计费，已发送的数据和已执行的操作无法自动撤回。");
+  details.open = !dailyLayout || !object || !localSchedule || !when;
   const shown = { ...v.args };
   if (v.operation) shown["操作号"] = v.operation;
   if(v.model) shown["执行模型"] = v.model;
@@ -791,8 +875,8 @@ function approval(v) {
         const half = value.length / 2;
         const view = half === 8 ? Math.floor((i % half) / 2) : i % half;
         const caption = [i < half ? "原版" : "候选", half >= 4 && (view < 2 ? "浅色" : "深色"), view % 2 ? "手机" : "桌面", half === 8 && (i % 2 ? "审批" : "首页")].filter(Boolean).join(" · ");
-        add(box,"strong",caption);
-        const img=add(box,"img","");img.src=src;img.alt=caption;img.style.maxWidth="100%";
+        add(details,"strong",caption);
+        const img=add(details,"img","");img.src=src;img.alt=caption;img.style.maxWidth="100%";
       });
       continue;
     }
@@ -813,13 +897,13 @@ function approval(v) {
         format: "格式",
         kind: "类型",
       }[k] || k;
-    if (k === "when" && value.split(" ").length === 5) {
+    if (k === "when" && typeof value === "string" && value.split(" ").length === 5) {
       const schedule = describeCron(value);
-      add(box, "p", "重复执行 · " + schedule);
-      if (schedule === "自定义重复计划") add(box, "pre", value);
+      add(details, "p", "重复执行 · " + schedule);
+      if (schedule === "自定义重复计划") add(details, "pre", value);
       continue;
     }
-    const field = add(box, "div", "", "approvalDetail");
+    const field = add(details, "div", "", "approvalDetail");
     add(field, "small", { selector: "检查区域", path: "目标文件" }[k] || label);
     if (["selector", "steps", "arguments", "path"].includes(k)) {
       const extra = add(field, "details", "");
@@ -857,17 +941,41 @@ function approval(v) {
     unattended.name = "unattended";
     label.append("作为新任务在后台运行，断线或重启后自动恢复。30 分钟内最多恢复两次，共用原预算，可能计费。结果回到原对话，不自动保存报告。可在任务中心的执行记录中取消。");
   }
-  for (const accept of [false, true])
-    add(
-      box,
-      "button",
-      accept ? "确认一次" : "拒绝",
-      accept ? "primary" : "",
-    ).onclick = async () => {
-      await api("decision", { accept, token: v.token, unattended: !!unattended?.checked });
-    };
+  async function decide(accept, offline = false) {
+    const buttons = box.querySelectorAll("button");
+    for (const b of buttons) b.disabled = true;
+    try {
+      await api("decision", { accept, token: v.token, unattended: !!unattended?.checked,
+        ...(offline ? {offline: true} : {}) });
+    } catch (error) {
+      if (!buttons[0]?.isConnected) return;
+      if (error.status === 409 && !unattended?.checked) {
+        approval(null);
+        helpUI.expired(false);
+      } else {
+        if (error.status === 409 && unattended?.checked) {
+          unattended.checked = false;
+          for (const b of buttons) b.disabled = false;
+        }
+        add(box, "p", "确认结果未知，请核对操作记录。" + friendlyError(error.message), "error").role = "alert";
+      }
+    }
+  }
+  action(box, "拒绝", () => decide(false));
+  action(box, "确认一次", () => decide(true), true);
+  if (["search", "browse", "fetch"].includes(v.tool)) {
+    action(box, "查看联网确认设置", openReadSettings);
+    if (v.reason_code || v.event_id) action(box, "拒绝并继续离线回答", () => decide(false, true));
+  } else if (v.reason) helpUI.approvalSettings(box, v.tool);
 }
+$("#foldProgress").onclick = () => {
+  const collapsed = $("#progress").hidden = !$("#progress").hidden;
+  $("#foldProgress").ariaExpanded = String(!collapsed);
+  $("#foldProgress").textContent = collapsed ? "展开执行状态" : "收起执行状态";
+};
 function busy(on) {
+  if (!on && $("#progress").hidden) $("#foldProgress").click();
+  $("#foldProgress").hidden = $("#railStop").hidden = !on || !dailyLayout;
   $("#chatLook").disabled =
     $("#new").disabled =
     $("#autoModel").disabled =
@@ -939,6 +1047,7 @@ $("#chat").onsubmit = async (e) => {
     controller.abort();
     return;
   }
+  if (!confirmTranscript()) return;
   if (portrait.command(input.value.trim())) {
     expireChatFailures();
     input.value = "";
@@ -994,7 +1103,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
     if (!quickReads.checked && providerKind() !== "offline" && /研究|查资料|搜索|调研/.test(text) && /比较|对比|多个来源|报告/.test(text) && confirm("开启多步研究？联网与保存操作逐次确认。取消则普通回答。")) text = "/研究 " + text;
   }
   if (!literal && !handoff && !resume && !pendingFiles.length && /^\/(项目|改进) /.test(text) && !/~?\/[^\s/]+\//.test(text)) {
-    const key = data.self_project || Object.keys(data.projects)[0];
+    const key = helpUI.selfProject();
     if (!key) return warn(Error("请在问题中指定服务器项目路径"));
     return projectHandoff(text,key);
   }
@@ -1042,6 +1151,9 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
     finished = false;
   let fileChoices;
   let answerSource = providerSource(provider.value), requestId;
+  // 仅本轮使用本机指令，下一条消息仍沿用用户选择的模型。
+  const viewMemory = text === "/记忆" && !plain && !literal && !handoff && !resume && !continuation && !review && !sentAttachments.length;
+  if (viewMemory) answerSource = providerSource("offline");
   const useRouter = automatic && typed && !plain && !handoff && !resume && !continuation && !review && !sentAttachments.length && !text.startsWith("/");
   try {
     const res = await api(
@@ -1049,7 +1161,7 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
       {
         sid,
         text,
-        provider: useRouter ? "auto" : provider.value,
+        provider: viewMemory ? "offline" : useRouter ? "auto" : provider.value,
         routing_revision: useRouter ? data.model_roles.revision : undefined,
         unified: true,
         ask_extra_memory: askExtraMemory.checked,
@@ -1139,12 +1251,41 @@ async function sendChat(text, resume = null, continuation = "", plain = false, t
           reply?.finish();
           reply = null;
           decisionCard(v);
+        } else if (kind === "help_card") {
+          reply ??= streamReply("离线回答");
+          reply.el.querySelector(".legacyReadSettings")?.remove();
+          helpUI.render(reply.el, v);
+        } else if (kind === "product_actions") {
+          helpUI.product(reply?.el || log, v);
+        } else if (kind === "open_read_settings") {
+          if (reply && !reply.el.querySelector(".helpCard, .legacyReadSettings"))
+            action(reply.el, "查看联网确认设置", openReadSettings).classList.add("legacyReadSettings");
+        } else if (kind === "edit_intent" && reply) {
+          if (v === "changes") action(reply.el, "编辑定期分析", () => {
+            planner(true);
+            const fields = $("#schedule").elements;
+            fields.kind.value = "agent";
+            fields.kind.onchange();
+            fields.plan.value = "cron";
+            fields.plan.onchange();
+            fields.quiet.checked = true;
+            fields.text.value = text;
+            fields.text.focus();
+          });
+          action(reply.el, "修改这条请求", () => {
+            if (controller || (input.value.trim() && !confirm("替换当前输入框内容？"))) return;
+            input.value = text;
+            syncRequired();
+            input.focus();
+          });
+        } else if (kind === "rule_sources") {
+          if (reply) showRuleSources(reply.el, v);
         } else if (kind === "mid") {
           reply?.setMid(v);
         } else if (kind === "approval") {
           if (v.tool === "pi_start") answerSource = v.args.模型;
           approval(v);
-        } else if (kind === "close") approval(null);
+        } else if (kind === "close") approval(null, v);
         else if (kind === "text") {
           if (!reply && failed) expireChatFailures();
           received += v.length;
@@ -1380,6 +1521,7 @@ function openModels(advanced) {
     } catch (e) {
       report.textContent = friendlyError(e.message);
     } finally {
+      readAvailability();
       probe.disabled = p.disabled = toggle.disabled = false;
     }
   };

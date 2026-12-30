@@ -33,7 +33,7 @@ const server = spawn("./run.sh", [], {
     }
     await page.waitForSelector("#examples button");
     await page.evaluate(() => api("rhythm", { start: 0, end: 0, cap: 3 }));
-    assert.equal(await page.inputValue("#theme"), "geek");
+    assert.equal(await page.inputValue("#theme"), "studio");
     for (const id of ["ink", "armor", "geek"]) {
       await page.fill("#chat textarea", "未发送的草稿");
       await page.click("#preferences");
@@ -112,7 +112,7 @@ const server = spawn("./run.sh", [], {
     await page.fill("[name=key]", "sk-synthetic-123456789");
     await page.click("article .primary");
     await page.waitForSelector("dialog", { state: "hidden" });
-    await page.reload();
+    await page.goto("http://127.0.0.1:18765/");
     await page.waitForSelector("nav button");
     await page.click("nav button");
     await page.waitForSelector(".assistant");
@@ -139,7 +139,7 @@ const server = spawn("./run.sh", [], {
     await page.click("#preferences");
     await page.click('[data-settings-group="memory"]');
     await page.click("#lookup");
-    await page.fill("article input", "餐厅");
+    await page.fill("article input:visible", "餐厅");
     await page.click("article .primary");
     await page.waitForSelector("article .row");
     assert.match(await page.innerText("article"), /长期记忆/);
@@ -237,8 +237,7 @@ const server = spawn("./run.sh", [], {
     const markdown =
       "### 报告\n\n**重点**\n\n---\n\n| 一 | 二 | 三 | 四 | 五 | 六 |\n| --- | --- | --- | --- | --- | --- |\n| A | B | C | D | E | F |\n\n```js\nconst a=1;\n```\n\n<img src=x onerror=alert(1)>\n\n[危险](javascript:alert(1))";
     await approve("/写入 预览.md " + markdown);
-    await send("/读取 预览.md");
-    await done();
+    await approve("/读取 预览.md");
     const reply = page.locator("#log .assistant").last();
     assert.equal(await reply.locator("table td").count(), 6);
     assert.equal(await reply.locator("img,script,a").count(), 0);
@@ -247,7 +246,7 @@ const server = spawn("./run.sh", [], {
     await reply.getByText("导出 Markdown").click();
     assert.equal(
       fs.readFileSync(await (await saving).path(), "utf8"),
-      markdown,
+      "路径存在（文件）：预览.md\n" + markdown,
     );
     await reply.getByText("保存为产物并编辑").click();
     await page.getByText("保存并打开").click();
@@ -272,7 +271,7 @@ const server = spawn("./run.sh", [], {
     await page.click("#library");
     await page.waitForSelector(".sheet");
     await page.click("#close");
-    await page.reload();
+    await page.goto("http://127.0.0.1:18765/");
     await page.click("#menu");
     await page.waitForSelector("nav button");
     await page.locator("nav button").first().click();
@@ -437,7 +436,7 @@ const server = spawn("./run.sh", [], {
     await page.click("#menu");
     await page.waitForSelector("#companion[data-state=error]");
     await page.waitForSelector("#companion[data-state=idle]");
-    assert.equal(await page.innerText("#status"), "空闲");
+    assert.equal(await page.innerText("#status"), "待机");
     await page.click("#companion");
     await page.getByText("本机服务正常").waitFor();
     await page.fill("[name=name]", "小叶");

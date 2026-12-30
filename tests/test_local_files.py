@@ -59,7 +59,7 @@ async def ask(c, post, text, sid=0, provider="offline", approvals=(), before=Non
         await asyncio.sleep(0.01)
     res = await asyncio.wait_for(task, 2)
     res.raise_for_status()
-    events = [json.loads(l) for l in res.text.splitlines()]
+    events = [json.loads(line) for line in res.text.splitlines()]
     assert len(approved) == len(approvals), events
     return (
         events[0]["value"],

@@ -209,6 +209,8 @@ async def maintain(store):
         if binding and not store.embedding_error:
             try:
                 await fill(store, binding)
+                from runtime import success
+                success()
             except (
                 httpx.HTTPError,
                 ValueError,

@@ -22,7 +22,7 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
     bar = add(wrap, "div", "", "switches");
   bar.hidden = separate;
   for (const label of ["技能", "私聊渠道", "Google 服务"])
-    action(bar, label, () => extensions(label), label === tab);
+    action(bar, label, () => extensions(label)).ariaPressed = String(label === tab);
   if (notice)
     add(wrap, "div", notice, "reviewReport").setAttribute("role", "status");
   const state = await api("extensions");
@@ -52,18 +52,19 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
     const f = add(left, "form", "");
     const name = field(
       f,
-      "名称（汉字、字母、数字、短横线或下划线）",
+      "名称（中英文、数字、- 或 _）",
       "name",
       s.name || "",
     );
     name.readOnly = !!s.revision;
     name.maxLength = 40;
-    const phrase = field(f, "触发词 · 如「周报」", "phrase", s.phrase || "");
+    field(f, "维护人", "maintainer", s.maintainer || "本人").maxLength = 40;
+    const phrase = field(f, "触发词（如「周报」）", "phrase", s.phrase || "");
     phrase.minLength = 2;
     phrase.maxLength = 60;
     const file = field(
       f,
-      "可选 · 从本机导入 Markdown",
+      "导入本机 Markdown 文件（可选）",
       "file",
       "",
       "file",
@@ -72,7 +73,7 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
     file.accept = ".md";
     const body = field(
       f,
-      "方法与步骤 · 最多 4000 字",
+      "方法与步骤（最多 4000 字）",
       "body",
       s.body || "",
       "textarea",
@@ -89,10 +90,10 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
       if (!name.value) name.value = item.name.slice(0, -3);
     };
     add(f, "p", "请删除一次性结果、个人信息和敏感数据，保留可复用的方法。");
-    submit(f, "确认保存并启用", ({ name, body, phrase }) =>
+    submit(f, "确认保存并启用", ({ name, body, phrase, maintainer }) =>
       save(
         "skills",
-        { name, body, phrase, revision: s.revision || 0 },
+        { name, body, phrase, maintainer, revision: s.revision || 0 },
         "技能已保存，下次匹配时生效。",
       ),
     );
@@ -114,6 +115,9 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
         skill.name + " · v" + skill.revision,
         (skill.enabled ? "启用中" : "已停用") + " · " + skill.phrase,
       );
+      add(box, "small", `维护人 ${skill.maintainer} · 最后验证 ${skill.verified_revision ? "v" + skill.verified_revision : "尚未验证"}`);
+      if (skill.verified_revision !== skill.revision) action(box, "我已验证此版本", () =>
+        save("skills/verify", {name:skill.name,revision:skill.revision}, "已记录手动验证版本"));
       box.dataset.filter = skill.name + skill.phrase;
       const d = add(box, "details", "");
       add(d, "summary", "查看方法");
@@ -299,7 +303,6 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
       );
     }
   } else {
-    add(left, "h3", "本机安全检查");
     add(
       left,
       "p",
@@ -324,7 +327,6 @@ async function extensions(tab = "技能", notice = "", draftSkill = null) {
     }
     left.remove();
     root.classList.add("singleColumn");
-    add(right, "h3", "加密备份与恢复");
     add(
       right,
       "p",

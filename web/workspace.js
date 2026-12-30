@@ -34,19 +34,64 @@ function sessionLabel(s) {
         .slice(0, 18)
         .join("");
 }
-// 所有破坏性操作都等待明确点击。Esc、关闭、切换页面一律取消。
+// 已打开的工作区直接切到确认或大图视图，返回时保留表单、焦点和滚动位置。
+let dismissSubview;
+function showSubview(view, focus, finish) {
+  if (dismissSubview) return;
+  const origin = document.activeElement;
+  const standalone = !dialog.open;
+  const host = standalone ? document.createElement("dialog") : dialog;
+  const top = host.scrollTop;
+  const label = host.getAttribute("aria-labelledby");
+  if (standalone) document.body.append(host);
+  host.classList.add("subview");
+  host.setAttribute("aria-labelledby", view.getAttribute("aria-labelledby"));
+  if (view.id === "dangerConfirm") {
+    host.setAttribute("role", "alertdialog");
+    host.setAttribute("aria-describedby", "dangerDetail");
+  }
+  host.append(view);
+  view.hidden = false;
+  view.setAttribute("open", "");
+  const cancel = (event) => {
+    event.preventDefault();
+    dismissSubview();
+  };
+  host.addEventListener("cancel", cancel);
+  host.addEventListener("close", cancel);
+  dismissSubview = (accepted = false) => {
+    dismissSubview = null;
+    host.removeEventListener("cancel", cancel);
+    host.removeEventListener("close", cancel);
+    view.hidden = true;
+    view.removeAttribute("open");
+    document.body.append(view);
+    host.classList.remove("subview");
+    if (standalone) {
+      host.close();
+      host.remove();
+    } else {
+      host.setAttribute("aria-labelledby", label);
+      host.removeAttribute("role");
+      host.removeAttribute("aria-describedby");
+      host.scrollTop = top;
+    }
+    origin?.focus({ preventScroll: true });
+    finish(accepted === true);
+  };
+  if (standalone) host.showModal();
+  host.scrollTop = 0;
+  focus.focus({ preventScroll: true });
+}
 function confirmChange(title, detail, accept = "确认操作") {
-  const box = $("#dangerConfirm");
-  if (box.open) return Promise.resolve(false);
+  if (dismissSubview) return Promise.resolve(false);
   $("#dangerTitle").textContent = title;
   $("#dangerDetail").textContent = detail;
   $("#dangerAccept").textContent = accept;
-  box.returnValue = "";
   return new Promise((resolve) => {
-    $("#dangerCancel").onclick = () => box.close("cancel");
-    $("#dangerAccept").onclick = () => box.close("accept");
-    box.onclose = () => resolve(box.returnValue === "accept");
-    box.showModal();
+    $("#dangerCancel").onclick = () => dismissSubview();
+    $("#dangerAccept").onclick = () => dismissSubview(true);
+    showSubview($("#dangerConfirm"), $("#dangerCancel"), resolve);
   });
 }
 const workspace = (() => {
@@ -71,7 +116,16 @@ const workspace = (() => {
     整理: "settings/organize",
     预算: "settings/budget",
   };
-  const path = () => location.hash.slice(1) || "chat";
+  const path = () => location.hash.slice(1).split("?")[0] || "chat";
+  function filters(page) {
+    return new URLSearchParams(path() === page ? location.hash.split("?")[1] : "");
+  }
+  function setFilters(page, values) {
+    if (path() !== page) return;
+    const query = new URLSearchParams(values).toString();
+    const hash = "#" + page + (query ? "?" + query : "");
+    if (location.hash !== hash) history.replaceState(null, "", hash);
+  }
   function mark(page) {
     if (path() !== page) history.pushState(null, "", "#" + page);
     if (dialog.open) dialog.dataset.route = page;
@@ -88,13 +142,33 @@ const workspace = (() => {
         .getElementById(id)
         .setAttribute("aria-current", String(ids[page.split("/")[0]] === id));
   }
+  function closeButton(head) {
+    const button = action(head, "关闭", close);
+    button.className = "drawerClose";
+    button.prepend(lineIcon("close"));
+  }
+  let drawerOrigin;
   function close() {
+    dismissSubview?.();
+    const restoreFocus = !drawerEl.hidden && drawerEl.contains(document.activeElement);
     drawerEl.hidden = true;
     if (dialog.open) dialog.close();
+    const origin = $(".destinations [aria-current=true]");
     mark("chat");
     $("#hide").click();
+    if (restoreFocus) {
+      const target = [drawerOrigin, $("#menu"), origin, $("#moreDestinations"), input].find(
+        (el) => el?.getClientRects().length,
+      );
+      target?.focus({ preventScroll: true });
+    }
   }
   function drawer(page) {
+    if (drawerEl.hidden) {
+      const trigger = document.activeElement;
+      drawerOrigin = trigger?.closest("aside") && $("#menu").getClientRects().length
+        ? $("#menu") : trigger?.closest("button");
+    }
     if (dialog.open) dialog.close();
     $("#hide").click();
     if (drawerEl.hidden || path() !== page) drawerEl.scrollTop = 0;
@@ -127,10 +201,12 @@ const workspace = (() => {
     "settings/watch": "automation",
     "settings/review": "automation",
   };
-  // 二级菜单：分类页内就地切换，地址栏保持 #settings。
+  // 仅恢复已注册的分类，避免将地址参数直接拼接到选择器。
   function showSettingsGroup(group, focus = false) {
     const index = $("#settingsIndex");
     if (!index) return;
+    if (!Object.values(settingsGroups).includes(group)) group = "";
+    if (focus || group) setFilters("settings", group ? { group } : {});
     if (!group) delete index.dataset.group;
     else index.dataset.group = group;
     for (const el of index.querySelectorAll(".settingsGroupPanel"))
@@ -148,6 +224,7 @@ const workspace = (() => {
     first?.focus({ preventScroll: true });
   }
   function prepare(title, page) {
+    dismissSubview?.();
     page ||= routes[title];
     dialog.classList.toggle(
       "page",
@@ -155,7 +232,7 @@ const workspace = (() => {
     );
     dialog.scrollTop = 0;
     $("#settingsIndex").hidden = page !== "settings";
-    if (page === "settings") showSettingsGroup("");
+    if (page === "settings") showSettingsGroup(filters("settings").get("group"));
     $("#up").hidden = !page?.includes("/") || page.startsWith("library/");
     $("#up").onclick = () => {
       const parent = page.split("/")[0];
@@ -170,7 +247,7 @@ const workspace = (() => {
     dialog.dataset.route = path();
   }
   function visit(page) {
-    if ($("#dangerConfirm").open) $("#dangerConfirm").close("cancel");
+    dismissSubview?.();
     if (page === "settings/schedule") return planner(true);
     if (page === "settings/watch") return desk("巡检", true);
     if (page === "settings/review") return desk("整理", true);
@@ -233,11 +310,24 @@ const workspace = (() => {
     input.focus();
   };
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !dialog.open && !$("#dangerConfirm").open)
-      close();
+    if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || $("dialog[open]")) return;
+    if ($("aside").classList.contains("open")) {
+      $("#hide").click();
+      $("#menu").focus();
+    } else if (!drawerEl.hidden) close();
+    else if (!$("#occasional").hidden && $(".destinations").contains(document.activeElement)) {
+      $("#moreDestinations").click();
+      $("#moreDestinations").focus();
+    } else if (!$("#rail").inert) portrait.uncover();
   });
   function start() {
-    const restore = () => visit(path());
+    const restore = () => {
+      if (path() === "chat") {
+        const archived = filters("chat").get("archived") === "1";
+        if (archiveMode !== archived) $("#archives").click();
+      }
+      visit(path());
+    };
     window.addEventListener("hashchange", restore);
     window.addEventListener("pagehide", () => {
       const view = dialog.open ? dialog : drawerEl;
@@ -268,7 +358,10 @@ const workspace = (() => {
   }
   return {
     start,
+    filters,
+    setFilters,
     drawer,
+    closeButton,
     close,
     mark,
     prepare,
@@ -413,6 +506,10 @@ function lineIcon(name) {
   return svg;
 }
 function iconLabel(button, icon, label) {
+  if (button.hasAttribute("data-caption")) {
+    button.dataset.caption = button.title = label;
+    button.ariaLabel = label;
+  }
   button.replaceChildren(lineIcon(icon), label);
 }
 for (const name of ["chatLook", "shortcuts", "voice", "conversations", "inbox", "news", "ideas", "library", "new", "attach"])
@@ -438,6 +535,124 @@ for (const button of document.querySelectorAll("#settingsIndex .settingsGroup"))
 for (const button of document.querySelectorAll("#settingsIndex .settingsBack")) {
   button.onclick = () => workspace.showSettingsGroup("", true);
 }
+$("#up").prepend(lineIcon("back"));
+
+// 仅统计主动打开入口的结果，路由恢复、定时刷新和重绘不进入计数。
+const navigationUsage = (() => {
+  const key = "linger.navigation.v1";
+  const week = 7 * 86400000;
+  const names = ["news", "ideas", "library"];
+  const pinKey = "linger.navigation.pins";
+  const goals = $("#goalLink"), pinGoals = $("#pinGoals"), pinLibrary = $("#pinLibrary");
+  $("#navChoices").hidden = !dailyLayout;
+  goals.prepend(lineIcon("compass"));
+  goals.onclick = () => desk("目标");
+  if (dailyLayout) {
+    const pins = localStorage.getItem(pinKey)?.split(",") || [];
+    pinGoals.checked = pins.includes("goals");
+    pinLibrary.checked = pins.includes("library");
+    pinGoals.onchange = pinLibrary.onchange = () => {
+      localStorage.setItem(pinKey, [pinGoals.checked && "goals", pinLibrary.checked && "library"].filter(Boolean).join(","));
+      update();
+    };
+    $("#defaultNav").onclick = () => {
+      pinGoals.checked = pinLibrary.checked = false;
+      localStorage.removeItem(pinKey);
+      update();
+    };
+  }
+  $("#switchLayout").textContent = dailyLayout ? "切回旧布局" : "启用新版首页";
+  $("#switchLayout").onclick = () => {
+    if (controller || input.value || pendingFiles.length || uploading) {
+      $("#warning").textContent = "切换会刷新页面，请先处理草稿、附件和当前任务。";
+      return;
+    }
+    localStorage.setItem("linger.layout", dailyLayout ? "legacy" : "daily");
+    const url = new URL(location.href);
+    url.searchParams.delete("layout");
+    url.hash = "chat";
+    history.replaceState(null, "", url);
+    location.reload();
+  };
+  const more = $("#moreDestinations");
+  const group = $("#occasional");
+  let expiry;
+  more.prepend(lineIcon("more"));
+  more.append(lineIcon("fold"));
+  function expand(show) {
+    group.hidden = !show;
+    more.ariaExpanded = String(show);
+  }
+  more.onclick = () => expand(group.hidden);
+  function update(name, ok) {
+    const now = Date.now();
+    let state;
+    try {
+      state = JSON.parse(localStorage.getItem(key));
+    } catch {}
+    if (!Number.isSafeInteger(state?.since) || state.since <= 0 || state.since > now)
+      state = { since: now };
+    const next = { since: state.since };
+    let boundary = state.since + week > now ? state.since + week : Infinity;
+    const primary = [], secondary = [];
+    goals.hidden = !pinGoals.checked;
+    for (const id of names) {
+      const entries = Array.isArray(state[id]) ? state[id] : [];
+      // 正数为成功，负数为失败。只留近七天的时间戳。
+      const recent = entries.filter(
+        (t) => Number.isSafeInteger(t) && Math.abs(t) > now - week && Math.abs(t) <= now,
+      );
+      if (id === name) recent.push(ok ? now : -now);
+      next[id] = recent.slice(-512);
+      for (const t of next[id]) boundary = Math.min(boundary, Math.abs(t) + week);
+      const button = document.getElementById(id);
+      const count = next[id].length;
+      const errors = next[id].filter((t) => t < 0).length;
+      const rates = count ? `，成功率 ${Math.round(100 * (count - errors) / count)}%` : "";
+      button.title = `近 7 天打开 ${count} 次，成功 ${count - errors} 次，失败 ${errors} 次${rates}`;
+      const low = !(id === "library" && pinLibrary.checked) && now - next.since >= week && count - errors < 3;
+      (low ? secondary : primary).push(button);
+    }
+    // 只在分组改变时移动节点，保留键盘焦点和滚动位置。
+    if (secondary.length !== group.childElementCount || secondary.some(b => b.parentElement !== group)) {
+      const focused = document.activeElement;
+      more.before(...primary);
+      group.append(...secondary);
+      if (secondary.includes(focused)) expand(true);
+      if (primary.includes(focused) || secondary.includes(focused)) focused.focus();
+      if (focused === more && !secondary.length) primary[0].focus();
+    }
+    more.hidden = !secondary.length;
+    if (more.hidden) expand(false);
+    clearTimeout(expiry);
+    if (Number.isFinite(boundary)) expiry = setTimeout(update, boundary - now);
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {}
+  }
+  update();
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) update();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) update();
+  });
+  return {
+    async open(id, run) {
+      const current = () => location.hash.split("?")[0] === "#" + id;
+      const entering = !current();
+      try {
+        const result = await run();
+        if (entering && result !== null && current()) update(id, result !== false);
+      } catch (error) {
+        if (current()) {
+          if (entering) update(id, false);
+          warn(error);
+        }
+      }
+    },
+  };
+})();
 const sizeHeader = () =>
   document.documentElement.style.setProperty(
     "--header-end",

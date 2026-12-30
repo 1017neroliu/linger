@@ -7,6 +7,7 @@ from datetime import date, datetime
 
 from bs4 import BeautifulSoup
 
+from core import goal_service
 import host_metrics
 import weekend
 from storage import atomic, now
@@ -27,7 +28,7 @@ def init(store):
     CREATE TABLE IF NOT EXISTS ideas(digest TEXT PRIMARY KEY,until REAL,job INTEGER);
     CREATE TABLE IF NOT EXISTS reviews(id INTEGER PRIMARY KEY,stamp TEXT,before TEXT,after TEXT,undone INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS retired(digest TEXT PRIMARY KEY);
-    """
+    """ + goal_service.SCHEMA
     )
 
 
@@ -41,7 +42,8 @@ def ideas(store):
         for r in store.rows("SELECT digest FROM ideas WHERE until>?", time.time())
     }
     result = []
-    for name, text in store.notes().items():
+    from memory.personal import visible_notes
+    for name, text in visible_notes(store, store.notes()).items():
         for line in text.splitlines():
             line = line.strip().lstrip("- ").split(" 〔来源")[0]
             if expired(line):
@@ -88,11 +90,14 @@ def curate(store, *, manual=False, detailed=False):
             return status
         return dict(status=status, added=lines, **counts)
 
+    from memory.personal import file_rows
+    hidden = {r[0] for r in store.db.execute("SELECT digest FROM excluded")}
     for filename, body in notes.items():
         diary = filename[0].isdigit() and filename[:10] <= date.today().isoformat()
         if not diary and not (manual and filename == "USER.md"):
             continue
-        for line in body.splitlines():
+        for record in file_rows(store, {filename: body}, hidden):
+            line = record["text"]
             match = re.match(
                 r"^[-* ]*(?:记住|决定|偏好|长期|待办)\s*[：:]\s*(.+)$", line.strip()
             )
@@ -268,6 +273,8 @@ def save_version(store, draft, revision, body, feedback):
         "INSERT INTO versions VALUES(?,?,?,?,?)",
         (draft, version, body, feedback, now()),
     )
+    if row["goal"]:
+        goal_service.saved(store, row["goal"], draft, version)
     item = store.notify(
         row["sid"], "目标进展" if row["goal"] else "产物更新", row["title"], body, draft
     )
@@ -281,6 +288,7 @@ def finish_draft(store, j, body):
     ).fetchone()
     if not pending:
         return None
+    goal_service.validate_job(store, j)
     return save_version(
         store, pending["draft"], pending["revision"], body, pending["feedback"]
     )

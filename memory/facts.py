@@ -122,7 +122,9 @@ def relevant(store, question):
             row["scope"] != "全局" and row["scope"] not in question
         ):
             continue
-        if row["subject"] not in question and row["attribute"] not in question:
+        if row["subject"] not in question and (
+            row["scope"] == "全局" or row["attribute"] not in question
+        ):
             continue
         try:
             data = index.evidence(store, [row["source"]])[0]
@@ -156,15 +158,27 @@ def conflicts(store, text):
         return []
     matches = []
     for item in relevant(store, text):
-        if item["属性"] not in text or re.search(r"[?？]|吗|假设|如果|例如|比如", text):
+        if (
+            item["主体"] not in text
+            or item["属性"] not in text
+            or re.search(r"[?？“”「」]|吗|假设|如果|例如|比如|转述", text)
+        ):
             continue
         pattern = (
-            re.escape(item["属性"])
+            re.escape(item["主体"])
+            + r"(?:的|目前|现在)?"
+            + re.escape(item["属性"])
             + r"\s*(?:从.+?改成|改成|改用|变更为|使用|是|为|[:：=])\s*([\w.-]{2,50})"
         )
         assignment = re.search(pattern, text)
         if assignment and assignment[1].lower() not in item["内容"].lower():
             matches.append(
-                dict(范围=item["范围"], 属性=item["属性"], 来源=item["来源"])
+                dict(
+                    范围=item["范围"],
+                    主体=item["主体"],
+                    属性=item["属性"],
+                    来源=item["来源"],
+                    旧值=item["内容"],
+                )
             )
     return matches

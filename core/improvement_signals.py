@@ -13,8 +13,11 @@ from pydantic import BaseModel, Field
 
 from recall import signature
 import skills
+from core import quality_events
 
-SCHEMA = """
+SCHEMA = (
+    quality_events.SCHEMA
+    + """
 CREATE TABLE IF NOT EXISTS improvement_tasks(
  kind TEXT PRIMARY KEY, hits INTEGER, latest INTEGER, dismissed INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS recipe_usage(
@@ -32,7 +35,12 @@ CREATE TRIGGER IF NOT EXISTS revise_recipe AFTER UPDATE OF role,content ON messa
  DELETE FROM recipe_usage WHERE mid=old.id;
 END;
 """
-TABLES = {"recipe_usage", "recipe_dismissed", "improvement_tasks"}
+)
+TABLES = quality_events.TABLES | {
+    "recipe_usage",
+    "recipe_dismissed",
+    "improvement_tasks",
+}
 SUGGESTIONS = {
     "接口异常": "核对服务异常的脱敏提示和重试路径，增加接口失败回归。",
     "路径检查": "复核路径意图、目标绑定及拒绝后的输入状态，保持逐次确认。",
@@ -42,6 +50,7 @@ SUGGESTIONS = {
     "子任务失败": "检查子任务超时与依赖失败隔离，验证已完成步骤不会重放。",
     "任务恢复": "复核中断恢复的预算和交付幂等性，检查重启后的执行记录。",
     "自改回退": "检查发布前后画面和版本校验，复现回滚原因。",
+    "反复补充": "检查遗漏的关键信息，优先改澄清交互和技能输入，复测重复说明次数。",
     "回答负反馈": "检查回答的来源与事实一致性，补充独立回归样例。",
 }
 
@@ -98,6 +107,11 @@ def discover(store):
         "SELECT sid,mid,strftime('%s',created) FROM response_feedback WHERE rating=-1 AND datetime(created)>=datetime('now','-7 days')"
     ):
         add("回答负反馈", mid, sid, stamp)
+    for event, stamp in store.db.execute(
+        "SELECT id,stamp FROM quality_events WHERE scene='delegation' AND repeats>=2 AND stamp>=?",
+        (time.time() - 7 * 86400,),
+    ):
+        add("反复补充", event, None, stamp)
     for kind in SUGGESTIONS:
         hits = events[kind]
         if len(hits) < (1 if kind == "自改回退" else 3):
@@ -112,6 +126,7 @@ def discover(store):
     return [
         dict(
             row,
+            samples=sorted(events[row["kind"]].values(), reverse=True)[:3],
             proposal=SUGGESTIONS[row["kind"]],
             priority="优先核对"
             if row["kind"] in ("接口异常", "自改回退", "任务恢复")
@@ -131,6 +146,8 @@ async def maintain(store, log):
             store.db.execute(
                 "DELETE FROM recipe_usage WHERE stamp<?", (time.time() - 30 * 86400,)
             )
+            from runtime import success
+            success()
         except Exception as exc:
             log.error("改进建议汇总失败 %s", type(exc).__name__)
         await asyncio.sleep(60)
@@ -211,6 +228,8 @@ class Choice(BaseModel):
 
 
 def routes(app, store):
+    quality_events.routes(app, store)
+
     @app.post("/api/improvements/{kind}/dismiss")
     async def dismiss(kind: str, choice: Choice):
         if not store.db.execute(
@@ -239,6 +258,7 @@ def routes(app, store):
                     phrase="/运行技能 " + choice.name,
                     body=row["body"],
                 ),
+                tested=True,
             )
         store.db.execute(
             "INSERT OR REPLACE INTO recipe_dismissed VALUES(?,?)", (key, choice.latest)

@@ -39,6 +39,9 @@ def total(store, sid):
 
 def build(store, sid, limit):
     size = total(store, sid)
+    filtering = store.db.execute(
+        "SELECT EXISTS(SELECT 1 FROM excluded) OR EXISTS(SELECT 1 FROM preferences WHERE source GLOB 'm*')"
+    ).fetchone()[0]
     capacity = limit if size <= limit else limit - min(2500, max(500, size - limit))
     recent = []
     cursor = store.db.execute(
@@ -47,6 +50,8 @@ def build(store, sid, limit):
     )
     earlier = []
     for row in cursor:
+        if filtering and not visible(store, sid, row):
+            continue
         body = row["content"]
         if row["role"] == "user":
             notes = store.attachment_notes(row["id"])
@@ -72,14 +77,14 @@ def build(store, sid, limit):
     cutoff = earlier[0]["id"]
     earlier.extend(
         store.rows(
-            f"SELECT id,content FROM messages WHERE sid=? AND id<? AND role IN ('user','assistant') AND ({FILTER}) ORDER BY id DESC LIMIT 32",
+            f"SELECT id,role,content FROM messages WHERE sid=? AND id<? AND role IN ('user','assistant') AND ({FILTER}) ORDER BY id DESC LIMIT 32",
             sid,
             cutoff,
         )
     )
     earlier.extend(
         store.rows(
-            "SELECT id,content FROM messages WHERE sid=? AND id<? AND role IN ('user','assistant') ORDER BY id DESC LIMIT 12",
+            "SELECT id,role,content FROM messages WHERE sid=? AND id<? AND role IN ('user','assistant') ORDER BY id DESC LIMIT 12",
             sid,
             cutoff,
         )
@@ -88,7 +93,9 @@ def build(store, sid, limit):
     other = []
     seen = set()
     for item in earlier:
-        if item["id"] in seen:
+        if item["id"] in seen or (
+            filtering and "role" in item.keys() and not visible(store, sid, item)
+        ):
             continue
         seen.add(item["id"])
         for line in re.split(r"[。！？\n]", item["content"]):
@@ -136,3 +143,28 @@ def select_notes(notes, question):
             remaining -= len(value) + 1
         result[name] = "\n".join(line for _, line in sorted(selected))
     return result
+
+
+def visible(store, sid, row):
+    """原对话可查看。组装模型上下文时同步跳过被排除的发言及其直接回复。"""
+    from recall import signature
+
+    origin = row
+    if row["role"] != "user":
+        origin = store.db.execute(
+            "SELECT id,role,content FROM messages WHERE sid=? AND id<? AND (role='user' OR (role='notice' AND content='[已删除]')) ORDER BY id DESC LIMIT 1",
+            (sid, row["id"]),
+        ).fetchone()
+        if not origin:
+            return True
+        if origin["role"] == "notice":
+            return origin["content"] != "[已删除]"
+    # 已登记的风格规则只按当前场景和版本装配，原始指令及回执不能绕过例外或停用。
+    if store.db.execute(
+        "SELECT 1 FROM preferences WHERE source=?", (f"m{origin['id']}",)
+    ).fetchone():
+        return False
+    key = signature(f"会话 {sid} · 消息 {origin['id']}", origin["content"])
+    return not store.db.execute(
+        "SELECT 1 FROM excluded WHERE digest=?", (key,)
+    ).fetchone()

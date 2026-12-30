@@ -137,7 +137,8 @@ async def check(root, out):
             await p.click('#close')
             await p.click('nav .sessionItem button')
             await p.wait_for_selector('#log .assistant')
-            await p.click('#chatLook')
+            await p.click('.avatarMenu summary')
+            await p.click('#dress')
             await p.fill('#chat textarea', '演示对话标题')
             assert not await p.input_value('#lookText')
             await p.click('#chatLook')
@@ -155,7 +156,7 @@ async def check(root, out):
                 await p.set_viewport_size({'width':width, 'height': 844 if width==390 else 680})
                 await p.click('#menu')
                 await shot(f'06-menu-{width}')
-                coords = await p.locator('.destinations button').evaluate_all('''els=>els.map(el=>{
+                coords = await p.locator('.destinations button:visible').evaluate_all('''els=>els.map(el=>{
                   const icon=el.querySelector('svg').getBoundingClientRect();
                   const range=document.createRange(); range.selectNodeContents(Array.from(el.childNodes).find(n=>n.nodeType===3 && n.textContent.trim()));
                   const text=range.getBoundingClientRect();return [icon.x,text.x,Math.abs(text.y+text.height/2-icon.y-icon.height/2)]})''')
@@ -164,7 +165,8 @@ async def check(root, out):
                 stats[f'nav-{width}'] = coords
                 await p.click('#hide')
                 await shot(f'07-chat-{width}')
-                await p.click('#chatLook')
+                await p.click('.chatTitle')
+                await p.locator('article').get_by_text('定制形象', exact=True).click()
                 await button('上传素材包').click()
                 await shot(f'08-upload-{width}')
                 for page, selector in [('settings/images','[name=cfModel]'),('library','.studioBody form'),('activity/watch','[name=source]'),('ideas','.allIdeas')]:

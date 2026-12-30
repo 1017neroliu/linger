@@ -5,8 +5,6 @@ import hashlib
 import json
 import os
 import re
-import secrets
-import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -16,57 +14,8 @@ import budget
 from identity import persona, read_profile
 from memory import index
 from . import workspace, improvement, history
-from core import experience, continuity as progress, session_root
-
-
-def executable():
-    path = (
-        os.getenv("LINGER_PI_BIN")
-        or shutil.which("pi")
-        or str(Path.home() / ".local/share/pi-node/current/bin/pi")
-    )
-    if (
-        not os.path.isabs(path)
-        or not os.path.isfile(path)
-        or not os.access(path, os.X_OK)
-    ):
-        raise ValueError("找不到 Pi，请安装 Pi 或配置 LINGER_PI_BIN")
-    return path
-
-
-async def command(proc, **message):
-    proc.stdin.write((json.dumps(message) + "\n").encode())
-    await proc.stdin.drain()
-
-
-async def events(proc):
-    while raw := await proc.stdout.readline():
-        event = json.loads(raw)
-        kind = event["type"]
-        if kind == "response" and not event["success"]:
-            raise ValueError("Pi 请求失败，请检查 Pi 默认模型和登录状态")
-        if kind in ("extension_error", "extension_ui_request"):
-            raise ValueError("Pi 扩展异常或请求了不支持的交互，任务已停止")
-        yield event
-        if kind == "agent_settled":
-            return
-    raise ValueError("Pi 意外退出，请检查 Pi 版本、Node 和模型配置")
-
-
-async def stop(proc):
-    if proc.returncode is not None:
-        return
-    try:
-        await asyncio.wait_for(command(proc, type="abort"), 1)
-        proc.stdin.close()
-        await asyncio.wait_for(proc.communicate(), 2)
-    except (OSError, asyncio.TimeoutError, RuntimeError):
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-        await proc.communicate()
+from core import decision_events, experience, continuity as progress, session_root
+from .rpc import Meter, command, events, executable, session
 
 
 class PiRun(agent.Run):
@@ -88,10 +37,11 @@ class PiRun(agent.Run):
         self.turn = None
         self.seen_calls = set()
         self.commands = {}
+        self.command_events = {}
         self.failed_calls = set()
         self.last_call = ""
         self.label = "Pi Agent"
-        self.pending_usage = None
+        self.meter = Meter(self)
 
     def checkpoint(self, **kwargs):
         super().checkpoint(**kwargs)
@@ -102,26 +52,24 @@ class PiRun(agent.Run):
             )
 
     async def approve(self, tool, *, call_id=None, **args):
-        token = secrets.token_urlsafe()
-        decision = asyncio.get_running_loop().create_future()
-        self.pending[token] = decision
         self.send("state", "等待确认")
-        self.send("approval", dict(token=token, tool=tool, args=args))
         action = f'Pi {tool} · {args.get("文件", self.root)}'
         timed_out = False
         try:
-            accepted = await asyncio.wait_for(decision, agent.APPROVAL_TIMEOUT)
+            accepted = await decision_events.ask(
+                self, dict(tool=tool, args=args), agent.APPROVAL_TIMEOUT,
+                sources=self.evidence if tool == "pi_start" else (),
+            )
         except asyncio.TimeoutError:
             timed_out = True
             accepted = False
-        finally:
-            self.pending.pop(token, None)
-            self.send("close", None)
         self.store.audit(self.sid, action, "已批准" if accepted else "已拒绝或超时")
         if tool == "pi_command":
             command = str(args.get("命令", ""))
             key = hashlib.sha256((call_id + "\0" + command).encode()).hexdigest()[:32]
             self.approval_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if accepted:
+                self.command_events[call_id] = decision_events.start("pi_command")
             (self.approval_dir / f"{key}.decision").write_text(
                 "allow" if accepted else "deny", encoding="utf-8"
             )
@@ -135,6 +83,7 @@ class PiRun(agent.Run):
             self.store, self.project_key, self.receipts
         )
 
+    @decision_events.tracked
     async def rpc(self, proc, text, temp):
         originals = None
         await command(proc, type="get_state")
@@ -258,26 +207,14 @@ class PiRun(agent.Run):
                 budget.pi_guard(self.store)
                 self.model_requested = True
                 self.effects.append("已申请 Pi 模型调用，可能计费")
-                self.pending_usage = budget.pi_record(
-                    self.store,
-                    self.sid,
-                    self.label,
-                    self.trace_id,
-                    reason="已提交，尚未收到 Pi 结束事件或任务中断",
-                )
+                self.meter.reserve("已提交，尚未收到 Pi 结束事件或任务中断")
+                decision_events.start("pi_start")
                 await command(proc, type="prompt", message=prompt)
             elif kind == "turn_start":
                 turns += 1
                 if turns > 32:
                     raise ValueError("达到 Pi 单次任务 32 轮上限")
-                if self.pending_usage is None:
-                    self.pending_usage = budget.pi_record(
-                        self.store,
-                        self.sid,
-                        self.label,
-                        self.trace_id,
-                        reason="Pi 后续轮次未返回用量或已中断",
-                    )
+                self.meter.reserve("Pi 后续轮次未返回用量或已中断")
                 self.send("state", "思考中")
             elif kind == "message_update":
                 delta = event.get("assistantMessageEvent", {})
@@ -289,15 +226,7 @@ class PiRun(agent.Run):
                     self.send("text", chunk)
                     self.checkpoint()
             elif kind == "message_end" and event["message"]["role"] == "assistant":
-                budget.pi_record(
-                    self.store,
-                    self.sid,
-                    self.label,
-                    self.trace_id,
-                    event["message"].get("usage"),
-                    pending=self.pending_usage,
-                )
-                self.pending_usage = None
+                self.meter.settle(event["message"])
                 failure = event["message"].get("stopReason") in (
                     "error",
                     "aborted",
@@ -348,6 +277,9 @@ class PiRun(agent.Run):
             elif kind == "tool_execution_end":
                 self.tool_name = event["toolName"]
                 if self.tool_name == "project_bash":
+                    approval = self.command_events.pop(event.get("toolCallId"), None)
+                    if approval:
+                        approval.move("failed" if event.get("isError") else "completed")
                     progress.record_check(
                         self,
                         bool(event.get("isError")),
@@ -457,6 +389,7 @@ class PiRun(agent.Run):
         for edit in edits:
             await self.write_group([edit])
 
+    @decision_events.tracked
     async def write_group(self, changes):
         def validate():
             self.check_root()
@@ -478,6 +411,7 @@ class PiRun(agent.Run):
                 **{f"新建 {rel}": patch for rel, _, _, patch in changes},
             )
         validate()
+        decision_events.start()
         for written, (rel, old, new, _) in enumerate(changes):
             self.inflight = f"项目写回 {rel}"
             try:
@@ -498,6 +432,7 @@ class PiRun(agent.Run):
             self.store.audit(self.sid, f"Pi 写入 {rel}", "完成")
             self.record("tool", f"Pi · 已写入 {rel}")
 
+    @decision_events.tracked
     async def loop(self, provider, text):
         if experience.rest(self.store, self.sid, text):
             self.answer = "已保留项目对话，今天暂停本会话的主动建议。"
@@ -543,6 +478,7 @@ class PiRun(agent.Run):
                 (checked.single, self.sid, str(checked.path)),
             )
         self.root_identity = self.root.stat()
+        decision_events.finish("path_check")
         self.send("state", "正在连接 Pi")
         # Pi 恢复会话会校验旧 cwd。固定空目录，源码副本每次重新创建。
         cwd = self.session.with_suffix(".cwd")
@@ -563,20 +499,8 @@ class PiRun(agent.Run):
                 LINGER_PI_APPROVAL_DIR=str(self.approval_dir),
                 PATH=str(Path(binary).parent) + os.pathsep + os.environ.get("PATH", ""),
             )
-            proc = await asyncio.create_subprocess_exec(
-                binary,
-                "--offline",
-                "--mode",
-                "rpc",
-                "--no-approve",
-                "--no-context-files",
-                "--no-extensions",
-                "--no-skills",
-                "--no-prompt-templates",
-                "--no-themes",
-                "--no-builtin-tools",
-                "-e",
-                str(Path(__file__).with_name("project.ts").resolve()),
+            async with session(
+                binary, "project.ts", cwd, env,
                 *(
                     ["--no-session"]
                     if self.evidence or self.receipts or self.rules or self.improve
@@ -591,18 +515,8 @@ class PiRun(agent.Run):
                     else "project_bash 支持只读 ls、find、grep、pwd 和 date，其他检查仅预配置项目可申请。"
                 )
                 + persona(self.store),
-                cwd=cwd,
-                env=env,
-                umask=0o077,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-                limit=16 * 1024**2,
-            )
-            try:
+            ) as proc:
                 originals = await self.rpc(proc, text, temp)
-            finally:
-                await stop(proc)
             self.checkpoint(final=True, force=True)
             try:
                 if self.improve:

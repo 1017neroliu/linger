@@ -33,6 +33,7 @@ def atomic(path, text):
 class Store:
     def __init__(self, root):
         self.session_roots = {}
+        self.pending_decisions = set()  # 仅供诊断核对，不能用于批准操作
         self.file_context = {}
         self.root = Path(root).absolute()
         self.workspace = self.root / "workspace"
@@ -46,6 +47,8 @@ class Store:
             raise ValueError("数据文件不能是软链接")
         self.db = sqlite3.connect(self.root / "linger.sqlite", isolation_level=None)
         self.db.row_factory = sqlite3.Row
+        from core.migrations import upgrade
+        upgrade(self.db)
         budget.init(self.db)
         self.db.executescript(skills.SCHEMA)
         self.db.executescript(
@@ -162,11 +165,15 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
             raise ValueError("未知生图服务")
         self.notes()
         index.init(self.db)
+        from core import decision_events
+        self.db.executescript(decision_events.TRIGGERS)
         self.db.executescript(context.SCHEMA + semantic.SCHEMA + facts.SCHEMA + forget.SCHEMA)
         self.db.executescript(experience.SCHEMA + execution.SCHEMA + progress.SCHEMA + graph.SCHEMA + conversation.SCHEMA)
         from memory import summaries
         self.db.executescript(summaries.SCHEMA)
         self.db.executescript(candidates.SCHEMA + model_roles.SCHEMA + embeddings.SCHEMA + capabilities.SCHEMA)
+        from core import self_help
+        self.db.executescript(self_help.SCHEMA)
         self.embedding_error = ""
         self.embedding_block = ""
         self.vector_generation = 0
@@ -493,6 +500,7 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
         return ident.lastrowid
 
     def exclude_replaced(self, before, after):
+        from memory.forget import exclude_source
         from recall import signature
 
         for line in set(before.splitlines()) - set(after.splitlines()):
@@ -505,7 +513,7 @@ INSERT OR IGNORE INTO rhythm VALUES(1,22,7,3,'',0,0);
                 digest = signature(
                     f"会话 {row['sid']} · 消息 {row['id']}", row["content"]
                 )
-                self.db.execute("INSERT OR IGNORE INTO excluded VALUES(?)", (digest,))
+                exclude_source(self, digest, sid=row["sid"], mid=row["id"])
 
     def attachments_for(self, mid):
         return self.rows(

@@ -80,6 +80,101 @@ const discovery = (() => {
           minute: "2-digit",
         });
   };
+  // 只读本机新闻监测缓存，绝不从推荐页触发抓取或开启监测。
+  const channels = [
+    { name: "热点", minutes: 15, hours: 6 },
+    { name: "要闻", minutes: 60, hours: 24 },
+    { name: "科技", minutes: 120, hours: 48 },
+  ];
+  let stream = [], nextCheck = 0, streamVersion = 0, streamError = false;
+  const publicMode = () => state?.enabled && state.configured && state.content_mode !== "personal";
+  function updateStream(data) {
+    streamVersion++;
+    const now = Date.now();
+    nextCheck = now + (data ? 15 : 1) * 60000;
+    streamError = !data;
+    if (!data?.running || !publicMode()) {
+      stream = [];
+    } else {
+      const events = data.events.filter(e => e.mode !== "mute" && e.url.startsWith("https://"));
+      const available = new Set(events.map(e => e.url));
+      stream = channels.map(({ name, minutes, hours }, index) => {
+        const old = stream[index];
+        if (old && now < old.next) return { ...old, rows: old.rows.filter(e => available.has(e.url)) };
+        const rows = events.filter(e => {
+          const category = e.hot || e.eligible ? "热点" : e.category === "科技" ? "科技" : "要闻";
+          return category === name && e.stamp * 1000 <= now && now - e.stamp * 1000 < hours * 3600000;
+        }).sort((a, b) => b.stamp - a.stamp).slice(0, 6).map(e => {
+          const source = e.reports.find(r => r.url === e.url);
+          return { title: e.title, url: e.url, source: source?.source, timed: source?.timed, stamp: e.stamp };
+        });
+        return { rows, next: now + minutes * 60000 };
+      });
+    }
+    redraw();
+  }
+  async function checkStream() {
+    if (!publicMode() || document.hidden || Date.now() < nextCheck) return;
+    const id = ++streamVersion;
+    nextCheck = Date.now() + 60000;
+    const data = await api("news").catch(() => null);
+    if (id === streamVersion && publicMode()) updateStream(data);
+  }
+  function headlines(cards) {
+    const now = Date.now();
+    const seen = new Set(cards.map(c => c.url));
+    return stream.flatMap(({ rows }, i) => {
+      const { name, hours } = channels[i];
+      const item = rows.find(e => !seen.has(e.url) && now - e.stamp * 1000 < hours * 3600000);
+      if (!item) return [];
+      seen.add(item.url);
+      return [{ ...item, name }];
+    }).sort((a,b) => b.stamp - a.stamp);
+  }
+  function renderNews(host, rows) {
+    const section = add(host, "section", "", "discoveryNews");
+    const head = add(section, "div", "", "recommendationToolbar");
+    add(head, "strong", "滚动新闻");
+    action(head, "全部新闻", () => newsDesk.open("最新"));
+    if (!rows.length) add(section, "small", streamError ? "暂时无法读取新闻" : "暂无其他近期报道");
+    for (const row of rows) {
+      const a = add(section, "a", "");
+      a.href = row.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      add(a, "span", row.title);
+      const when = new Date(row.stamp * 1000);
+      const time = row.timed ? stamp(when) : when.toLocaleDateString("zh-CN", {month:"short",day:"numeric"});
+      add(a, "small", [row.name, row.source, time].filter(Boolean).join("　"));
+    }
+  }
+  function refreshVisible() {
+    if (document.hidden || !state?.enabled) return;
+    void checkStream();
+    redraw();
+  }
+  document.addEventListener("visibilitychange", refreshVisible);
+  setInterval(refreshVisible, 60000);
+
+  const isReport = c => c.kind === "dynamic" && !c.ticket_date && !c.starts_at && !c.ends_at;
+  function recentCards(cards) {
+    const now = Date.now();
+    const current = cards.filter(c => {
+      if (c.expires_at != null) return now < c.expires_at * 1000;
+      // 兼容升级前的本机服务。旧热榜只有日期，优先取依据里的快照时间。
+      if (!isReport(c)) return true;
+      const hot = c.topic === "实时热搜";
+      const clock = hot && c.reason?.match(/\d{2}:\d{2}/)?.[0];
+      const start = Date.parse(`${c.published || c.day}T${clock || "00:00"}`);
+      const tech = /IT之家|Hacker News|36氪/.test(c.provider) || /科技|芯片|人工智能|大模型|机器人|半导体|\bAI\b/i.test(c.title);
+      const hours = hot ? 6 : tech ? 48 : c.public_news ? 24 : 72;
+      return !Number.isFinite(start) || (now >= start && now - start < hours * 3600000);
+    });
+    const date = c => c.topic === "实时热搜" ? c.day : c.published;
+    const reports = current.filter(isReport).sort((a, b) => (date(b) || "").localeCompare(date(a) || ""));
+    let i = 0;
+    return current.map(c => isReport(c) ? reports[i++] : c);
+  }
   async function load() {
     const id = ++version;
     let value,
@@ -96,6 +191,12 @@ const discovery = (() => {
     if (id === version) {
       state = value;
       loadError = error;
+      if (!publicMode()) {
+        streamVersion++;
+        stream = [];
+        streamError = false;
+        nextCheck = 0;
+      } else void checkStream();
       redraw();
       watchProgress();
     }
@@ -126,7 +227,7 @@ const discovery = (() => {
     add(
       host,
       "small",
-      `今日检索 ${state.usage.searches}/${state.daily_searches} 次 · ${state.usage.cost == null ? "费用以服务商账单为准" : `预估搜索费 ${state.usage.cost} 元`} · 每日上限 ${state.daily_cards} 张卡片`,
+      `今日检索请求 ${state.usage.searches}/${state.daily_searches} 次（含订阅源） · ${state.usage.cost == null ? "费用以服务商账单为准" : `预估搜索费 ${state.usage.cost} 元`} · 每日上限 ${state.daily_cards} 张卡片`,
       "discoveryHint",
     );
     if (runError) add(host, "p", runError, "discoveryHint");
@@ -204,7 +305,9 @@ const discovery = (() => {
     const site = new URL(c.url).hostname.replace(/^www\./, "");
     add(head, "span", c.public_news ? c.provider : site);
     if (c.official) add(head, "span", "官方");
-    if (c.published) add(head, "time", c.published).dateTime = c.published;
+    if (c.topic === "实时热搜" && c.day)
+      add(head, "time", `${c.day} 快照`).dateTime = c.day;
+    else if (c.published) add(head, "time", `${c.published} 发布`).dateTime = c.published;
     const story = add(box, "div", "", "storyBody");
     const copy = add(story, "div", "", "storyCopy");
     const link = add(copy, "a", c.title, "storyTitle");
@@ -338,7 +441,13 @@ const discovery = (() => {
     }
     if (!state) return;
     const kind = host.dataset.discovery;
+    if (dailyLayout && kind === "home") host.hidden = !state.configured || !state.enabled;
+    const current = recentCards(state.cards);
+    const live = kind !== "idea" && publicMode() ? headlines(current) : [];
+    const local = new Date();
+    const today = new Date(local.getTime() - local.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     const signature = JSON.stringify([
+      today, live, stream.length, streamError,
       running,
       runError,
       state.progress,
@@ -346,7 +455,7 @@ const discovery = (() => {
       state.interests.map((i) => [i.topic, i.status, i.manual]),
       state.provider,
       running || state.progress?.running ? Math.floor(Date.now() / 1000) : 0,
-      state.cards,
+      current,
       state.usage,
       state.last_status,
       state.last_run_at,
@@ -359,20 +468,20 @@ const discovery = (() => {
     if (host._signature === signature) return;
     const oldList = host.querySelector(".recommendationList");
     const expanded = oldList?.classList.contains("expanded");
-    const scrollTop = oldList?.scrollTop || 0;
+    const firstId = current.find(c => kind === "home" || c.kind === kind)?.id;
+    const scrollTop = host._firstId === firstId ? oldList?.scrollTop || 0 : 0;
+    host._firstId = firstId;
     host._signature = signature;
     host.replaceChildren();
     const home = kind === "home";
     const block = home ? host : add(host, "div", "", "discoveryBlock");
-    add(
-      block,
-      "strong",
-      home
-        ? "联网推荐"
-        : kind === "idea"
-          ? "联网推荐 · 点子"
-          : "联网推荐 · 动态",
-    );
+    if (!home && !state.configured) {
+      add(block, "span", "联网推荐未开启", "discoveryOff");
+      action(block, "去设置", () => settings()).ariaLabel = "去设置联网推荐";
+      return;
+    }
+    if (kind !== "idea" && publicMode() && (stream.length || streamError)) renderNews(block, live);
+    add(block, "strong", "每日精选");
     statusLine(block, !home);
     if (
       !state.configured ||
@@ -404,9 +513,10 @@ const discovery = (() => {
           ? `手动补充至 ${it.manual_until}`
           : "从日常对话或记忆提取";
     }
-    const cards = home
-      ? state.cards
-      : state.cards.filter((c) => c.kind === kind);
+    const cards = home ? current : current.filter(c => c.kind === kind);
+    const noNews = kind !== "idea" && !cards.some(c =>
+      isReport(c) && c.topic !== "实时热搜" && c.published === today);
+    if (noNews && (publicMode() || cards.length)) add(block, "p", "今日精选暂无符合条件的新报道。", "discoveryHint");
     if (!cards.length) {
       if (state.content_mode === "personal" && !state.interests.length) {
         add(
@@ -416,8 +526,8 @@ const discovery = (() => {
           "emptyState",
         );
         action(block, "关注主题", followTopic);
-      } else if (!state.cards.length) {
-        add(block, "p", "暂无符合条件的联网推荐。", "emptyState");
+      } else if (!current.length) {
+        if (!noNews) add(block, "p", "暂无符合条件的联网推荐。", "emptyState");
       } else {
         action(
           block,
@@ -639,9 +749,13 @@ const discovery = (() => {
       false,
     );
     base.placeholder = "https://你的实例.example";
+    const runs = state.schedule.daily_runs == null ? null : field(
+      f, "每日精选次数", "daily_runs", String(state.schedule.daily_runs),
+      [["1", "每天一次"], ["2", "每天两次，间隔 8 小时"], ["3", "每天三次，间隔 6 小时"]],
+    );
     const hour = field(
       f,
-      "每日定时 · 小时",
+      "精选开始时间（小时）",
       "schedule_hour",
       state.schedule.hour,
       "number",
@@ -713,9 +827,11 @@ const discovery = (() => {
       base.disabled = !selected?.needs_base;
       base.closest("label").hidden = news || base.disabled;
       const summary = [];
+      if (Number(runs?.value) > 1)
+        summary.push("各轮共享每日上限，增加轮次可能增加模型费用。跨午夜按新一天计算。");
       if (mode.value !== "personal")
         summary.push(
-          "按关注标签、近期热度、时效与确认城市筛选公开资讯。文章配图会从原文或其图片站点读取并缓存到本机。",
+          "滚动新闻复用已开启的新闻监测，独立于精选额度。精选配图从原文或图片站点读取并缓存到本机。",
         );
       if (news)
         summary.push(
@@ -736,6 +852,7 @@ const discovery = (() => {
       );
       scope.textContent = summary.join("");
     }
+    if (runs) runs.onchange = explain;
     provider.onchange = () => {
       key.value = "";
       explain();
@@ -756,6 +873,7 @@ const discovery = (() => {
         content_mode: v.content_mode,
         key: v.key || "",
         searxng_url: v.searxng_url || "",
+        ...(runs ? {daily_runs: Number(v.daily_runs)} : {}),
         schedule_hour: Number(v.schedule_hour),
         schedule_minute: Number(v.schedule_minute),
         daily_cards: Number(v.daily_cards),
@@ -794,7 +912,7 @@ const discovery = (() => {
     add(
       panel,
       "p",
-      `今日检索 ${state.usage.searches}/${state.daily_searches} 次 · 今日卡片上限 ${state.daily_cards}`,
+      `今日检索请求 ${state.usage.searches}/${state.daily_searches} 次（含订阅源） · 今日卡片上限 ${state.daily_cards}`,
       "discoveryHint",
     );
     if (state.queries.length)
@@ -872,5 +990,5 @@ const discovery = (() => {
       if (f.isConnected) await settings();
     });
   }
-  return { load, render, settings };
+  return { load, render, settings, updateStream };
 })();

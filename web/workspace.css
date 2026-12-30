@@ -18,7 +18,6 @@
 :root[data-theme] .destinations [aria-current="true"] {
   color: var(--accent);
   background: var(--hover);
-  font-weight: 600;
 }
 :root[data-theme] aside button:before {
   display: none;
@@ -266,7 +265,7 @@ dialog.page .draftBar {
 :root[data-theme] #dresser:not(.chat-fitting) .lookHeading {
   justify-content: flex-start;
 }
-:root[data-theme] main:has(#dresser:not(.chat-fitting)) #hint {
+:root[data-theme] main:has(#dresser:not(.chat-fitting)) #hint:not(:empty) {
   display: block;
 }
 :root[data-theme] main:has(#dresser:not(.chat-fitting)) #intro h1 {
@@ -839,9 +838,21 @@ dialog.page .singleColumn {
   width: min(440px, 92vw);
   overflow-wrap: anywhere;
 }
-#dangerConfirm::backdrop {
-  background: #0009;
+/* 在同一个对话框中切换内容，取消不销毁原来的表单。 */
+:root[data-theme] dialog.subview:has(> [open]) {
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
+  max-width: 100vw;
+  max-height: 100dvh;
+  padding: 0;
+  border: 0;
+  border-radius: var(--round);
+  scrollbar-gutter: auto;
 }
+dialog.subview > :not([open]) { display: none !important; }
+dialog.subview::backdrop { background: #0009; }
 #dangerConfirm .confirmActions {
   display: flex;
   gap: 12px;
@@ -880,16 +891,6 @@ dialog.page .singleColumn {
   background: var(--wash);
   color: var(--accent);
   box-shadow: inset 3px 0 var(--accent);
-}
-:root[data-theme] .destinations :is(#library, #ideas, #inbox, #conversations, #news) {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  margin: 0;
-  gap: 12px;
-  padding: 10px 12px;
-  line-height: 20px;
-  font-size: 15px;
 }
 :root[data-theme] .destinations button::before {
   display: none !important;
@@ -1060,10 +1061,14 @@ dialog.page .singleColumn {
 :is(#menu,#hide) .lineIcon { margin: auto; }
 :root[data-theme] :is(.brand strong, .chatTitle, .title h2, strong) { font-weight: var(--strong); }
 :root[data-theme] .brand strong { transform: none; }
-:root[data-theme] .brand img { width: 32px; height: 32px; filter: none; }
+.brand .brandMark {
+  flex: 0 0 32px;
+  height: 32px;
+  background: var(--brand-mark, url("/bloom.svg")) center / contain no-repeat;
+}
 :root[data-theme] aside { gap: 0; }
 :root[data-theme] .destinations { margin-bottom: var(--s5); }
-:root[data-theme] .destinations button[aria-current="true"] { box-shadow: none; font-weight: var(--strong); }
+:root[data-theme] .destinations button[aria-current="true"] { box-shadow: none; }
 :root[data-theme] .sessionTools { gap: var(--s1); margin: var(--s4) 0 var(--s2); }
 :root[data-theme] .sessionTools input { width: 0; padding: var(--s2); }
 :root[data-theme] :is(#archives,#cleanTests) { font-size: var(--label); padding: var(--s2); }
@@ -1197,6 +1202,19 @@ dialog.page .singleColumn {
 :root[data-theme] .emptyState { padding: var(--s6) var(--s2); text-align: center; }
 .emptyState .lineIcon { display: block; margin: 0 auto var(--s3); }
 
+/* 产物整行进入预览，保留独立的编辑和导出按钮。 */
+:root[data-theme] dialog .results .draftRow {
+  cursor: pointer;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--edge);
+  margin: 0;
+  padding: var(--s4) var(--s2);
+  background: transparent;
+}
+:root[data-theme] dialog .draftRow > strong { color: var(--accent); text-decoration: underline; text-underline-offset: var(--s1); }
+:root[data-theme] dialog .results .draftRow:is(:hover, :focus-within) { background: var(--wash); }
+
 /* 保留原生控件的键盘行为和系统选项面板。 */
 :root[data-theme] :is(input,textarea)::placeholder { color: var(--muted); opacity: 1; }
 :root[data-theme] :is(input:not([type=checkbox],[type=radio]),select,summary) { min-height: var(--hit); }
@@ -1214,6 +1232,16 @@ dialog.page .singleColumn {
   text-overflow: ellipsis;
   font-size: var(--label);
   font-weight: var(--medium);
+}
+:root[data-theme] :is(select, select option) { font-family: inherit; }
+:root[data-theme] dialog .studio .chooseFile { display: block; margin: var(--s1) 0 var(--s3); }
+:root[data-theme] dialog .studioBody { padding-top: var(--s3); }
+:root[data-theme] dialog .studioBody .controls > form:first-child { margin-top: 0; }
+:root[data-theme] dialog :is(.studio, #schedule) label > :is(select, textarea, input:not([type=checkbox],[type=radio])) {
+  font-size: 14px;
+  font-weight: var(--regular);
+  margin-block: var(--s1) var(--s3);
+  border-radius: var(--round);
 }
 :root[data-theme] select option { background: var(--panel); color: var(--ink); }
 :root[data-theme] header select#provider { flex: 0 1 auto; width: auto; max-width: 48%; border-radius: var(--pill); }
@@ -1343,7 +1371,7 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 
   flex-direction: column;
   gap: var(--s1);
   margin: 0;
-  padding: var(--s4) var(--s2) var(--s4) 56px;
+  padding: var(--s4) 0;
   border: 0;
   border-bottom: 1px solid var(--edge);
   border-radius: 0;
@@ -1352,22 +1380,6 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 
 }
 :root[data-theme] #inboxView .allIdeas .idea:last-of-type {
   border-bottom: 0;
-}
-:root[data-theme] #inboxView .allIdeas .idea > .ideaGlyph {
-  position: absolute;
-  top: var(--s4);
-  left: var(--s2);
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--round);
-  background: var(--wash);
-  color: var(--accent);
-}
-:root[data-theme] #inboxView .allIdeas .idea > .ideaGlyph .lineIcon {
-  width: var(--icon-lg);
-  height: var(--icon-lg);
 }
 :root[data-theme] #inboxView .allIdeas .idea > small:first-child {
   display: block;
@@ -1419,7 +1431,7 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 
   display: flex;
   flex-wrap: wrap;
   gap: var(--s1);
-  margin: var(--s2) 0 0 -6px;
+  margin: var(--s2) 0 0;
 }
 :root[data-theme] #inboxView .allIdeas .ideaActions button {
   min-width: var(--hit);
@@ -1445,17 +1457,6 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 
   color: var(--on-primary, #102029);
 }
 @media (max-width: 760px) {
-  :root[data-theme] #inboxView .allIdeas .idea {
-    padding: var(--s4) var(--s1) var(--s4) 52px;
-  }
-  :root[data-theme] #inboxView .allIdeas .idea > .ideaGlyph {
-    left: 0;
-    width: 38px;
-    height: 38px;
-  }
-  :root[data-theme] #inboxView .allIdeas .ideaActions {
-    margin-left: -4px;
-  }
   :root[data-theme] #inboxView .allIdeas .ideaActions button {
     padding-inline: var(--s2);
   }
@@ -1852,15 +1853,155 @@ main:has(#approval:not([hidden])) #latestMessage { display: none; }
 .newsDesk { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .newsDesk summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .newsDesk .profileForm { margin-top: 12px; }
-.newsDesk .profileForm .roleConsent { display:flex; flex-direction:row; align-items:center; color:var(--ink); }
+/* 新闻开关独立于表单文本框的最小高度，整行均可操作。 */
+:root[data-theme] #inboxView .newsSwitches {
+  & label {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    padding-block: var(--s2);
+    gap: var(--s4);
+    color: var(--ink);
+    font-size: var(--body);
+    line-height: 1.5;
+  }
+  & label + label { border-top: 1px solid var(--edge); }
+  & small { display: block; margin-top: var(--s1); }
+  & input[role="switch"] {
+    flex: none;
+    width: 40px;
+    height: 24px;
+    min-height: 0;
+    margin: 0;
+    padding: 3px;
+    border: 0;
+    border-radius: var(--pill);
+    background: var(--outline);
+    color: var(--panel);
+    place-content: center start;
+  }
+  & input:checked { background: var(--accent); color: var(--on-primary); }
+  & input::after {
+    content: "";
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 50%;
+    background: currentColor;
+    transform: none;
+  }
+  & input:checked::after { transform: translateX(16px); }
+  & input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  @media (forced-colors: active) {
+    & input[role="switch"] { forced-color-adjust: none; background: ButtonText; color: ButtonFace; }
+    & input:checked { background: Highlight; color: HighlightText; }
+    & input:focus-visible { outline-color: Highlight; }
+  }
+}
 .newsDesk small, .newsRow details p { color:var(--muted); font-size:13px; }
 .newsTabs, .newsRow .ideaActions { display:flex; flex-wrap:wrap; gap:4px; }
 :root[data-theme] .newsDesk button { font-size:13px; padding:6px 10px; }
-.newsTabs button[aria-pressed=true] { color:var(--accent); background:var(--wash); }
-.newsRow { display:grid; gap:8px; border-top:1px solid var(--edge); padding-block:16px; }
-.newsRow a { display:block; color:var(--ink); text-decoration:none; }
+:root[data-theme] :is(#inboxView .newsTabs, #inboxView .inboxFilters, dialog .studio .switches) button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--wash);
+  border-color: currentColor;
+  text-decoration: underline;
+  text-underline-offset: var(--s1);
+}
+.newsRow { display:grid; gap:var(--s2); border-top:1px solid var(--edge); padding-block:var(--s4); }
+.newsRow:has(> a) { cursor: pointer; }
+.newsRow :is(details,.ideaActions) { cursor: auto; }
+.newsRow a { display:block; color:var(--ink); text-underline-offset:var(--s1); }
 .newsRow a:hover { text-decoration:underline; color:var(--accent); }
 .newsRow > a { font-size:17px; font-weight:600; line-height:1.6; }
 .newsRow details a { padding-block:6px; font-size:14px; }
 #newsToast { position:fixed; top:74px; right:16px; width:min(400px,calc(100vw - 32px)); z-index:88; text-align:left; padding:16px; background:var(--panel); color:var(--ink); box-shadow:var(--elevation); border:1px solid var(--accent); }
 #news.newsAlert::after { content:""; background:var(--accent); border-radius:50%; width:8px; height:8px; margin-left:auto; }
+
+/* 主导航与次级入口共用行高、图标和焦点样式。 */
+:root[data-theme] .destinations {
+  max-height: 42dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:root[data-theme] aside .destinations :is(#moreDestinations, #news, #ideas, #library, #inbox, #conversations) {
+  width: 100%;
+  min-height: var(--hit);
+  padding: var(--s2) var(--s3);
+  gap: var(--s3);
+  margin: 0;
+  font-size: var(--body);
+  line-height: 20px;
+  border-radius: var(--s3);
+}
+#moreDestinations .lineIcon:last-child {
+  margin-left: auto;
+  width: var(--icon-sm);
+}
+#moreDestinations[aria-expanded="true"] .lineIcon:last-child { transform: rotate(90deg); }
+#occasional { display: grid; gap: inherit; }
+:root[data-theme] .destinations:has(#occasional [aria-current="true"]) #moreDestinations[aria-expanded="false"] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.destinations:has(#occasional .newsAlert) #moreDestinations[aria-expanded="false"]::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+:root[data-theme] :is(#inboxView, dialog.page) {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+:root[data-theme] :is(#inboxView .feedHead, dialog.page .title) {
+  min-height: 64px;
+  padding-block: var(--s3);
+  gap: var(--s2);
+  align-items: center;
+}
+:root[data-theme] :is(#inboxView .drawerClose, dialog.page #close, dialog.page #up) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--hit);
+  min-height: var(--hit);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--s2);
+}
+:root[data-theme] #inboxView .drawerClose { font-size: 0; gap: 0; }
+:root[data-theme] :is(#inboxView .drawerClose, dialog.page #close, dialog.page #up):hover {
+  background: var(--wash);
+  color: var(--accent);
+}
+:root[data-theme] :is(.destinations, #inboxView .feedHead, dialog.page .title) button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #moreDestinations .lineIcon:last-child { transition: transform var(--speed) ease-out; }
+}
+
+#helpSearch { width: 100%; }
+#settingsIndex[data-group] #helpFinder { display: none; }
+#helpResults, .helpCard { display: grid; gap: var(--s2); }
+#helpResults:not(:empty) { margin-top: var(--s2); }
+#helpResults button, .helpCard button { white-space: normal; text-align: left; }
+.helpCard {
+  margin-block: var(--s2);
+  padding: var(--s3);
+  background: var(--subtle);
+  border: 1px solid var(--edge);
+  border-radius: var(--round);
+  overflow-wrap: anywhere;
+}
+.helpCard details button { margin: var(--s1); }
+.helpCard summary, #eventSettings summary, #approval summary { cursor: pointer; }
+.helpCard small, #eventSettings small { display: block; }
+#settingsIndex :focus, [data-job]:focus, [data-goal]:focus { outline: 2px solid var(--accent); outline-offset: 2px; }

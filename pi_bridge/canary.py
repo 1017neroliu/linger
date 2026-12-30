@@ -46,6 +46,8 @@ def eligible(store, entry):
         os.getenv("LINGER_MANAGED") == "1"
         and workspace.BASE in workspace.projects(store.root).values()
         and "运行态" in entry["candidate"]
+        and entry.get("before")
+        and entry.get("report", {}).get("可试用") is True
         and original_matches(store, entry)
     )
 
@@ -139,6 +141,8 @@ class Supervisor:
             else original_matches(self.store, entry)
         ):
             raise ValueError("发布范围发生变化")
+        if not entry.get("report", {}).get("可试用"):
+            raise ValueError("缺少独立试用验收")
         if (
             quality_gate.assess(workspace.BASE, entry["before"], entry["version"])
             != entry["report"]

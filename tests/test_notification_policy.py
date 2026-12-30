@@ -226,3 +226,32 @@ def test_bounded_inference():
     ]:
         with pytest.raises(ValueError):
             policy.inferred_change(text, params)
+
+
+def test_reminder_separate_budget_and_silence(tmp_path, monkeypatch):
+    async def check(c, get, post, wait):
+        s = Store(tmp_path)
+        stamp = datetime(2026, 12, 21, 12).timestamp()
+        monkeypatch.setattr(assistant_feed, "time", SimpleNamespace(time=lambda: stamp))
+        await post("rhythm", start=0, end=0, cap=1)
+        s.notify(1, "提醒", "喝水", "内容")
+        assert "提醒" in (await post("digest"))["content"]
+        assert policy.state(s.db)["count"] == 0
+        s.notify(1, "推荐", "文章", "内容")
+        assert "推荐" in (await post("digest"))["content"]
+        s.notify(1, "推荐", "文章2", "内容")
+        s.notify(1, "提醒", "开会", "内容")
+        assert (await post("digest"))["content"] == "1 条新动态 · 提醒 1 条"
+        assert policy.state(s.db)["count"] == 1
+        assert s.rows("SELECT ordinary, reminders FROM notification_days") == [
+            dict(ordinary=1, reminders=2)
+        ]
+        s.notify(1, "提醒", "休息", "内容")
+        await post("rhythm", start=12, end=13, cap=1)
+        assert await post("digest") is None
+        await post("rhythm", start=0, end=0, cap=0)
+        assert await post("digest") is None
+        assert "仅本机收件箱" in (await get("today"))["rhythm"]["reminder_channel"]
+        s.db.close()
+
+    asyncio.run(scenario(tmp_path, check))

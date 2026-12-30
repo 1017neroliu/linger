@@ -204,7 +204,7 @@ const portrait = (() => {
       image.parentElement.hidden = mode.value !== "image";
     };
     mode.onchange();
-    action(root, "定制形象", () => show());
+    if (!dailyLayout) action(root, "定制形象", () => show());
     if (activeFrames || !info.profile.avatar) action(root, "预览姿态", preview);
     return async () => {
       let backdrop = mode.value === "color" ? color.value : "";
@@ -385,14 +385,16 @@ const portrait = (() => {
   const storage = "linger.rail.",
     spot = "linger.orb";
   let side = "right",
-    ratio = 0.64;
+    ratio = 0.64,
+    placed = false;
   function dock() {
     const top = $("header").getBoundingClientRect().bottom + 6,
       bottom = $(".bottom").getBoundingClientRect().top - 60;
     orb.style.left =
       side === "left" ? "16px" : Math.max(0, innerWidth - 68) + "px";
-    orb.style.top =
-      Math.max(2, Math.min(bottom, top + ratio * (bottom - top))) + "px";
+    // 默认停在标题旁，避免遮住手机首页的日程按钮。手动拖放后沿用用户位置。
+    const home = dailyLayout && !placed && !$("#intro").hidden;
+    orb.style.top = (home ? top : Math.max(2, Math.min(bottom, top + ratio * (bottom - top)))) + "px";
   }
   function expand(open, persist = true) {
     if (persist)
@@ -414,6 +416,15 @@ const portrait = (() => {
     expand(false);
     orb.focus({ preventScroll: true });
   };
+  $("#railStop").onclick = () => controller?.abort();
+  if (dailyLayout) {
+    $(".railTitle span").replaceWith($("#actorName"), $("#activity"));
+    const menu = add($(".railDetails"), "details", "", "avatarMenu");
+    add(menu, "summary", "头像与形象设置");
+    for (const id of ["dress", "motion", "previewPoses", "undoLook"]) menu.append(document.getElementById(id));
+    $("#activity").classList.add("stateLabel");
+    $("#today").classList.add("taskCard");
+  }
   $("#dress").onclick = () => show();
   $("#motion").onclick = () => personal();
   $("#undoLook").onclick = async () => {
@@ -495,7 +506,7 @@ const portrait = (() => {
     if (!drag || !e.isPrimary) return;
     if (!moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6)
       return;
-    moved = true;
+    moved = placed = true;
     orb.classList.add("drag");
     side = e.clientX < innerWidth / 2 ? "left" : "right";
     const top = $("header").getBoundingClientRect().bottom + 6,
@@ -524,15 +535,16 @@ const portrait = (() => {
   function start(v) {
     try {
       const pos = JSON.parse(localStorage.getItem(spot));
-      if (pos && Number.isFinite(pos[1])) [side, ratio] = pos;
+      if (pos && Number.isFinite(pos[1])) {
+        [side, ratio] = pos;
+        placed = true;
+      }
     } catch {}
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && small.matches && !rail.inert && !dialog.open)
-        expand(false);
-    });
     small.addEventListener("change", restore);
     window.addEventListener("resize", dock);
-    new ResizeObserver(dock).observe($(".bottom"));
+    const observer = new ResizeObserver(dock);
+    observer.observe($(".bottom"));
+    observer.observe($("#intro"));
     restore();
     connect();
 

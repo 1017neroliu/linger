@@ -196,11 +196,14 @@ def search(store, query):
 def relevant(store, question, *, cloud=False):
     from recall import terms
 
+    from core.experience import exception
+    temporary = exception(question) is not None
     matches = []
     words = {w for w in terms(question) if len(w) > 1}
     for row in entries(store):
         if (
             row["state"] != "已保存"
+            or (temporary and row["kind"] == "偏好")
             or row["kind"] == "日记"
             and row["file"][:10] != date.today().isoformat()
         ):

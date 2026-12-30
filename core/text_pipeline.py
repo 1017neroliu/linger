@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.session_root import approve
+from core import decision_events
 import skills
 
 
@@ -98,6 +99,7 @@ async def process(run, text):
     return answer
 
 
+@decision_events.tracked
 async def _process(run, text):
     from agent import Declined
     from core import tool_forge
@@ -190,10 +192,12 @@ async def _process(run, text):
                     "范围": "仅保存方法与合成示例，不保存本次输入。",
                 },
             )
-            skills.save_skill(run.store, item)
+            decision_events.start("save_pipeline")
+            skills.save_skill(run.store, item, tested=True)
             output += "\n\n已保存并启用。下次发送 " + item.phrase + " 并换行输入文本。"
         except Declined:
             output += "\n\n已放弃保存技能。"
         except HTTPException as exc:
+            decision_events.finish("save_pipeline", "failed")
             output += "\n\n未保存技能。" + exc.detail
     return output

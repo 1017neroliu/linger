@@ -120,7 +120,8 @@ class DiscoveryFailed(ValueError):
 
 def init(store):
     from memory import turn_topics
-    store.db.executescript(SCHEMA + turn_topics.SCHEMA)
+    from core import proactive_review
+    store.db.executescript(SCHEMA + turn_topics.SCHEMA + proactive_review.SCHEMA)
     columns = {r[1] for r in store.db.execute("PRAGMA table_info(discovery_cards)")}
     for name, definition in (
         ("ticket_date", "TEXT DEFAULT ''"),
@@ -142,6 +143,7 @@ def init(store):
 def config(store):
     cfg = store.rows("SELECT * FROM discovery_config WHERE id=1")[0]
     cfg["daily_cards"] = min(3, cfg["daily_cards"])
+    cfg["daily_runs"] = int(state_get(store, "daily_runs", "1"))
     return cfg
 
 
@@ -190,8 +192,22 @@ def state_set(store, key, value):
     )
 
 
-def slot_day(store, cfg, day):
-    return f"{day} {int(cfg['schedule_hour']):02d}:{int(cfg['schedule_minute']):02d}"
+def schedule_slots(cfg, at):
+    """按本地时钟返回当天的计划，跨午夜后仍使用当天的额度。"""
+    offsets = {1: (0,), 2: (0, 8), 3: (0, 6, 12)}[cfg["daily_runs"]]
+    base = at.replace(hour=cfg["schedule_hour"], minute=cfg["schedule_minute"], second=0, microsecond=0)
+    return sorted(base + timedelta(hours=offset) for offset in offsets)
+
+
+def round_limits(cfg, at, searches_left, cards_left):
+    """按当天剩余计划分配额度，未使用的份额留给下一轮。"""
+    remaining = 1 + sum(slot > at for slot in schedule_slots(cfg, at))
+    return tuple((n + remaining - 1) // remaining for n in (searches_left, cards_left))
+
+
+def latest_slot(cfg, at):
+    slots = schedule_slots(cfg, at)
+    return max((s for s in slots if s <= at), default=slots[-1] - timedelta(days=1))
 
 
 def next_run(store, cfg=None, at=None):
@@ -199,14 +215,9 @@ def next_run(store, cfg=None, at=None):
     if not (cfg["enabled"] and configured(store, cfg)):
         return ""
     at = at or datetime.now().astimezone()
-    hour, minute = int(cfg["schedule_hour"]), int(cfg["schedule_minute"])
-    today_slot = at.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if today_slot > at:
-        return today_slot.isoformat(timespec="minutes")
-    tomorrow = (at + timedelta(days=1)).replace(
-        hour=hour, minute=minute, second=0, microsecond=0
-    )
-    return tomorrow.isoformat(timespec="minutes")
+    slots = schedule_slots(cfg, at)
+    upcoming = next((s for s in slots if s > at), slots[0] + timedelta(days=1))
+    return upcoming.isoformat(timespec="minutes")
 
 
 def today_usage(store):
@@ -975,7 +986,17 @@ CARD_SCHEMA = {
 }
 
 
-def valid_evidence(store, ev, memory):
+def valid_evidence(store, ev, memory, *, goal_id=None):
+    from core.goal_service import managed_source
+    if ev.get("mid") and managed_source(store, ev["mid"]):
+        # 目标原话只供该目标的步骤回看，不能作为通用兴趣或外部检索来源。
+        if goal_id is None or not store.rows(
+            """SELECT 1 FROM goal_state s JOIN goals g ON g.id=s.goal
+            WHERE s.goal=? AND s.source_mid=? AND g.sid=? AND g.done=0
+            AND (g.plan=? OR g.title||char(10)||g.plan=?)""",
+            goal_id, ev['mid'], ev['sid'], ev.get('quote'), ev.get('quote'),
+        ):
+            return False
     if ev.get("sid") and paused(store, ev["sid"]):
         return False
     if not ev.get("quote") or has_sensitive(ev["quote"]):
@@ -1219,23 +1240,44 @@ def fingerprint(card):
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+def expires_at(card, day):
+    """活动保留至最后一天结束。只有日期的来源按本地零点起算。"""
+    if card["topic"] == "实时热搜":
+        created = card.get("created") or (day if "id" in card else now())
+        if not created or created[:10] != day:
+            created = day
+        try:
+            return datetime.fromisoformat(created).timestamp() + 6 * 3600
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    event = card["ends_at"] or card["starts_at"] or card["ticket_date"]
+    if event:
+        last = parse_date(event)
+        return datetime.combine(last + timedelta(days=1), datetime.min.time()).timestamp() if last else 0
+    try:
+        start = datetime.fromisoformat(card["published"] or day).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if card["kind"] == "idea":
+        hours = 30 * 24
+    elif news_agent.tech_report(card["provider"], card["title"]):
+        hours = 48
+    elif card["interest"]:
+        hours = 72
+    else:
+        hours = 24
+    return start + hours * 3600
+
+
 def expire_cards(store):
-    today = date.today()
+    clock = time.time()
     for row in store.rows(
-        "SELECT id,day,kind,starts_at,ends_at,ticket_date,published,topic FROM discovery_cards WHERE status='active'"
+        "SELECT id,day,kind,starts_at,ends_at,ticket_date,published,topic,created,interest,provider,title "
+        "FROM discovery_cards WHERE status='active'"
     ):
-        end = parse_date(row["ends_at"], today) if row["ends_at"] else None
-        start = parse_date(row["starts_at"] or row["ticket_date"], today)
-        if row["topic"] == "实时热搜":
-            end = parse_date(row["day"], today)
-        if not end and not start:
-            base = parse_date(row["published"] or row["day"], today)
-            if base:
-                end = base + timedelta(days=7 if row["kind"] == "dynamic" else 30)
-        if (end and end < today) or (not end and start and start < today):
+        if expires_at(row, row["day"]) <= clock:
             store.db.execute(
-                "UPDATE discovery_cards SET status='expired' WHERE id=?",
-                (row["id"],),
+                "UPDATE discovery_cards SET status='expired' WHERE id=?", (row["id"],)
             )
 
 
@@ -1274,7 +1316,8 @@ def empty_interest_reason(store, cfg):
 
 async def build_cards(store, cfg, provider, progress):
     mode = content_mode(store) if not progress.get("fallback") else "news"
-    day = date.today().isoformat()
+    at = datetime.now()
+    day = at.date().isoformat()
     cap = cfg["daily_cards"]
     count = store.db.execute(
         "SELECT count(*) FROM discovery_cards WHERE day=?", (day,)
@@ -1284,6 +1327,8 @@ async def build_cards(store, cfg, provider, progress):
         return dict(generated=0, queries=[], searches=0, limited=True)
 
     def charge(cost, queries):
+        if date.today() != at.date():
+            raise DiscoveryFailed("已跨日，停止本轮检索，等待下次计划。")
         add_search_usage(store, cost)
         for interest in sorted(interests, key=lambda r: -len(r["topic"])):
             if queries[-1].startswith(interest["topic"] + " "):
@@ -1292,6 +1337,12 @@ async def build_cards(store, cfg, provider, progress):
                 state_set(store, "searched_topics", agent.dump(history))
                 break
         state_set(store, "last_queries", agent.dump(queries))
+
+    round_number = 1
+    if progress.get("trigger") == "schedule" and cfg["daily_runs"] > 1:
+        quota, slots = round_limits(cfg, at, quota, cap - count)
+        cap = count + slots
+        round_number = max(1, sum(slot <= at for slot in schedule_slots(cfg, at)))
 
     worker = news_agent.NewsAgent(
         progress, quota, charge, fetch_page, _clean_url, has_sensitive
@@ -1312,7 +1363,7 @@ async def build_cards(store, cfg, provider, progress):
         else [
             i
             for i in active_interests(store)
-            if cfg["city"] or i["kind"] not in ("activity", "place")
+            if i["kind"] not in ("activity", "place") or (cfg["city"] and round_number <= 2)
         ]
     )
     # 仅公开资讯模式使用手动标签，本地匹配，不读取对话或向搜索引擎发词。
@@ -1435,9 +1486,12 @@ async def build_cards(store, cfg, provider, progress):
         for item in news:
             item["fingerprint"] = fingerprint(item)
         candidates.extend(news)
+    if round_number > 1:
+        candidates = [c for c in candidates if c["kind"] != "idea"]
     if worker.failures and worker.failures == len(worker.queries):
         raise DiscoveryFailed("搜索服务请求失败，请检查服务配置、网络或额度")
     progress.update(phase="合并来源与排序", source="")
+    candidates = [c for c in candidates if expires_at(c, day) > time.time()]
     pending_images = {
         c["url"]
         for c in candidates
@@ -1464,6 +1518,8 @@ async def build_cards(store, cfg, provider, progress):
     if any(c["interest"] for c in candidates):
         memory = memory_evidence(store)
         candidates = [c for c in candidates if card_available(store, dict(c, status="active"), memory)]
+    if date.today() != at.date():
+        raise DiscoveryFailed("已跨日，未发布上一轮推荐。")
     result = publish_cards(store, candidates, existing, day, count, cap, worker.queries)
     article_media.prune(store)
     if not result["generated"]:
@@ -1602,14 +1658,8 @@ async def personal_cards(store, cfg, provider, interests, results, worker):
             continue
         if card["published"] > day or not date_in_text(card["published"], page):
             card["published"] = ""
-        if not end:
-            published = parse_date(card["published"])
-            if kind == "dynamic" and not published:
-                continue
-            if published and (date.today() - published).days > (
-                7 if kind == "dynamic" else 30
-            ):
-                continue
+        if not end and kind == "dynamic" and not parse_date(card["published"]):
+            continue
         if card["is_free"]:
             if not re.search(
                 r"(?<!非)(?<!不)免费|免票|\bfree\b|(?<![\d.])0\s*元", page, re.I
@@ -1668,6 +1718,22 @@ async def personal_cards(store, cfg, provider, interests, results, worker):
     return candidates
 
 
+def order_reports(ordered, day):
+    """只重排普通新闻的位置，同日保留原有相关性顺序，活动和点子不动。"""
+    slots = [
+        i for i, card in enumerate(ordered)
+        if card["kind"] == "dynamic"
+        and not (card["ticket_date"] or card["starts_at"] or card["ends_at"])
+    ]
+    reports = sorted(
+        (ordered[i] for i in slots),
+        key=lambda card: (card.get("created") or day) if card["topic"] == "实时热搜" else card["published"] or "",
+        reverse=True,
+    )
+    for i, report in zip(slots, reports):
+        ordered[i] = report
+
+
 def publish_cards(store, candidates, existing, day, count, cap, used_queries):
     def urgency(c):
         dates = [c["ticket_date"], c["starts_at"], c["ends_at"]]
@@ -1703,8 +1769,10 @@ def publish_cards(store, candidates, existing, day, count, cap, used_queries):
                     official=card["official"],
                 )
             )
+    ordered = sorted(kept, key=urgency)
+    order_reports(ordered, day)
     created = updated = 0
-    for card in sorted(kept, key=urgency):
+    for card in ordered:
         if created + updated + count >= cap:
             break
         url_key = event_key_url(card["url"])
@@ -1961,16 +2029,7 @@ class Discovery:
         if content_mode(self.store) == "personal" and not self.model_provider():
             return None
         at = at or datetime.now().astimezone()
-        slot_dt = at.replace(
-            hour=int(cfg["schedule_hour"]),
-            minute=int(cfg["schedule_minute"]),
-            second=0,
-            microsecond=0,
-        )
-        # 错过（含启动补跑）只补跑一次：同一计划槽只执行一次。
-        if at < slot_dt:
-            slot_dt -= timedelta(days=1)
-        slot = slot_day(self.store, cfg, slot_dt.date().isoformat())
+        slot = latest_slot(cfg, at).strftime("%Y-%m-%d %H:%M")
         if not self.task and not self.lock.locked() and cfg["last_slot"] < slot:
             self.store.db.execute(
                 "UPDATE discovery_config SET last_slot=? WHERE id=1", (slot,)
@@ -1985,6 +2044,8 @@ class Discovery:
         while True:
             try:
                 await self.tick()
+                from runtime import success
+                success()
             except Exception as exc:
                 self.store.audit(None, "联网推荐调度失败", type(exc).__name__)
             await asyncio.sleep(5)
@@ -1999,6 +2060,7 @@ class ConfigBody(BaseModel):
     content_mode: Literal["mixed", "personal", "news"] | None = None
     key: str = Field("", max_length=512)
     searxng_url: str = Field("", max_length=240)
+    daily_runs: Literal[1, 2, 3] | None = None
     schedule_hour: int = Field(8, ge=0, le=23)
     schedule_minute: int = Field(0, ge=0, le=59)
     daily_cards: int = Field(3, ge=0, le=30)
@@ -2082,7 +2144,8 @@ def public_card(row):
         ends_at=row["ends_at"],
         price=row["price"],
         free=bool(row["is_free"]),
-        published=row["published"],
+        published=(row["published"] or "")[:10],
+        expires_at=expires_at(row, row["day"]),
         url=row["url"],
         source_title=row["source_title"],
         provider=row["provider"],
@@ -2114,6 +2177,7 @@ def state(store):
         date.today().isoformat(),
         date.today().isoformat(),
     )
+    order_reports(cards, date.today().isoformat())
     quality, weights = feedback_window(store)
     interests = []
     visible_ids = set()
@@ -2188,7 +2252,7 @@ def state(store):
             for k, v in PROVIDERS.items()
         },
         searxng_url=state_get(store, "searxng_url", ""),
-        schedule=dict(hour=cfg["schedule_hour"], minute=cfg["schedule_minute"]),
+        schedule=dict(hour=cfg["schedule_hour"], minute=cfg["schedule_minute"], daily_runs=cfg["daily_runs"]),
         daily_cards=cfg["daily_cards"],
         daily_searches=cfg["daily_searches"],
         city=cfg["city"],
@@ -2223,6 +2287,8 @@ def state(store):
 
 def routes(app, jobs):
     store = jobs.store
+    from core import proactive_review
+    proactive_review.routes(app,store)
     disc = app.state.discovery = Discovery(jobs)
 
     @app.get("/api/discovery")
@@ -2231,7 +2297,9 @@ def routes(app, jobs):
 
     @app.get("/api/discovery/local-topics")
     async def local_topics():
-        from memory.turn_topics import aggregate
+        from memory.turn_topics import aggregate, ingest
+        if ingest(store, time.time())[1]:
+            return []
         return [dict(topic=g["topic"], mid=g["mid"], sid=g["sid"], mentions=len(g["mids"]),
                      due=g["due"], choices=json.loads(g["choices"]))
                 for g in aggregate(store, time.time())[:20]]
@@ -2334,20 +2402,15 @@ def routes(app, jobs):
             store.db.execute(
                 "UPDATE discovery_cards SET status='expired' WHERE location!='' OR topic IN ('本地政策与出行','本地要闻','节气出行','实时热搜')"
             )
+        runs = body.daily_runs or cfg["daily_runs"]
+        state_set(store, "daily_runs", runs)
         if body.enabled and (
             not cfg["enabled"]
-            or (cfg["schedule_hour"], cfg["schedule_minute"])
-            != (body.schedule_hour, body.schedule_minute)
+            or (cfg["schedule_hour"], cfg["schedule_minute"], cfg["daily_runs"])
+            != (body.schedule_hour, body.schedule_minute, runs)
         ):
-            at = datetime.now()
-            slot = at.replace(
-                hour=body.schedule_hour,
-                minute=body.schedule_minute,
-                second=0,
-                microsecond=0,
-            )
-            if slot > at:
-                slot -= timedelta(days=1)
+            plan = dict(schedule_hour=body.schedule_hour, schedule_minute=body.schedule_minute, daily_runs=runs)
+            slot = latest_slot(plan, datetime.now())
             store.db.execute(
                 "UPDATE discovery_config SET last_slot=?",
                 (slot.strftime("%Y-%m-%d %H:%M"),),
@@ -2384,6 +2447,8 @@ def routes(app, jobs):
         memory = list(dict(memory_sources(store)))
         app.state.news_watch.revision += 1
         store.db.execute("DELETE FROM discovery_state WHERE key GLOB 'news_watch_*'")
+        store.db.execute("DELETE FROM proactive_review")
+        store.db.execute("DELETE FROM proactive_steps")
         store.db.execute("DELETE FROM turn_topics")
         store.db.execute("DELETE FROM discovery_interests")
         store.db.execute("DELETE FROM discovery_cards")

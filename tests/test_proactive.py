@@ -133,6 +133,24 @@ def test_date_is_bound_to_message(tmp_path):
     s.db.close()
 
 
+def goals_fixture(s, stamp):
+    import studio
+
+    studio.init(s)
+    s.db.execute('INSERT INTO goals(id,sid,title,plan) VALUES(1,1,"表弟求职","简历")')
+    s.db.execute(
+        """CREATE TEMP TABLE goal_steps(id INTEGER PRIMARY KEY,goal_id INTEGER,title TEXT,status TEXT,
+        due_at TEXT,blocked_reason TEXT,revision INTEGER,source_mid INTEGER)"""
+    )
+    mid = add(s, "表弟最近在找工作", stamp - 3600)
+    s.db.execute(
+        """INSERT INTO goal_steps(id,goal_id,title,status,due_at,blocked_reason,revision,source_mid)
+        VALUES(1,1,'准备简历','执行中','2027-01-12','',1,?)""",
+        (mid,),
+    )
+    return mid
+
+
 def test_event_digest_and_audit(tmp_path, monkeypatch):
     async def check(c, get, post, wait):
         app = c._transport.app
@@ -141,10 +159,16 @@ def test_event_digest_and_audit(tmp_path, monkeypatch):
         stamp = time.time()
         monkeypatch.setattr(assistant_feed, "time", SimpleNamespace(time=lambda: stamp))
         await post("rhythm", start=0, end=0, cap=0)
-        for text in ("表弟正在找工作", "我准备参加面试", "我打算整理资料"):
-            add(s, text, stamp - 1800)
+        mid = goals_fixture(s, stamp)
+        add(s, "我打算整理资料", stamp - 1800)
+        assert not (await get("proactive"))["enabled"]
+        s.db.execute("UPDATE proactive_trial SET started=started-604801")
+        assert (await post("proactive", enabled=True))["enabled"]
+        s.db.execute(
+            "UPDATE goal_steps SET status='阻塞',blocked_reason='缺少作品集',revision=2"
+        )
         app.state.turn_finished.set()
-        for _ in range(100):
+        for _ in range(140):
             if app.state.proactive_ready:
                 break
             await asyncio.sleep(0.05)
@@ -154,29 +178,31 @@ def test_event_digest_and_audit(tmp_path, monkeypatch):
         results = await asyncio.gather(post("digest"), post("digest"))
         assert results.count(None) == 1
         assert "表弟" in next(r for r in results if r)["content"]
-        logs = [
+        (log,) = [
             json.loads(r["result"])
             for r in s.rows("SELECT result FROM audit WHERE action='主动推送'")
         ]
-        print(logs)
-        assert len(logs) == len(await get("activity")) == 2
-        assert all(
-            r["reason"]
-            and r["mids"]
-            and r["sid"] == 1
-            and r["score"] >= proactive.THRESHOLD
-            for r in logs
+        (activity,) = await get("activity")
+        assert (
+            log["mids"] == [mid]
+            and log["score"] >= proactive.THRESHOLD
+            and log["sid"] == 1
         )
-        assert all(r["trigger"] == "对话结束" for r in logs)
+        detail = await get(f"activity/{activity['id']}")
+        assert (
+            detail["proactive_id"] == log["review"]
+            and "为什么现在" in detail["content"]
+        )
         app.state.proactive_ready = "定时检查"
-        assert await post("digest") is None
         await post("rhythm", start=0, end=0, cap=2)
-        assert await post("digest") is None
         stamp += 301
-        assert "整理资料" in (await post("digest"))["content"]
-        assert not proactive.rank(s, stamp)
+        assert await post("digest") is None
+        state = await post(f"proactive/{log['review']}/feedback", action="blocked")
+        assert state["states"][0]["state"] == "blocked" and not state["ready"]
+        assert not s.rows("SELECT 1 FROM goals WHERE done=1")
         await post("discovery/clear")
         assert not s.rows("SELECT * FROM turn_topics")
+        assert s.rows("SELECT * FROM followup_state")
 
     asyncio.run(scenario(tmp_path, check))
 
@@ -234,19 +260,15 @@ def test_restart_due_reminder_and_quiet_hours(tmp_path):
         app = c._transport.app
         s = app.state.discovery.store
         await post("rhythm", start=0, end=0, cap=2)
-        for _ in range(40):
-            if app.state.proactive_ready:
-                break
-            await asyncio.sleep(0.05)
-        assert app.state.proactive_ready == "启动回补"
+        state = await get("proactive")
+        assert not app.state.proactive_ready and not state["ready"]
+        assert any(r["mid"] == mid and "提交报告" in r["text"] for r in state["items"])
         hour = datetime.now().hour
         await post("rhythm", start=hour, end=(hour + 1) % 24, cap=2)
         assert await post("digest") is None and not await get("activity")
         await post("rhythm", start=0, end=0, cap=2)
-        assert "提交报告" in (await post("digest"))["content"]
-        log = json.loads(
-            s.rows("SELECT result FROM audit WHERE action='主动推送'")[0]["result"]
+        assert await post("digest") is None and not s.rows(
+            "SELECT 1 FROM audit WHERE action='主动推送'"
         )
-        assert log["kind"] == "跟进提醒" and log["mids"] == [mid]
 
     asyncio.run(scenario(tmp_path, check))

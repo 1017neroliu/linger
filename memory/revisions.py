@@ -66,7 +66,7 @@ def change_plan(store, query: str, replacement: str) -> dict:
 
 
 def apply_change(store, plan: dict) -> None:
-    from memory import index
+    from memory import index, forget
     from storage import atomic
 
     notes = store.notes(archive=True)
@@ -104,16 +104,57 @@ def apply_change(store, plan: dict) -> None:
                 written.append(name)
                 if path.read_text(encoding="utf8") != "".join(lines):
                     raise ValueError("更新回读失败")
-            for _, digest in plan["related"]:
-                db.execute("INSERT OR IGNORE INTO excluded VALUES(?)", (digest,))
+            for label, digest in plan["related"]:
+                sid, mid = map(int, re.findall(r"\d+", label))
+                forget.exclude_source(store, digest, mid=mid, sid=sid)
             for source, old, _ in plan["changes"]:
-                db.execute(
-                    "INSERT OR IGNORE INTO excluded VALUES(?)",
-                    (signature(source, old),),
+                forget.exclude_source(
+                    store,
+                    signature(source, old),
+                    file=source.rsplit(":", 1)[0],
+                    body=old,
+                    replaced=bool(plan["replacement"]),
                 )
     except Exception:
         for name in written:
             atomic(store.memory / name, notes[name])
+        raise
+    try:
+        index.files(store)
+    except (sqlite3.Error, OSError):
+        store.index_warning = "原文已更新，索引待重试"
+
+
+def replace_note(store, name, before, after):
+    """手册按文件更新。行号移动交给锚点迁移，只有消失的正文失效。"""
+    from memory import forget, index
+    from storage import atomic
+    from studio import retire
+
+    path = store.memory / name
+    live = set(after.splitlines())
+    written = False
+    try:
+        with store.db as db:
+            db.execute("BEGIN IMMEDIATE")
+            if name == "MEMORY.md":
+                retire(store, before, after)
+            store.exclude_replaced(before, after)
+            for number, line in enumerate(before.splitlines(), 1):
+                if line.strip() and line not in live:
+                    forget.exclude_source(
+                        store,
+                        signature(f"{name}:{number}", line),
+                        file=name,
+                        body=line,
+                        replaced=True,
+                    )
+            atomic(path, after)
+            written = True
+            store.audit(None, name, "手动编辑")
+    except Exception:
+        if written:
+            atomic(path, before)
         raise
     try:
         index.files(store)

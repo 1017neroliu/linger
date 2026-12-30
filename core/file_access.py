@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 
-from core import session_root
+from core import session_root, decision_events
 
 SCOPE = "仅限本次请求列出的目标和操作，60 秒内确认，执行后失效，不跨请求复用。"
 BOUNDARY = "不能越过当前授权根访问上级目录。请明确指定允许访问的绝对路径，另行确认。"
@@ -134,7 +134,7 @@ def knowledge(text, items):
     )
 
 
-async def confirm(run, targets, scope):
+async def confirm(run, targets, scope, *, defer=False):
     from agent import Declined
 
     target = "\n".join(map(str, targets))
@@ -154,3 +154,6 @@ async def confirm(run, targets, scope):
         raise
     run.store.audit(run.sid, "本次只读检查", "已批准 · 仅本次")
     run.completed.append("已获本次只读授权")
+    if defer:
+        return decision_events.approved("path_check")
+    return decision_events.start("path_check")

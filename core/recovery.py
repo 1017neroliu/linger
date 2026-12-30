@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from cryptography.fernet import InvalidToken
 import budget
-from core import receipts
+from core import receipts, decision_events
 from core.planner import Outline
 from identity import address_field, read_profile
 from recall import signature
@@ -130,7 +130,11 @@ def transition(store, row, state, detail="", answer=None):
                 detail or "已写回原对话，可在对话中查看复核结果。",
             )
         store.audit(row["sid"], "后台分析 " + row["trace"], state + " " + detail)
-        return True
+    decision_events.background(store, row, {
+        "已完成": "completed", "部分完成": "partial", "已取消": "cancelled",
+        "等待恢复": "queued", "已停止": "cancelled",
+    }.get(state, "failed"))
+    return True
 
 
 class Work:
@@ -339,6 +343,7 @@ async def maintain(app, store, log):
                             "后台分析 " + row["trace"],
                             f"第 {row['attempts']} 次执行",
                         )
+                    decision_events.background(store, row, "running")
                     job = asyncio.create_task(process(store, row))
                     app.state.recovery_jobs[row["trace"]] = job
                     try:
@@ -351,6 +356,8 @@ async def maintain(app, store, log):
                     finally:
                         app.state.recovery_jobs.pop(row["trace"], None)
                     continue
+                from runtime import success
+                success()
             except Exception as exc:
                 log.error("后台分析队列异常 %s", type(exc).__name__)
             await asyncio.sleep(1)

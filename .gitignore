@@ -7,3 +7,6 @@ data/
 node_modules/
 *.lgr
 reports/
+
+.venv313/
+.python313/

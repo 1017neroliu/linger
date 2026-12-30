@@ -122,10 +122,10 @@ def test_feed_feedback_and_goals(tmp_path, monkeypatch):
         await post("jobs", kind="reminder", due=time.time() + 600, text="due")
         today = await get("today")
         assert (
-            today["goals"][0]["step"] == "STEP"
+            today["goals"][0]["step"] == "待确认 · STEP"
             and today["reminders"][0]["text"] == "due"
         )
-        await post("goals/1/toggle")
+        (await c.patch("goals/1",json=dict(done=True,expected_revision=today["goals"][0]["revision"],request_id="done"))).raise_for_status()
         assert not (await get("today"))["goals"]
 
     asyncio.run(scenario(tmp_path, check))

@@ -145,6 +145,24 @@ async function researchDesk() {
   }
   action(container, "刷新研究进度", researchDesk);
 }
+function skipPreference(id) {
+  if (controller) return warn(Error("请等待当前回复结束"));
+  if (dialog.open) dialog.close();
+  input.value = `本次例外 #${id}，` + input.value.replace(/^本次例外 #\d+，/, "");
+  syncRequired();
+  input.focus();
+}
+function showRuleSources(el, rows) {
+  if (!rows.length) return;
+  const box = add(el, "details", "");
+  add(box, "summary", "根据什么 · 本轮参考偏好");
+  for (const r of rows) {
+    add(box, "p", `${r.origin} · ${r.scene} · ${r.rule}`);
+    action(box, "本次例外", () => skipPreference(r.id));
+  }
+  add(box, "small", "例外只跳过下一次发送时写明的规则，回复结束后失效。原聊天仍保留。");
+  action(box, "更新或忘记偏好", experienceDesk);
+}
 async function experienceDesk() {
   modal("经验与近况");
   const container = add(panel, "div", "");
@@ -175,13 +193,15 @@ async function experienceDesk() {
       "适用场景",
       "scene",
       item.scene || "技术分析",
-      ["技术分析", "写作", "推荐", "编程", "全局"].map((s) => [s, s]),
+      ["技术分析", "写作", "推荐", "编程", "总结", "全局"].map((s) => [s, s]),
     );
     add(
       f,
       "small",
       "匹配后发送给所选模型。编程偏好还会在 Pi 启动卡中展示，并使用独立会话。",
     );
+    if (item.id && item.source?.startsWith("m"))
+      add(f, "p", "修改内容或场景后，来源改为手动设置。原发言整条退出聊天上下文、检索、总结和推荐，依赖该发言的其他规则会停用。原聊天和旧备份保留。");
     submit(f, "确认启用", async (v) => {
       await api("experience", { ...item, ...v, enabled: true });
       await experienceDesk();
@@ -204,7 +224,18 @@ async function experienceDesk() {
       "p",
       `版本 ${r.revision} · 应用 ${r.uses} 次 · 正向反馈 ${r.likes}/${r.reviews}`,
     );
-    action(box, "编辑", () => edit(box, r));
+    add(box, "p", r.origin);
+    if (r.enabled) action(box, "本次例外", () => skipPreference(r.id));
+    action(box, "编辑并更新", () => edit(box, r));
+    action(box, "忘记偏好", async () => {
+      const effect = r.source?.startsWith("m")
+        ? "关联的整条发言将从聊天上下文、检索、总结和推荐中排除。其他依赖该来源的偏好也会停用。"
+        : "反馈记录仍保留，当前候选不再推荐。";
+      if (!(await confirmChange("忘记这条偏好？",
+        `清除规则和版本。${r.source ? effect : ""}保留原聊天、独立笔记、已设提醒和旧备份，无法撤回已外发内容。`, "确认忘记"))) return;
+      await api(`experience/${r.id}/forget?revision=${r.revision}`, {});
+      await experienceDesk();
+    });
     const versions = info.history.filter((v) => v.rule_id === r.id);
     if (versions.length) {
       const history = add(box, "details", "");
@@ -214,7 +245,7 @@ async function experienceDesk() {
         action(history, `恢复 v${v.revision}`, async () => {
           if (
             !confirm(
-              `将规则恢复为「${v.rule}」并${v.enabled ? "启用" : "停用"}？`,
+              `将规则恢复为「${v.rule}」并${v.enabled ? "启用" : "停用"}？${r.source?.startsWith("m") ? "修改内容或场景后，原发言将退出上下文、检索、总结和推荐，保留原聊天和旧备份。" : ""}`,
             )
           )
             return;
@@ -292,42 +323,99 @@ async function experienceDesk() {
       });
   }
 }
+function qualityPanel(container, q) {
+  const root = card(container, q.enabled ? "正在记录使用情况" : "使用记录已关闭");
+  if (q.count) {
+    const stats = add(root, "details", "");
+    add(stats, "summary", `查看 ${q.count} 条记录的统计`);
+    if (q.success[1] || q.cancelled)
+      add(stats, "p", `已核实成功 ${q.success[0]} 项，共 ${q.success[1]} 项委托，另有 ${q.cancelled} 项已撤销。`);
+    if (q.inbox[1] || q.missed || q.quiet || q.confirmed || q.read) {
+      if (q.inbox[0] != null)
+        add(stats, "p", `${q.inbox[1]} 次提醒中，95% 在 ${Math.round(q.inbox[0])} 毫秒内进入动态。`);
+      add(stats, "p", `停机错过 ${q.missed} 次，静默 ${q.quiet} 次，确认收到系统通知 ${q.confirmed} 次，已读 ${q.read} 次。`);
+    }
+    if (q.helpful[1]) {
+      add(stats, "p", `共 ${q.helpful[1]} 条建议，${q.helpful[0]} 条有用或已采纳，${q.pending} 条未反馈。`);
+      add(stats, "p", q.sufficient ? "可以开始复盘。" : "未满 14 天或 20 条，暂不增加推送。");
+    }
+  }
+  for (const issue of q.disturbed) {
+    const label = `复查打扰反馈 · ${new Date(issue.stamp*1000).toLocaleString()}`;
+    if (issue.item) action(root, label, () => daily.inbox(issue.item));
+    else add(root, "small", label + " · 原动态已删除");
+  }
+  const detail = add(root, "details", "");
+  add(detail, "summary", "使用成本与试用日记");
+  add(detail, "p", "用量以本机计费表为准，审批单列。日记只记分类，不采集正文、路径或音频。");
+  const raw = add(detail, "details", "");
+  add(raw, "summary", `查看版本 ${q.build} 的原始数据`);
+  add(raw, "pre", JSON.stringify({结果:q.outcomes, 中位数:q.medians, 近期日记:q.diary}, null, 2));
+  const comparison = add(raw, "pre", "");
+  for (const build of q.builds.filter(b => b !== q.build)) action(raw, `对照 ${build}`, async () => {
+    const other = await api(`quality?build=${encodeURIComponent(build)}`);
+    comparison.textContent = JSON.stringify({构建:build, 成功:other.success, 中位数:other.medians}, null, 2);
+  });
+  if (q.enabled) {
+    const diary = add(detail, "form", "");
+    const types = ["无","提醒","续办","记忆","建议","附件","模型","恢复","界面"].map(x=>[x,x]);
+    field(diary, "今天省心的事", "helpful", "无", types);
+    field(diary, "今天需要补救的事", "rework", "无", types);
+    submit(diary, "记录今天", async values => { await api("quality/diary", values); await recoveryDesk(); });
+    for (const task of q.pending_burden) {
+      const form = add(detail, "form", "");
+      add(form, "p", `委托 #${task.id} · ${new Date(task.stamp*1000).toLocaleString()}`);
+      for (const [key,label] of Object.entries({questions:"补充轮数",repeats:"重复说明次数",actions:"主动操作次数（不含审批）"})) {
+        const count = field(form, label, key, "", "number");
+        count.min = 0; count.max = 1000;
+      }
+      submit(form, "记录本次负担", async values => {
+        await api(`quality/burden/${task.id}`, Object.fromEntries(Object.entries(values).map(([k,v])=>[k,Number(v)])));
+        await recoveryDesk();
+      });
+    }
+  }
+  action(root, q.enabled ? "关闭质量记录" : "启用质量记录", async () => {
+    await api("quality/settings", {enabled:!q.enabled}); await recoveryDesk();
+  });
+  action(root, "清除质量记录", async () => {
+    if (!await confirmChange("清除本机指标？", "清除所有构建的事件、日记及本周选择。保留任务、发布恢复点、撤回记录和审批。", "确认清除")) return;
+    await api("quality/settings", {enabled:q.enabled,clear:true}); await recoveryDesk();
+  });
+}
 async function recoveryDesk() {
   modal("改进与恢复");
   const container = add(panel, "div", "");
   action(container, "返回任务中心", tasks);
-  add(
-    container,
-    "p",
-    "输入 /改进 加问题描述，可请 Pi 修改一个记忆模块或一组界面样式。隔离评估后确认差异，样式自动刷新，记忆代码需要重启服务。",
-  );
-  const [info, points] = await Promise.all([
-    api("experience"),
-    api("recovery"),
-  ]);
+  const [info, points, q] = await Promise.all([api("experience"), api("recovery"), api("quality")]);
   if (!container.isConnected) return;
-  for (const issue of info.proposals || []) {
-    const box=card(container,`${issue.priority} · ${issue.kind} · 七天内 ${issue.hits} 次`,issue.proposal);
-    action(box,"核对改进任务",()=>{
+  qualityPanel(container, q);
+  add(container,"p","每周聚焦一项重复问题。先调整交互、偏好或技能，再考虑代码。试用仅限本人这台设备，先验收临时实例并人工批准。");
+  if (q.week) {
+    const issue = q.week;
+    const box = card(container, `本周 · ${issue.kind} · ${issue.hits} 次`, issue.expected);
+    add(box, "p", "失败样本时间 · " + issue.samples.map(t=>new Date(t*1000).toLocaleString()).join("、"));
+    add(box, "p", issue.risk + issue.undo);
+    action(box, "核对偏好", experienceDesk);
+    action(box, "管理技能", () => extensions());
+    action(box, "核对改进任务", () => {
       if (controller || input.value.trim() || pendingFiles.length) return warn(Error("请先处理当前草稿或附件"));
       dialog.close();
-      input.value=`/改进 ${issue.kind}：${issue.proposal}`;
-      input.dispatchEvent(new Event("input"));
-      input.focus();
+      input.value=`/改进 ${issue.kind}：${issue.expected} ${issue.risk} ${issue.undo}`;
+      input.dispatchEvent(new Event("input")); input.focus();
+    });
+  }
+  for (const issue of info.proposals || []) {
+    const box=card(container,`${issue.priority} · ${issue.kind} · 七天内 ${issue.hits} 次`,issue.proposal);
+    if (!q.week && q.enabled && issue.hits>=2) action(box,"选为本周问题", async () => {
+      await api("quality/week", {kind:issue.kind,latest:issue.latest}); await recoveryDesk();
     });
     action(box,"忽略本批",async()=>{
       await api(`improvements/${encodeURIComponent(issue.kind)}/dismiss`,{latest:issue.latest});
       await recoveryDesk();
     });
   }
-  for (const issue of info.issues) {
-    const box = card(container, `重复反馈 · ${issue.n} 次`, issue.reason);
-    action(box, "填入改进请求", () => {
-      dialog.close();
-      input.value = "/改进 " + issue.reason;
-      input.focus();
-    });
-  }
+  for (const issue of info.issues) card(container, `重复反馈 · ${issue.n} 次`, issue.reason);
   if (!points.length) add(container, "p", "暂无恢复点");
   for (const point of points) {
     const box = card(
@@ -340,6 +428,14 @@ async function recoveryDesk() {
       const details = add(box, "details", "");
       add(details, "summary", "查看评估记录与版本");
       add(details, "pre", JSON.stringify({原版: point.baseline, 评估: point.quality, 原版指纹: point.before, 候选指纹: point.version}, null, 2));
+    }
+    for (const round of point.rounds || []) add(box, "p", `第 ${round.number} 轮 · ${round.reason || (round.benefit ? "有收益" : "无收益")}`);
+    if (point.available && point.quality?.可试用 && !point.rounds.some(r=>r.reason)) {
+      const number = point.rounds.length + 1;
+      action(box, `核对第 ${number} 轮试用结果`, async () => {
+        if (!await confirmChange("导入独立试用报告？", "请先核对本轮费用与收益。退化或连续两轮无收益会撤回该版本。托管服务将在空闲时恢复，其余服务需手动重启。", "确认核对并按结果处理")) return;
+        await api("recovery/round", {key:point.key,version:point.version,number}); await recoveryDesk();
+      });
     }
     if (point.canary) action(box, "灰度启动并观察", async () => {
       if (!await confirmChange("切换本机服务？", `版本 ${point.version}。先运行独立实例验收，空闲时短暂中断连接并切换。观察 60 秒，健康检查失败会回退文件并重启。`, "确认灰度")) return;

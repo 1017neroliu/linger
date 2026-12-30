@@ -15,4 +15,4 @@ if __name__ == "__main__":
         raise SystemExit("请提供两份独立验收的脱敏评分 JSON")
     result = compare(*(json.loads(Path(p).read_text()) for p in sys.argv[1:]))
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    raise SystemExit(0 if result["eligible"] else 1)
+    raise SystemExit(0 if result["eligible"] and result["independent"] else 1)

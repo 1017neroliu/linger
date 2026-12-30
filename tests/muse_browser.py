@@ -1,9 +1,14 @@
 """真实 Chrome 和本地任务链，Meta HTTP 响应使用测试素材。"""
 
-import asyncio, base64, json, tempfile, sys
+import asyncio
+import base64
+import json
+import tempfile
+import sys
 from pathlib import Path
 from unittest.mock import patch
-import httpx, uvicorn
+import httpx
+import uvicorn
 from playwright.async_api import async_playwright
 from app import create_app
 
@@ -65,7 +70,8 @@ async def check(root, out):
             await p.goto(url)
             await click("挑选伙伴形象")
             await click("先用默认形象")
-            await p.click("#chatLook")
+            await p.click(".avatarMenu summary")
+            await p.click("#dress")
             await click("切换到 Muse")
             await p.wait_for_selector("#museKey")
             assert await p.input_value("[name=imageService]") == "muse"
@@ -89,7 +95,8 @@ async def check(root, out):
             assert (Path(root) / "muse.enc").read_bytes() == before
             await p.set_viewport_size(dict(width=1360, height=900))
             await p.click("#close")
-            await p.click("#chatLook")
+            await p.click(".avatarMenu summary")
+            await p.click("#dress")
             await p.fill("#lookText", "紫发星星发夹薄荷绿卫衣")
             await p.get_by_text("在线生图 · Muse Image", exact=True).wait_for()
             await shot("03-price")

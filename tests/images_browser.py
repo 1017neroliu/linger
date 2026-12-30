@@ -108,6 +108,7 @@ async def check(root, out):
                 await p.wait_for_selector("#log .assistant")
                 await p.wait_for_selector("#new:enabled")
                 await p.evaluate("setMood('idle')")
+                await p.click(".avatarMenu summary")
                 await p.click("#dress")
                 await click("上传素材包")
                 for n in (1, 6):
@@ -212,6 +213,7 @@ async def check(root, out):
                 await p.wait_for_selector("dialog", state="hidden")
                 assert await p.evaluate("Object.keys(portrait.info().active_pack.frames).length") == 6
                 await verify_main("history")
+                await p.click(".avatarMenu summary")
                 await shot("05-history")
                 await p.click("#undoLook")
                 await shot("confirm-rollback")
@@ -245,6 +247,7 @@ async def check(root, out):
                 await click("生成两张候选")
                 await p.get_by_text("整理人物档案", exact=False).first.wait_for()
                 await p.reload()
+                await p.click(".avatarMenu summary")
                 await p.click("#dress")
                 await p.get_by_text("整理人物档案", exact=False).first.wait_for()
                 assert await p.is_disabled('#dresser [aria-busy=true]')

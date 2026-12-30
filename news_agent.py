@@ -101,6 +101,7 @@ def parse_feed(name, data):
                 title=title[:150],
                 url=url,
                 published=published.isoformat(),
+                published_at=stamp.astimezone().isoformat(timespec="seconds"),
                 snippet=text[:260],
             )
         )
@@ -215,6 +216,12 @@ def matched_interest(text, interests):
     return next((i for i in interests if topic_match(i["topic"], text)), None)
 
 
+def tech_report(name, title):
+    return name in ("IT之家", "Hacker News 热门榜", "36氪快讯") or bool(
+        re.search(r"科技|人工智能|芯片|机器人|大模型|半导体|\bAI\b", title or "", re.I)
+    )
+
+
 def rank_news(name, row, city, trends, interests=()):
     title = row["title"]
     local = name == CITY_SOURCES.get(city) or bool(city and city in title)
@@ -281,7 +288,7 @@ def public_article(name, topic, score, row, summary, reason):
         ends_at="",
         price="",
         is_free=0,
-        published=row["published"],
+        published=row.get("published_at") or row["published"],
         url=row["url"],
         source_title=row["title"],
         provider=name,
@@ -375,15 +382,23 @@ class NewsAgent:
             ranked = rank_news(name, row, city, trends, interests)
             if ranked:
                 group, score = ranked
+                # 核验名额有限，过期稿件不能挤掉下一篇有效报道。
+                if group != "节气出行":
+                    published = datetime.fromisoformat(row.get("published_at") or row["published"])
+                    hours = 48 if tech_report(name, title) else 72 if matched_interest(title, interests) else 24
+                    if not 0 <= datetime.now().timestamp() - published.timestamp() < hours * 3600:
+                        continue
                 groups.setdefault(group, []).append((score, name, dict(row, url=url)))
         for group in groups.values():
-            group.sort(key=lambda x: (x[0], x[2]["published"]), reverse=True)
+            group.sort(key=lambda x: (x[2]["published"], x[0]), reverse=True)
         # 优先让不同栏目各有一条，再考虑同类的第二条。
         result = []
         page_limit = min(18, len(self.pages) + 10)
         for turn in range(3):
             for group, rows in sorted(
-                groups.items(), key=lambda pair: -pair[1][0][0] if pair[1] else 0
+                groups.items(),
+                key=lambda pair: (pair[1][0][2]["published"], pair[1][0][0]) if pair[1] else ("", 0),
+                reverse=True,
             ):
                 if len(result) >= limit or len(self.pages) >= page_limit:
                     break

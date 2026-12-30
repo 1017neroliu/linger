@@ -118,9 +118,11 @@ def feedback(text: str) -> bool:
 
 
 def state(db):
-    return db.execute("""SELECT start,end,cap,day,count,last,
+    return db.execute(
+        """SELECT start,end,cap,day,count,last,
         COALESCE((SELECT until FROM reduced_notifications WHERE id=1),0) AS until
-        FROM rhythm WHERE id=1""").fetchone()
+        FROM rhythm WHERE id=1"""
+    ).fetchone()
 
 
 def snapshot(row):
@@ -133,7 +135,7 @@ def proposal(db, row, now: datetime, restore: bool, today: bool):
         if not active:
             return "目前没有临时减少通知。"
         return {
-            "恢复后": f"每天最多 {row['cap']} 次摘要，定时提醒重新与其他动态共用额度。"
+            "恢复后": f"每天最多 {row['cap']} 次摘要，定时提醒独立计数，继续遵守关闭和静默设置。"
         }
     if not row["cap"]:
         return "主动摘要已经关闭，动态只进收件箱。你想减少的是哪类消息？"
@@ -156,6 +158,17 @@ def proposal(db, row, now: datetime, restore: bool, today: bool):
     }
 
 
+def reminder_channel(row):
+    if not row["cap"]:
+        return "仅本机收件箱。主动提示已关闭。"
+    quiet = (
+        ""
+        if row["start"] == row["end"]
+        else f"每天 {row['start']:02d}:00–{row['end']:02d}:00 静默，静默时仅入箱。"
+    )
+    return "本机收件箱和网页内提示，提醒单独计数。" + quiet + "服务离线时无法实时送达。"
+
+
 def delivery(row, stamp: float) -> str:
     """返回可投递范围。静默和手动关闭始终优先。"""
     now = datetime.fromtimestamp(stamp)
@@ -169,5 +182,5 @@ def delivery(row, stamp: float) -> str:
     if reduced and (work_hours(now) or count >= 1 or stamp - row["last"] < 300):
         return "reminders"
     if count >= row["cap"] or stamp - row["last"] < 300:
-        return "none"
+        return "reminders"
     return "all"

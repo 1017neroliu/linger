@@ -65,23 +65,11 @@ def erase(store, impact):
         "UPDATE sessions SET title='已清理的对话' WHERE id=? AND title=?",
         (sid, impact["original"][:28]),
     )
-    db.execute("INSERT OR IGNORE INTO excluded VALUES(?)", (digest,))
+    exclude_source(store, digest, mid=mid, sid=sid)
     db.execute("INSERT OR IGNORE INTO memory_removed VALUES(?,?,?)", (digest, mid, sid))
     db.execute("DELETE FROM preferences WHERE source=?", (f"m{mid}",))
     db.execute("DELETE FROM topic_pause WHERE mid=?", (mid,))
     db.execute("DELETE FROM progress_entries WHERE mid=?", (mid,))
-    for ident, raw in impact["affected"]:
-        evidence = [
-            e for e in json.loads(raw) if e.get("mid") != mid or e.get("sid") != sid
-        ]
-        db.execute(
-            "UPDATE discovery_interests SET evidence=?,status=CASE WHEN ? THEN status ELSE 'removed' END WHERE id=?",
-            (json.dumps(evidence, ensure_ascii=False), len(evidence), ident),
-        )
-        db.execute(
-            "UPDATE discovery_cards SET status='expired',reason_quote='' WHERE interest=?",
-            (ident,),
-        )
     store.audit(sid, "删除历史发言", "已移除直接检索与事实引用")
 
 
@@ -138,3 +126,59 @@ def routes(app, store, active):
                 raise HTTPException(409, "内容或关联已变化，请重新核对")
             erase(store, impact)
         return True
+
+
+def exclude_source(
+    store, digest, *, mid=None, sid=None, file=None, body=None, replaced=False
+):
+    """调用者持有短写事务。先找出派生证据，随后由 excluded 触发器失效索引。"""
+    db = store.db
+    labels = {
+        f"已保存总结 #{ident} · 版本 {version}"
+        for ident, version in db.execute(
+            "SELECT id,version FROM memory_summaries WHERE instr(refs,?)>0", (digest,)
+        )
+    }
+    if mid:
+        db.execute("DELETE FROM progress_entries WHERE mid=?", (mid,))
+        db.execute(
+            "UPDATE preferences SET enabled=0,revision=revision+1 WHERE enabled=1 AND source=?",
+            (f"m{mid}",),
+        )
+    if file and body and not replaced:
+        db.execute("INSERT OR IGNORE INTO excluded VALUES(?)", (signature(file, body),))
+    inserted = db.execute(
+        "INSERT OR IGNORE INTO excluded VALUES(?)", (digest,)
+    ).rowcount
+    if replaced and inserted:
+        # 编辑已移除原文。触发清理后保留用户显式恢复原文的能力。
+        db.execute("DELETE FROM excluded WHERE digest=?", (digest,))
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_interests'"
+    ).fetchone():
+        return
+
+    def derived(item):
+        return not item.get("manual") and (
+            item.get("digest") == digest
+            or item.get("source") in labels
+            or (mid and item.get("mid") == mid and item.get("sid") == sid)
+            or (file and item.get("source") == file and item.get("quote", "") in body)
+        )
+
+    for ident, raw in db.execute(
+        "SELECT id,evidence FROM discovery_interests WHERE evidence IS NOT NULL"
+    ):
+        old = json.loads(raw)
+        kept = [item for item in old if not derived(item)]
+        if kept == old:
+            continue
+        db.execute(
+            """UPDATE discovery_interests SET evidence=?,mentions=?,status=CASE
+            WHEN ?=0 AND status IN ('active','pending') THEN 'removed' ELSE status END WHERE id=?""",
+            (json.dumps(kept, ensure_ascii=False), len(kept), len(kept), ident),
+        )
+        db.execute(
+            "UPDATE discovery_cards SET status='expired',reason_quote='' WHERE interest=?",
+            (ident,),
+        )

@@ -118,6 +118,8 @@ async def maintain(store):
             await fill(store, encoder)
             store.encoder = encoder
             store.embedding_status = "本机混合检索 · 新记录优先使用关键词"
+            from runtime import success
+            success()
             await asyncio.sleep(15)
     except Exception:
         store.encoder = None

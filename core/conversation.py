@@ -5,9 +5,12 @@ import secrets
 from datetime import datetime, timedelta
 from fastapi import HTTPException
 
+from core import agenda, decision_events
 from core import notification_policy as policy, receipts, experience, session_root
 
-SCHEMA = """
+SCHEMA = (
+    agenda.SCHEMA
+    + """
 CREATE TABLE IF NOT EXISTS notification_days(
  day TEXT PRIMARY KEY, digests INTEGER, ordinary INTEGER, work INTEGER, reminders INTEGER);
 CREATE TABLE IF NOT EXISTS reduced_notifications(id INTEGER PRIMARY KEY, until REAL NOT NULL);
@@ -22,7 +25,11 @@ CREATE TRIGGER IF NOT EXISTS init_project_archive AFTER INSERT ON session_flags 
  UPDATE session_flags SET archived=new.archived WHERE sid IN (SELECT child FROM conversation_projects WHERE parent=new.sid);
 END;
 """
+)
 TABLES = {
+    "reminder_occurrences",
+    "reminder_delivery",
+    "agenda_migrations",
     "conversation_projects",
     "conversation_focus",
     "reduced_notifications",
@@ -101,7 +108,12 @@ def branch(db, sid, key, target, legacy=None):
     return binding(db, child)
 
 
-def route(store, sid, text):
+def route(store, sid, text, *, turn=None):
+    if turn is None:
+        from core.intent import interpret
+        turn = interpret(text, store=store, sid=sid)
+    if turn.guarded or turn.setting:
+        return "", None
     from pi_bridge import paths, workspace
 
     if (
@@ -111,7 +123,15 @@ def route(store, sid, text):
     ):
         return "", None
     if text.startswith(
-        ("/目录 ", "/授权目录 ", "/命令 ", "/写入 ", "/执行 ", "/临时工具 ", "/运行技能 ")
+        (
+            "/目录 ",
+            "/授权目录 ",
+            "/命令 ",
+            "/写入 ",
+            "/执行 ",
+            "/临时工具 ",
+            "/运行技能 ",
+        )
     ) or re.fullmatch(r"(?:ls|pwd|date|find|grep)(?:\s+.*)?", text):
         return "", None
     if not text.startswith("/") and re.search(
@@ -204,17 +224,6 @@ def route(store, sid, text):
     return previous["project"], target
 
 
-def hour(period, value):
-    h = int(value)
-    if period in ("下午", "晚上") and h < 12:
-        h += 12
-    if period in ("凌晨", "早上", "上午") and h == 12:
-        h = 0
-    if not 0 <= h <= 23:
-        raise ValueError("时间应在 0 到 23 点之间")
-    return h
-
-
 def address_question(text):
     # 判断请求的主体和对象，排除命令式称呼写入。
     if not re.search(r"称呼|叫我|唤我|喊我|如何叫|怎么叫|昵称|叫法|对我的称谓", text):
@@ -240,6 +249,8 @@ def setting(text, now=None):
     )
     if address and not re.match(r"什么|啥|怎么|谁|吗|什么名字", address[1]):
         return "address", dict(address=address[1])
+    if match := re.fullmatch(r"(?:查看)?偏好\s*#?(\d{1,9})\s*(?:的)?来源[?？]?", text):
+        return "rule_source", dict(id=int(match[1]))
     if text in ("撤销目录授权", "取消目录授权", "/撤销目录授权"):
         return "detach", {}
     if text in ("撤销称呼修改", "恢复上一次称呼", "撤销上次称呼", "撤销称呼"):
@@ -297,29 +308,10 @@ def setting(text, now=None):
     ):
         return "project_status", {}
     original = text
-    digits = "零一二三四五六七八九"
-
-    def number(match):
-        part = match[0].replace("两", "二")
-        if "十" in part:
-            tens, ones = part.split("十", 1)
-            return str(
-                (digits.index(tens) if tens else 1) * 10
-                + (digits.index(ones) if ones else 0)
-            )
-        return str(digits.index(part))
-
-    text = re.sub(
-        r"(?:[一二三四五六七八九两]?十[一二三四五六七八九]?|[零一二三四五六七八九两])(?=点|时|分|次)",
-        number,
-        text,
-    )
-    text = re.sub(r"(\d{1,2})[:：]([0-5]\d)(?=\s*提醒我)", r"\1点\2分", text)
-    if re.fullmatch(
-        r"(今天|明天)(?:有|的)?(?:什么|哪些)?(?:安排|提醒|日程)(?:有哪些|是什么|有啥)?",
-        text,
-    ):
-        return "agenda", dict(offset=int(text.startswith("明天")))
+    text = agenda.numbers(original)
+    offset = agenda.query_day(text, now)
+    if offset is not None:
+        return "agenda", {"offset":offset, **({"specific_day":True} if offset == -1 else {})}
     m = re.fullmatch(
         r"(?:以后)?(?:每天|一天)(?:最多|只)?(?:主动)?提醒我?(\d{1,2})次", text
     )
@@ -332,38 +324,15 @@ def setting(text, now=None):
         text,
     )
     if m:
-        start, end = hour(m[1], m[2]), hour(m[3], m[4])
+        start, end = agenda.hour(m[1], m[2]), agenda.hour(m[3], m[4])
         if start == end:
             raise ValueError("请说明不同的静默开始和结束时间")
         return "quiet", dict(start=start, end=end)
+    change = agenda.parse(original, now)
+    if change:
+        return change
     m = re.fullmatch(
-        r"(?:请|帮我)?(今天|明天|后天|每天|每周[一二三四五六日天])(早上|上午|下午|晚上|凌晨)?(\d{1,2})[点时](?:(半)|([0-5]?\d)分?)?[，, ]*提醒我[，, ]*(.{1,500})",
-        text,
-    )
-    if m:
-        h = hour(m[2], m[3])
-        minute = 30 if m[4] else int(m[5] or 0)
-        body = original.split("提醒我", 1)[1].lstrip("，, ")
-        if not body or len(body) > 500:
-            return None
-        if m[1].startswith("每"):
-            day = (
-                "*"
-                if m[1] == "每天"
-                else str("日一二三四五六".index(m[1][-1].replace("天", "日")))
-            )
-            return "repeat", dict(cron=f"{minute} {h} * * {day}", text=body)
-        due = (now + timedelta(days=["今天", "明天", "后天"].index(m[1]))).replace(
-            hour=h,
-            minute=minute,
-            second=0,
-            microsecond=0,
-        )
-        if due <= now:
-            raise ValueError("这个提醒时间已经过去，请指定未来时间")
-        return "reminder", dict(due=due.timestamp(), text=body)
-    m = re.fullmatch(
-        r"(?:请记住[，, ]*)?以后(?:请|在)?(技术分析|写代码|编程|写作|推荐|回复|回答)(?:的时候|时)?[，, ]*(.{2,220})",
+        r"(?:请记住[，, ]*)?以后(?:请|在)?(技术分析|写代码|编程|写作|推荐|回复|回答|总结)(?:的时候|时)?[，, ]*(.{2,220})",
         original,
     )
     if m:
@@ -374,13 +343,14 @@ def setting(text, now=None):
     return None
 
 
+@decision_events.tracked
 async def configure(run, text, *, suggestion=None):
     import asyncio
     from agent import Declined, APPROVAL_TIMEOUT
     from jobs import Job
 
     change = (
-        setting(text)
+        (getattr(getattr(run, "turn", None), "setting", None) or setting(text))
         if suggestion is None
         else policy.inferred_change(text, suggestion)
     )
@@ -389,8 +359,15 @@ async def configure(run, text, *, suggestion=None):
     kind, values = change
     store = run.store
     db = store.db
+    if kind in ("supply_time", "move"):
+        change = agenda.followup(store, run.sid, kind, values, datetime.now())
+        if not change:
+            return None
+        kind, values = change
     if any(store.clean(str(v)) != str(v) for v in values.values()):
         raise ValueError("请移除敏感信息")
+    if kind == "clarify_time":
+        return f"请补充 {values['day']} 的提醒时间（24 小时制）：「{values['text']}」"
     if kind == "capability_info":
         from agent import capability_summary
 
@@ -420,22 +397,23 @@ async def configure(run, text, *, suggestion=None):
             if path
             else "原项目已不可用，请重新指定路径。"
         )
+    if kind == "rule_source":
+        from identity import UserProfile
+        return UserProfile(store).preference_source(values["id"])
     if kind == "preferences":
         from identity import UserProfile
 
         rows = UserProfile(store).preferences()[:30]
         return (
-            "已启用的偏好（可说“停用偏好 #编号”）\n"
+            "已启用的偏好（可说“停用偏好 #编号”或“偏好 #编号 来源”）\n"
             + "\n".join(
                 f"#{r['id']} · {r['scene']} · {store.clean(r['rule'])}" for r in rows
             )
             if rows
             else "暂无启用的场景偏好。"
         )
-    if kind == "agenda" and values["offset"] == -1:
-        rows = store.rows(
-            "SELECT id,due,text FROM jobs WHERE kind='reminder' AND status='等待中' ORDER BY due LIMIT 30"
-        )
+    if kind == "agenda" and values["offset"] == -1 and not values.get("specific_day"):
+        rows = agenda.upcoming(store)
         return (
             "近期提醒（可说“取消提醒 #编号”）\n"
             + "\n".join(
@@ -446,22 +424,8 @@ async def configure(run, text, *, suggestion=None):
             else "暂无已安排的提醒。"
         )
     if kind == "agenda":
-        day = (datetime.now() + timedelta(days=values["offset"])).date().isoformat()
-        rows = store.rows(
-            "SELECT due,text FROM jobs WHERE kind='reminder' AND status='等待中' AND date(due,'unixepoch','localtime')=? ORDER BY due",
-            day,
-        )
-        return (
-            day
-            + " · 本机待提醒事项\n"
-            + (
-                "\n".join(
-                    f"{datetime.fromtimestamp(r['due']):%H:%M}  {store.clean(r['text'])}"
-                    for r in rows
-                )
-                or "暂无已安排的提醒。"
-            )
-        )
+        day = datetime.now().date() + timedelta(days=values["offset"])
+        return agenda.describe(store, day)
     if kind in ("address", "undo_address"):
         from identity import UserProfile
 
@@ -495,7 +459,7 @@ async def configure(run, text, *, suggestion=None):
         detail = {
             "编号": values["id"],
             "内容": store.clean(before["text"]),
-            "下次": datetime.fromtimestamp(before["due"]).isoformat(timespec="minutes"),
+            "下次": agenda.display(before["due"]),
             "范围": "取消后续所有重复" if before["cron"] else "取消一次提醒",
         }
     elif kind == "disable_rule":
@@ -548,35 +512,51 @@ async def configure(run, text, *, suggestion=None):
             "偏好": values["rule"],
             "影响": "匹配时发送给所选模型，可在「经验与近况」停用。",
         }
+    elif kind == "reschedule":
+        detail = {
+            "编号": values["id"],
+            "内容": values["text"],
+            "原定时间": agenda.display(values["before"]),
+            "改到": agenda.display(values["due"]),
+        }
     elif kind == "repeat":
         minute, h, _, _, day = values["cron"].split()
         label = "每天" if day == "*" else "每周" + "日一二三四五六"[int(day)]
+        first_due = agenda.next_due(values["cron"], datetime.now().timestamp())
         detail = {
+            "首次": agenda.display(first_due),
             "提醒时间": f"{label} {int(h):02d}:{int(minute):02d}（服务当地时间）",
             "内容": values["text"],
             "重复": "持续到你取消，任务中心可管理",
         }
     else:
         detail = {
-            "提醒时间": datetime.fromtimestamp(values["due"])
-            .astimezone()
-            .isoformat(timespec="minutes"),
+            "提醒时间": agenda.display(values["due"]),
             "内容": values["text"],
         }
-    token = secrets.token_urlsafe()
-    decision = asyncio.get_running_loop().create_future()
-    run.pending[token] = decision
+    if kind in ("reminder", "repeat", "reschedule"):
+        detail["提醒渠道"] = policy.reminder_channel(policy.state(db))
     run.send("state", "等待确认")
-    operation = receipts.operation_id() if kind in ("reminder", "repeat") else None
-    run.send("approval", dict(token=token, tool=kind, args=detail, operation=operation))
+    operation = (
+        receipts.operation_id()
+        if kind in ("reminder", "repeat", "reschedule")
+        else None
+    )
+    accepted = False
     try:
-        if not await asyncio.wait_for(decision, APPROVAL_TIMEOUT):
+        accepted = await decision_events.ask(
+            run, dict(tool=kind, args=detail, operation=operation), APPROVAL_TIMEOUT
+        )
+        if not accepted:
             raise Declined("已取消，没有更改")
     except asyncio.TimeoutError:
         raise Declined("确认超时，没有更改") from None
     finally:
-        run.pending.pop(token, None)
-        run.send("close", None)
+        if kind == "preference" and not accepted:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                experience.retire_source(store, f"m{mid}")
+    decision_events.start(kind)
     if kind in ("address", "undo_address"):
         current_profile = UserProfile(store)
         if current_profile.current.address_revision != before:
@@ -598,6 +578,14 @@ async def configure(run, text, *, suggestion=None):
                 (run.sid, previous["sid"]),
             )
             answer = "已解除项目关联，聊天记录保留。"
+        elif kind == "reschedule":
+            previous = receipts.begin(db, operation, run.sid, kind, values)
+            if previous is not None:
+                return previous
+            if not agenda.reschedule(db, values['id'], values['text'], values['before'], values['due']):
+                raise ValueError("提醒已变化或时间已过，请重新确认")
+            answer = f"已将提醒 #{values['id']} 改到 {detail['改到']}。"
+            receipts.finish(db, operation, answer)
         elif kind == "cancel_reminder":
             if not db.execute(
                 "UPDATE jobs SET status='已取消' WHERE id=? AND kind='reminder' AND status='等待中' AND text=? AND due=? AND cron=?",
@@ -622,6 +610,7 @@ async def configure(run, text, *, suggestion=None):
                 raise ValueError("通知设置已变化，请重新确认")
             if kind == "restore_notifications":
                 if before[-1] <= now.timestamp():
+                    decision_events.finish(kind, "expired")
                     return "临时调整已到期。"
                 db.execute("DELETE FROM reduced_notifications WHERE id=1")
                 answer = "已恢复原来的通知节奏。"
@@ -674,6 +663,8 @@ async def configure(run, text, *, suggestion=None):
                 return receipts.finish(
                     db, operation, "已有相同的重复提醒，没有重复创建。"
                 )
+            if kind == "repeat" and first_due <= datetime.now().timestamp():
+                raise ValueError("首次提醒时间已过，请重新确认")
             result = run.jobs.create(Job(sid=run.sid, kind="reminder", **values))
             answer = (
                 f"已安排提醒 #{result['id']}，{detail['提醒时间']}，{values['text']}。"

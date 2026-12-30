@@ -12,10 +12,10 @@
   display: contents;
 }
 .welcome > .indexWarning,
-:root:is([data-theme="studio"], [data-theme="geek"]) #examples .indexWarning {
+:root[data-theme]:not(:where([data-theme="armor"], [data-theme="ink"])) #examples .indexWarning {
   display: none;
 }
-:root:is([data-theme="studio"], [data-theme="geek"]) .welcome > .indexWarning {
+:root[data-theme]:not(:where([data-theme="armor"], [data-theme="ink"])) .welcome > .indexWarning {
   display: block;
   max-width: 100%;
   margin: 14px 0 0;
@@ -62,7 +62,7 @@
   --positive: #a4c6ff;
   --bubble: #263248;
 }
-:root:is([data-theme="studio"], [data-theme="geek"]) {
+:root[data-theme]:not(:where([data-theme="armor"], [data-theme="ink"])) {
   --round: 11px;
   --avatar: url("/bloom.svg");
   font-family:
@@ -202,38 +202,16 @@
     text-align: center;
     padding: 40px 0 104px;
   }
-  & .skyLines {
-    display: block;
-    position: absolute;
-    pointer-events: none;
-    width: min(100%, 100cqw);
-    height: clamp(145px, 27cqh, 260px);
-    top: 29%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: -1;
-    stroke: var(--accent);
-    stroke-width: 0.8;
-    fill: none;
-    opacity: 0.14;
-    mask-image: linear-gradient(
-      90deg,
-      transparent,
-      black 9%,
-      transparent 40% 60%,
-      black 91%,
-      transparent
-    );
-  }
   & .bloom {
     display: block;
     width: clamp(58px, 8.5cqh, 84px);
+    aspect-ratio: 1;
+    background: var(--brand-mark, url("/bloom.svg")) center / contain no-repeat;
     margin: 0 0 20px;
-    filter: drop-shadow(0 8px 15px #3573ff24);
   }
   & main #conversation #intro .welcome h1 {
     font:
-      600 clamp(28px, 4.1cqw, 39px)/1.4 "PingFang SC",
+      600 clamp(24px, 3.5cqw, 30px)/1.4 "PingFang SC",
       "Microsoft YaHei",
       "Noto Sans CJK SC",
       sans-serif;
@@ -332,7 +310,7 @@
   & main #contextUsage {
     font-size: 12px;
     color: var(--muted);
-    min-height: 30px;
+    min-height: var(--hit);
     margin: 0;
   }
   & .welcome #contextUsage {
@@ -473,10 +451,6 @@
     padding: 16px;
     margin: 14px 0;
   }
-  & #today .idea {
-    background: var(--soft);
-    border: none;
-  }
   & #rail #today > button:enabled {
     color: var(--accent);
     background: transparent;
@@ -563,9 +537,6 @@
       margin-bottom: 22px;
       font-size: 15px;
     }
-    & .skyLines {
-      opacity: 0.11;
-    }
   }
   @container (max-height: 540px) {
     & .welcome {
@@ -593,4 +564,542 @@
     #bed5fa
   );
   box-shadow: inset 0 0 0 1px #a7c3ec47;
+}
+
+/* 日程首页与旧布局共用主题变量，保留隔离预览的原有样式清单。 */
+:root[data-layout="daily"] {
+  & #intro .welcome {
+    width: 100%;
+    min-width: 0;
+    min-height: min(780px, calc(100cqh - 70px));
+    padding-block: clamp(8px, 4cqh, 36px) 80px;
+  }
+  @media (max-height: 780px) {
+    & #intro .welcome { padding-block: var(--s3) var(--s5); }
+  }
+  & #intro #hint:empty, & #chat #chatLook:not([aria-pressed=true]),
+  & .chatStatus:has(#approval:not([hidden])) #foldProgress { display: none; }
+  & #dailyHome {
+    display: grid;
+    flex: none;
+    overflow: visible;
+    padding: 0;
+    gap: 10px;
+    text-align: left;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin: 6px auto 18px;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+  & .modelLine, & .agendaHead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+  }
+  & .modelLine { justify-content: center; color: var(--muted); }
+  & .agendaHead {
+    justify-content: space-between;
+    min-height: 40px;
+    padding-bottom: var(--s2);
+    border-bottom: 1px solid var(--edge);
+  }
+  & .agendaHead strong { font-size: 16px; }
+  & #agendaLink {
+    margin: 0;
+    padding: 0;
+    color: var(--accent);
+    background: transparent;
+    border: 0;
+    font-size: var(--label);
+    font-weight: var(--medium);
+  }
+  & #agendaLink:hover { text-decoration: underline; }
+  & #dailyHome button, & #navChoices, & .avatarMenu, & #foldProgress { font-size: 14px; }
+  & #dailyHome button, & .avatarMenu button { padding: 6px 10px; color: var(--accent); }
+  & #dailyHome button.primary { color: var(--on-primary, var(--paper)); }
+  & #dailyHome .modelLine button { flex: none; }
+  & .taskCard, & #taskRows .row {
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    padding: 12px 16px;
+    border-radius: 16px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  & .taskCard > button, & #taskRows .row > button { margin: 4px 6px 4px 0; }
+  & .stateLabel { font-size: 13px; font-weight: 600; color: var(--accent); margin-right: 8px; }
+  & .nextStep { margin-block: 6px; }
+  & .emptyState, & #dailyHome small:not(.stateLabel) { color: var(--muted); font-size: 13px; }
+  & #agendaScope { display: none; }
+  & #resumeToday small { display: block; }
+  & #todayReadOnly > .emptyState {
+    padding: var(--s3) 0 var(--s1);
+    text-align: left;
+  }
+  & #dailyHome:has(#agendaError:not([hidden])) #todayReadOnly:has(> span:not(.emptyState)) { display: none; }
+  & #todayReadOnly ul { padding: 0; margin: 4px 0; list-style: none; }
+  & #todayReadOnly li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; margin-block: 6px; align-items: baseline; }
+  & #todayReadOnly time { font-variant-numeric: tabular-nums; font-weight: 600; }
+  & #todayReadOnly li span, & #resumeToday :is(.resumeTitle, .nextStep), & #agendaFallback {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  & #resumeToday .resumeTitle { -webkit-line-clamp: 1; }
+  & #agendaFallback { white-space: pre-line; -webkit-line-clamp: 4; }
+  & #dailyHome #tryReminder { margin-top: var(--s2); background: var(--wash); border: 0; border-radius: var(--round); }
+  & #navChoices, & .avatarMenu { color: var(--muted); padding: 6px 10px; }
+  & #navChoices label { display: block; margin: 6px 0; }
+  & summary { cursor: pointer; }
+  & :is(button, summary, input, textarea, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  & #quickActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+  & #quickActions button { display: inline-flex; align-items: center; gap: 6px; padding-inline: 10px; }
+  & #quickActions svg { width: 18px; height: 18px; }
+  & #foldProgress { color: var(--muted); }
+  & #rail #today { text-align: left; }
+  & #rail #today > small { display: block; }
+  & #approval summary { font-size: 14px; margin-block: 6px; }
+  & #approval pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 760px) {
+    & #intro .welcome { padding: 8px 0 74px; }
+    & main #conversation #intro .welcome h1 { font-size: 22px; min-height: 50px; padding-inline: 12px 56px; }
+    & #dailyHome { margin-bottom: 10px; gap: 6px; }
+    & .taskCard { padding: 8px 12px; }
+    & #dailyHome button, & main #chat :is(#attach, #send, #shortcuts, #voice), & #quickActions button,
+    & #approval button, & header button, & .destinations button, & #foldProgress {
+      min-width: 44px;
+      min-height: 44px;
+    }
+    & #quickActions { margin-top: 8px; }
+    & #quickActions button { padding-inline: 7px; font-size: 13px; }
+    & #quickMore svg { display: none; }
+    & #chat textarea { font-size: 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & *, & *::before, & *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+}
+:root[data-layout="daily"] #intro:has(#dailyHome[data-state="returning"]) {
+  & .welcome { justify-content: flex-start; }
+  & #dailyHome { margin-bottom: 8px; gap: 6px; }
+  & .taskCard { padding-block: 8px; }
+  & #resumeToday .stateLabel { display: block; }
+  & #resumeToday .taskCard > button { margin-block: 0; }
+  & #resumeToday .nextStep { margin-block: 2px; }
+  & #resumeToday small { margin: 0; }
+  & #quickActions { margin-top: 6px; }
+}
+
+/* 扩展操作使用独立弹层，不参与第一排按钮的居中和换行。 */
+#quickMore[aria-expanded="true"] {
+  background: var(--wash);
+  border-color: var(--accent);
+  & svg { transform: rotate(-90deg); }
+}
+#quickExtras {
+  width: max-content;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px #0002;
+  max-width: calc(100vw - 16px);
+  max-height: 45dvh;
+  overflow: auto;
+  &:popover-open {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+}
+:root[data-layout="daily"] #quickActions #quickExtras button {
+  min-height: 44px;
+  justify-content: flex-start;
+  padding: 8px 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  white-space: nowrap;
+  &:hover, &:focus-visible { background: var(--wash); }
+}
+
+/* 色板与页面共用同一组颜色，切换时无需替换编辑器或形象。 */
+:is(:root[data-theme="folio"], #themeSamples [data-palette="folio"]) {
+  color-scheme: light;
+  --paper: #fcf6eb; --soft: #f4ead9; --panel: #fffdf6;
+  --ink: #40291e; --muted: #795e4e; --edge: #e2cfb8; --hover: #efdfc9;
+  --accent: #ac4120; --on-primary: #fffaf2; --primary-hover: #903614;
+  --danger: #a32132; --warning: #ffebbe; --positive: #466339; --positive-bg: #edf2dd;
+  --bubble: #f8e3cf; --round: 7px; --card-radius: 9px;
+  --emblem: url('/folio.svg'); --panel-art: url('/art/folio.svg');
+  --glow: #f9c78342; --detail: #98601d; --motif-opacity: .62;
+  --display: Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
+  --texture: repeating-linear-gradient(0deg, transparent 0 31px, #ac714511 31px 32px);
+}
+:is(:root[data-theme="pine"], #themeSamples [data-palette="pine"]) {
+  color-scheme: dark;
+  --paper: #0b2023; --soft: #091b1d; --panel: #132d30;
+  --ink: #e3f5ed; --muted: #a4c4bd; --edge: #315153; --hover: #204347;
+  --accent: #84e8c9; --on-primary: #092f2a; --primary-hover: #a9f5dd;
+  --danger: #ffa494; --warning: #443224; --positive: #8aeacb; --positive-bg: #183d39;
+  --bubble: #214846; --round: 14px; --card-radius: 20px;
+  --emblem: url('/pine.svg'); --panel-art: url('/art/pine.svg');
+  --glow: #389e8c35; --detail: #e8c991; --motif-opacity: .8;
+  --display: 'Avenir Next', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --texture: radial-gradient(ellipse at 90% 30%, #175e621c, transparent 60%);
+}
+:is(:root[data-theme="iris"], #themeSamples [data-palette="iris"]) {
+  color-scheme: light;
+  --paper: #f9f6ff; --soft: #f0eafb; --panel: #fffdff;
+  --ink: #34264c; --muted: #6d5a82; --edge: #dfd4ef; --hover: #e9dff8;
+  --accent: #7144a0; --on-primary: #fff; --primary-hover: #5a3487;
+  --danger: #a52755; --warning: #fff0d9; --positive: #316356; --positive-bg: #e4f5ef;
+  --bubble: #ece1fc; --round: 18px; --card-radius: 22px;
+  --emblem: url('/iris.svg'); --panel-art: url('/art/iris.svg');
+  --glow: #e7baf548; --detail: #a04173; --motif-opacity: .73;
+  --display: 'Palatino Linotype', 'Kaiti SC', KaiTi, 'Noto Serif CJK SC', serif;
+  --texture: radial-gradient(ellipse at 95% 28%, #ffdaf14a, transparent 48%), radial-gradient(ellipse at 4% 30%, #d8d7ff5c, transparent 46%);
+}
+:is(:root[data-theme="deco"], #themeSamples [data-palette="deco"]) {
+  color-scheme: dark;
+  --paper: #18151a; --soft: #121014; --panel: #241f25;
+  --ink: #f8ebda; --muted: #c2afa0; --edge: #4c3d35; --hover: #392d2a;
+  --accent: #ebc17c; --on-primary: #291d13; --primary-hover: #ffdb9c;
+  --danger: #fc9d94; --warning: #452e1d; --positive: #f1d295; --positive-bg: #392e21;
+  --bubble: #3b2c2a; --round: 5px; --card-radius: 6px;
+  --emblem: url('/deco.svg'); --panel-art: url('/art/deco.svg');
+  --glow: #c8873824; --detail: #e59391; --motif-opacity: .82;
+  --display: Didot, 'Bodoni MT', Georgia, 'Songti SC', 'Noto Serif CJK SC', serif;
+  --texture: linear-gradient(90deg, #a76e3110, transparent 15% 85%, #a76e3110);
+}
+:root:is([data-theme="folio"], [data-theme="pine"], [data-theme="iris"], [data-theme="deco"]) {
+  --avatar: var(--emblem);
+  --elevation: 0 9px 26px color-mix(in srgb, var(--ink) 7%, transparent);
+  scrollbar-color: var(--edge) transparent;
+  & main { background: var(--texture), var(--paper); }
+  & main header { background: var(--paper); border-bottom: 1px solid var(--edge); }
+  & .brand strong, & main #conversation #intro .welcome h1, & .agendaHead strong {
+    font-family: var(--display);
+    letter-spacing: .035em;
+  }
+  & #intro .welcome .skyLines {
+    transform: translateX(-50%);
+    top: 0;
+    width: 100%;
+    height: clamp(94px, 25cqw, 186px);
+    mask-image: linear-gradient(transparent, black 14% 65%, transparent);
+    background: var(--panel-art) center / 100% 100% no-repeat;
+    opacity: var(--motif-opacity);
+    display: block;
+    position: absolute;
+    pointer-events: none;
+    left: 50%;
+    z-index: -1;
+  }
+  & #dailyHome .taskCard, & #rail #today, & #examples .dailyText {
+    background: var(--panel);
+    border-radius: var(--card-radius);
+    border: 1px solid var(--edge);
+  }
+  & #quickActions button:nth-child(2) svg { color: var(--detail); }
+  & #quickActions button:nth-child(3) svg, & #quickActions button:nth-child(4) svg { color: var(--accent); }
+  & .welcome #chat { box-shadow: var(--elevation); }
+  & .welcome #chat:focus-within { box-shadow: 0 0 0 3px var(--wash), var(--elevation); }
+  & #scene[data-background="theme"]:has(.snowPack) { background: radial-gradient(ellipse at 50% 26%, var(--panel),var(--wash)); }
+  & #log .user { color: var(--ink); background: var(--bubble); }
+  @container (max-width: 520px) {
+    & #intro .welcome .skyLines { opacity: .28; }
+  }
+}
+:root[data-theme="folio"] {
+  & main .bottom #chat, & #quickActions > button { border-radius: 9px; }
+  & .brand strong { font-style: italic; }
+  & #log .user { border-radius: 9px 9px 2px 9px; }
+}
+:root[data-theme="pine"] {
+  & main .bottom #chat { border-radius: 20px; }
+  & #log .user { border-radius: 22px 22px 4px 22px; }
+}
+:root[data-theme="iris"] {
+  & .brand strong { font-style: italic; }
+  & main .bottom #chat { border-radius: 28px; }
+  & #log .user { border-radius: 24px 24px 5px 24px; }
+}
+:root[data-theme="deco"] {
+  & .brand strong { text-transform: uppercase; letter-spacing: .13em; font-size: 18px; }
+  & main .bottom #chat, & #quickActions > button, & #log .user, & aside #new { border-radius: 6px; }
+  & .historyTitle { letter-spacing: .18em; }
+}
+#themeSamples {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 8px;
+}
+#settingsIndex[data-group] #themeSamples { display: none; }
+:root[data-theme] #settingsIndex #themeSamples button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  min-height: 48px;
+  padding: 6px 9px;
+  background: radial-gradient(ellipse at right, var(--glow), transparent 80%), var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  font-family: var(--display);
+  font-size: 14px;
+  &::before {
+    content: '';
+    flex: 0 0 26px;
+    height: 26px;
+    background: var(--emblem) center / contain no-repeat;
+  }
+  &:hover, &[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+  &[aria-pressed="true"]::after { content: '✓'; color: var(--accent); margin-left: auto; font-family: sans-serif; }
+}
+
+/* 伙伴布局。沿用各主题的文字、焦点与状态色。 */
+:root[data-layout="daily"][data-theme="studio"] {
+  --paper: #fff;
+  --ink: #20243b;
+  --muted: #565e78;
+  --soft: #f4f5fb;
+  --edge: #dfe2ee;
+  --subtle: #f7f8fc;
+  --accent: #4653bc;
+  --primary-hover: #354199;
+  --wash: #e7eaff;
+  --hover: #e9ebf6;
+  --bubble: #eef0ff;
+  --elevation: 0 3px 14px #24264b0a;
+}
+:root[data-theme] {
+  & header .chatTitle { min-width: 0; flex-shrink: 1; }
+  & #topPortrait { flex: none; }
+  & #chatHeading { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .historyHead { display: flex; align-items: center; justify-content: space-between; }
+  & .historyHead .historyTitle { margin: var(--s2); font-size: var(--label); }
+  & .historyHead #cleanTests { white-space: nowrap; margin: 0; }
+}
+:root[data-layout="daily"][data-theme] {
+  & aside .brand { padding-bottom: var(--s3); }
+  & aside #new {
+    justify-content: flex-start;
+    padding-inline: var(--s3);
+    margin: 0 0 var(--s2);
+    color: var(--accent);
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: var(--round);
+    font-weight: var(--medium);
+  }
+  & aside #new:hover { background: var(--wash); border-color: var(--accent); color: var(--accent); }
+  & aside .destinations { gap: 0; padding: 0; margin: 0; border: 0; }
+  & aside .destinations button { padding: var(--s2) var(--s3); font-weight: var(--medium); }
+  & aside #navChoices { padding: 0 var(--s3); font-size: var(--label); }
+  & aside #navChoices > summary { line-height: var(--hit); }
+  & aside .sessionTools { border-top: 1px solid var(--edge); padding-top: var(--s3); margin: var(--s2) 0 0; }
+  & aside .sessionTools > svg { pointer-events: none; }
+  & aside nav .sessionItem:has(.current) { background: var(--panel); }
+  & aside nav .sessionItem .current { color: var(--accent); }
+  & aside nav .emptyState { padding: var(--s3) var(--s2); display: block; text-align: left; }
+  & main header { padding-block: var(--s2); min-height: 56px; border-bottom: 1px solid var(--edge); }
+  & main header #provider { background-color: var(--subtle); border-color: transparent; border-radius: var(--round); }
+  & main header #provider:hover { border-color: var(--edge); }
+  & main #conversation #log > div { margin-block: var(--s4); }
+  & #log .userRow { gap: 0; }
+  & #log .userRow .user { background: var(--bubble); padding: 10px var(--s4); border-radius: 18px 18px 4px 18px; }
+  & #log .assistant { position: relative; padding-inline-start: 52px; min-width: 0; }
+  & #log .assistant::before {
+    min-height: 28px;
+    padding: 0;
+    background: none;
+    margin: 0 0 var(--s1);
+    line-height: 28px;
+    color: var(--ink);
+  }
+  & #log .assistant::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 40px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--wash) var(--assistant-icon, var(--brand-mark)) center / contain no-repeat;
+    pointer-events: none;
+  }
+  & #log .assistant .markdown { font-size: 16px; line-height: 1.75; }
+  & #log .assistant:not(.partial):has(> .markdown > .documentTools)::before { padding-right: 144px; min-height: var(--hit); line-height: var(--hit); }
+  & #log .assistant:not(.partial) > .markdown > .documentTools { position: absolute; top: 0; right: 0; }
+  & #log .assistant .documentTools + * { margin-top: 0; }
+  & #log .tool { border: none; padding-inline-start: 52px; }
+  & #log .replyTools { gap: 0; margin: var(--s2) 0 0; align-items: center; }
+  & #log :is(.replyTools, .userActions) button:not(.primary) {
+    font-size: 0;
+    padding: 0;
+    gap: 0;
+    width: var(--hit);
+    height: var(--hit);
+    border-radius: var(--round);
+  }
+  & #log :is(.replyTools, .userActions) button .lineIcon { width: 18px; height: 18px; }
+  & #log :is(.replyTools, .userActions) button[data-copy-state] { color: var(--accent); }
+  & #log :is(.replyTools, .userActions) button[data-copy-state]::after,
+  & #log .replyTools button:focus-visible::after {
+    content: attr(data-caption);
+    position: absolute;
+    bottom: 100%;
+    padding: var(--s1) var(--s2);
+    background: var(--ink);
+    color: var(--paper);
+    white-space: nowrap;
+    font-size: var(--label);
+    border-radius: var(--compact);
+    pointer-events: none;
+  }
+  & #log :is(.replyTools, .userActions) button { position: relative; }
+  & #log .userActions button[data-copy-state]::after { right: 0; }
+  & #log :is(.replyTools, .userActions) button[data-copy-state=done]::after { content: "已复制"; }
+  & #log :is(.replyTools, .userActions) button[data-copy-state=error]::after { content: "复制失败"; }
+  & #log .replyTools button:has([data-icon="stop"]) { color: var(--danger); }
+  & #log .replyTools button:nth-child(-n+2)::after { left: 0; }
+  & #log .replyTools button:nth-last-child(-n+2)::after { right: 0; }
+  & main .bottom #chat {
+    padding: var(--s3);
+    border-radius: 18px;
+    background: var(--subtle);
+    border: 1px solid var(--edge);
+    box-shadow: none;
+  }
+  & main .bottom #chat:focus-within { background: var(--panel); border-color: var(--accent); box-shadow: 0 0 0 2px var(--wash); }
+  & main .bottom #chat textarea { background: transparent; margin-bottom: var(--s1); min-height: 40px; }
+  & main .bottom #chat #send { border-radius: 50%; }
+  & main .bottom #chat #attach { background: transparent; }
+  & main .bottom #chat #attach:hover { background: var(--wash); }
+  & main .bottom #privacy { color: var(--muted); }
+  & #rail .railBody { padding: var(--s3) var(--s4) 0; background: var(--soft); }
+  & #rail .railTitle { padding: 0; margin-bottom: var(--s2); }
+  & #rail #scene { width: min(100%, 32dvh); border-radius: var(--card-radius); }
+  & #rail #actorName { min-width: 0; font-size: 18px; margin: 0; text-align: left; }
+  & #rail .railTitle #fold { flex: none; }
+  & #rail #activity { flex: none; margin: 0 auto 0 0; color: var(--muted); font-weight: var(--regular); }
+  & #rail #activity::before { display: none; }
+  & #rail #today {
+    display: flow-root;
+    border: 0;
+    border-block: 1px solid var(--edge);
+    background: transparent;
+    border-radius: 0;
+    padding: var(--s3) 0;
+    margin: var(--s4) 0 var(--s2);
+    outline: none;
+  }
+  & #rail #today > strong { font-size: 14px; line-height: var(--hit); }
+  & #rail #today .railAgenda { float: right; width: auto; display: inline-flex; align-items: center; margin: 0; padding: 0; gap: var(--s1); }
+  & #rail #today .railAgenda svg { width: 14px; }
+  & #rail #today > :nth-child(3) { clear: both; }
+  & #rail #today .emptyState { padding: var(--s2) 0; text-align: left; clear: both; }
+  & #rail .avatarMenu { text-align: left; padding-inline: 0; font-size: var(--label); }
+  & #rail .avatarMenu summary { line-height: var(--hit); }
+  & #inboxView .entry { background: transparent; border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; padding: var(--s3) var(--s2); margin: 0; }
+  & #inboxView .entry.unread { background: var(--wash); }
+  & #inboxView .entry:hover { background: var(--hover); }
+  & #settingsIndex .settingsGroups { gap: 0; }
+  & #settingsIndex .settingsGroup { padding: var(--s4) var(--s2); border: 0; border-bottom: 1px solid var(--edge); border-radius: 0; background: transparent; }
+  & #settingsIndex .settingsGroup:hover { background: var(--wash); }
+  @container (max-width: 500px) {
+    & #log .assistant, & #log .tool { padding-inline-start: 0; }
+    & #log .assistant::after { width: 30px; }
+    & #log .assistant::before { padding-left: 38px; margin-bottom: var(--s2); line-height: 30px; }
+    & main .bottom #chat { padding: var(--s2); }
+    & main header .chatTitle { gap: var(--s1); }
+  }
+}
+
+/* 先开始交谈，再浏览今天的安排与接续事项。 */
+:root[data-layout="daily"][data-theme]:not(:where([data-theme="ink"], [data-theme="armor"])) {
+  & main #conversation #intro .welcome {
+    justify-content: center;
+    min-height: calc(100cqh - var(--s4));
+    padding: var(--s6) 0 76px;
+  }
+  & #intro .welcome .bloom { display: none; }
+  & main #conversation #intro .welcome h1 {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    text-align: left;
+    gap: var(--s4);
+    min-height: 52px;
+    margin: 0 0 var(--s4);
+    padding: 0;
+    font-size: clamp(23px, 3.6cqw, 30px);
+  }
+  & body:has(#rail:not(.shown)) main #intro .welcome h1::before {
+    content: "";
+    flex: none;
+    width: clamp(52px, 9cqw, 72px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--wash) var(--assistant-icon, var(--brand-mark)) center / contain no-repeat;
+  }
+  & main #intro .welcome #quickActions { margin: var(--s1) 0 var(--s3); gap: var(--s1); }
+  & #quickActions > button { background: transparent; border: 0; border-radius: var(--round); }
+  & #quickActions > button:is(:hover,[aria-expanded=true]) { background: var(--wash); color: var(--accent); }
+  & #quickActions > button:nth-child(n) svg { color: var(--accent); }
+  & #intro #dailyHome {
+    margin: 0;
+    gap: var(--s2) var(--s6);
+    border-top: 1px solid var(--edge);
+    padding-top: var(--s2);
+  }
+  & #dailyHome .modelLine { justify-content: space-between; font-size: var(--label); }
+  & #intro #dailyHome .taskCard:not(.focusCard) {
+    border: 0;
+    background: transparent;
+    border-radius: 0;
+    padding: 0;
+    margin: 0;
+  }
+  & #dailyHome .agendaHead strong, & #dailyHome #resumeToday .stateLabel {
+    color: var(--ink);
+    font-size: var(--body);
+    font-weight: var(--strong);
+    line-height: var(--hit);
+  }
+  & #dailyHome .agendaCard {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    border-radius: 0;
+  }
+  & #dailyHome .agendaCard #todayReadOnly ul { margin-top: var(--s2); }
+  & #dailyHome .agendaCard #agendaError { margin-top: var(--s2); }
+  & #dailyHome #resumeToday .resumeTitle { font-size: var(--body); font-weight: var(--regular); }
+  & #dailyHome #resumeToday .taskCard > button:first-of-type { padding-left: 0; }
+  & #dailyHome :is(#agendaLink,#connectModel) { padding-right: 0; }
+  & #dailyHome #tryReminder { margin-top: var(--s2); border: 0; background: var(--wash); }
+  & #dailyHome #tryReminder:hover { text-decoration: underline; }
+  & #intro #dailyToggle { bottom: var(--s4); }
+  @container (min-width: 650px) {
+    & #intro #dailyHome:has(#resumeToday:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    & #intro #dailyHome .modelLine { grid-column: 1 / -1; }
+  }
+  @container (max-width: 550px) {
+    & main #conversation #intro .welcome h1 { font-size: 21px; gap: var(--s3); padding-right: 56px; }
+    & #dailyHome .modelLine { flex-wrap: wrap; gap: 0 var(--s2); }
+  }
+  @container (max-height: 570px) {
+    & main #conversation #intro .welcome { padding: var(--s2) 0 var(--s4); }
+    & main #conversation #intro .welcome h1 { margin-bottom: var(--s2); }
+    & #intro #dailyToggle { display: none; }
+  }
 }

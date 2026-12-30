@@ -4,6 +4,8 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Response
+from fastapi.responses import JSONResponse
+from core import goal_service as goals
 from pydantic import BaseModel, Field
 
 import budget
@@ -25,6 +27,36 @@ class Plan(Target):
     prompt: str = Field(min_length=1, max_length=30000)
     format: Literal["md", "page", "check"] = "md"
     goal: bool = False
+    request_id: str | None = Field(None, min_length=1, max_length=128)
+
+
+class GoalChange(BaseModel):
+    model_config = {"extra": "forbid"}
+    expected_revision: int = Field(ge=0, strict=True)
+    request_id: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+    done: bool | None = Field(None, strict=True)
+    step_id: int | None = Field(None, gt=0, strict=True)
+    action: (
+        Literal[
+            "generate",
+            "pause",
+            "resume",
+            "cancel",
+            "propose",
+            "confirm_date",
+            "confirm_reminders",
+            "reject",
+            "supply",
+            "analyze",
+        ]
+        | None
+    ) = None
+    due: str = Field("", max_length=10)
+    material: str = Field("", max_length=5000)
+    focus: Literal["", "性能", "实施周期"] = ""
+    provider: str = Field(
+        "offline", pattern=r"^(?:offline|openai|ollama|profile:[1-9]\d*)$"
+    )
 
 
 class DraftJob(Job):
@@ -120,12 +152,14 @@ def routes(app, jobs):
         db.execute(
             "INSERT INTO writing VALUES(?,?,?,?)", (j["id"], draft, rev, feedback)
         )
+        if d["goal"]:
+            goals.authorize(store, d["goal"], j["id"])
         return j
 
     @app.get("/api/studio")
     async def dashboard():
         return dict(
-            goals=store.rows("SELECT * FROM goals ORDER BY id DESC"),
+            goals=goals.listing(store),
             drafts=store.rows(
                 "SELECT d.*,coalesce(max(v.revision),0) revision FROM drafts d LEFT JOIN versions v ON v.draft=d.id GROUP BY d.id ORDER BY d.id DESC"
             ),
@@ -150,54 +184,82 @@ def routes(app, jobs):
                 raise ValueError(
                     "首次生成要求最多 2500 字，可先直接保存正文后再提交修改意见"
                 )
-            sid = session(
-                0 if p.goal else p.sid, ("目标 · " if p.goal else "产物 · ") + p.title
-            )
-            goal = None
             if p.goal:
-                goal = db.execute(
-                    "INSERT INTO goals(sid,title,plan) VALUES(?,?,?)",
-                    (sid, p.title, p.prompt),
-                ).lastrowid
-                store.add(sid, "user", p.title + "\n" + p.prompt)
+
+                def create():
+                    sid = session(0, "目标 · " + p.title)
+                    mid = store.add(sid, "user", p.title + "\n" + p.prompt)
+                    result = goals.register(
+                        store, sid, p.title, p.prompt, p.format, mid
+                    )
+                    if p.provider != "offline":
+                        generate(
+                            result["draft"],
+                            0,
+                            p.provider,
+                            "只拟定初稿，列出材料缺口和一项待决问题，不执行外部操作。"
+                            + p.prompt,
+                        )
+                    return result
+
+                try:
+                    return goals.once(store, "create", p, create)
+                except goals.Conflict as e:
+                    raise HTTPException(409, str(e)) from e
+            sid = session(p.sid, "产物 · " + p.title)
             draft = db.execute(
-                "INSERT INTO drafts(sid,title,format,goal) VALUES(?,?,?,?)",
-                (sid, p.title, p.format, goal),
+                "INSERT INTO drafts(sid,title,format) VALUES(?,?,?)",
+                (sid, p.title, p.format),
             ).lastrowid
             if p.provider == "offline":
-                if p.goal:
-                    raise ValueError("请先选择模型推进目标")
                 studio.save_version(store, draft, 0, p.prompt, "手动创建")
             else:
-                generate(
-                    draft,
-                    0,
-                    p.provider,
-                    (
-                        "拆解计划，实际完成一个可交付的步骤，记录进展并列出下一项需要用户决策的问题。"
-                        if p.goal
-                        else ""
-                    )
-                    + p.prompt,
-                )
+                generate(draft, 0, p.provider, p.prompt)
             return dict(sid=sid, draft=draft)
 
-    @app.post("/api/goals/{ident}/toggle")
-    async def toggle(ident: int):
-        with change():
-            if not db.execute(
-                "UPDATE goals SET done=1-done WHERE id=?", (ident,)
-            ).rowcount:
-                raise ValueError("目标不存在")
-            g = store.rows("SELECT * FROM goals WHERE id=?", ident)[0]
-            store.notify(
-                g["sid"],
-                "目标进展",
-                g["title"],
-                "已完成" if g["done"] else "已重新打开",
+    @app.get("/api/goals/{ident}")
+    async def get_goal(ident: int):
+        try:
+            return goals.read(store, ident)
+        except ValueError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.patch("/api/goals/{ident}")
+    async def patch_goal(ident: int, p: GoalChange):
+        def apply():
+            g = goals.read(store, ident)
+            if g["revision"] != p.expected_revision:
+                raise goals.Conflict("目标已变化，请核对最新版本")
+            if (p.done is None) == (p.action is None):
+                raise ValueError("请指定一种目标操作")
+            if p.step_id is not None:
+                return goals.set_step(store, g, p.step_id, p.done)
+            action = p.action or ("done" if p.done else "resume")
+            if action == "analyze":
+                if g["version"] or g["status"] == "结果待核实":
+                    raise ValueError("请核对已有结果，使用产物页修订或任务中心恢复")
+                generate(
+                    g["draft"],
+                    0,
+                    p.provider,
+                    "只拟定初稿，列出材料缺口和一项待决问题，不执行外部操作。"
+                    + g["plan"],
+                )
+                return goals.read(store, ident)
+            return goals.apply(
+                store, g, action, due=p.due, material=p.material, focus=p.focus
             )
-            store.audit(None, f"目标 #{ident}", "切换完成状态")
-        return True
+
+        with change(p.material):
+            try:
+                result = goals.once(store, f"goal:{ident}", p, apply)
+            except goals.Conflict as e:
+                return JSONResponse(
+                    status_code=409,
+                    content=dict(detail=str(e), current=goals.read(store, ident)),
+                )
+        jobs.stop_revoked_goals()
+        return result
 
     @app.get("/api/drafts/{ident}")
     async def versions(ident: int):
@@ -393,8 +455,10 @@ def routes(app, jobs):
 
     @app.post("/api/budget")
     async def limits(b: budget.Limits):
-        if (b.include_pi or budget.config(store)["include_pi"]) and (jobs.running or getattr(app.state, "active_chats", {})):
-            raise HTTPException(409,"请等当前任务结束后启用统一限额")
+        if (b.include_pi or budget.config(store)["include_pi"]) and (
+            jobs.running or getattr(app.state, "active_chats", {})
+        ):
+            raise HTTPException(409, "请等当前任务结束后启用统一限额")
         if (b.money or b.per_task) and not b.rate:
             raise HTTPException(400, "请填写模型单价")
         with change():
@@ -403,6 +467,8 @@ def routes(app, jobs):
                 (b.daily, b.task, b.rate, b.money, b.per_task),
             )
             if "include_pi" in b.model_fields_set:
-                db.execute("UPDATE pi_budget SET include_pi=? WHERE id=1", (b.include_pi,))
+                db.execute(
+                    "UPDATE pi_budget SET include_pi=? WHERE id=1", (b.include_pi,)
+                )
             store.audit(None, "预算", "更新")
         return True

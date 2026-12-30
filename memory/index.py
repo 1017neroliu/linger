@@ -189,7 +189,7 @@ def files(store):
             db.execute("DELETE FROM memory_anchors WHERE file=?", (name,))
             counts = Counter(lines)
             for i, line in enumerate(lines, 1):
-                if not line.strip() or line.startswith("[已过期]") or expired(line):
+                if not line.strip() or line.startswith(("[已过期]", "[反馈 #")) or expired(line):
                     continue
                 match = re.search(r"【截至 (\d{4}-\d{2}-\d{2})】", line)
                 expires = None
@@ -240,6 +240,8 @@ async def maintain(store):
             await drain(store)
             files(store)
             store.index_warning = ""
+            from runtime import success
+            success()
         except (sqlite3.Error, OSError):
             store.index_warning = "索引更新中断，稍后重试"
         await asyncio.sleep(5)
@@ -273,6 +275,8 @@ def resolve(store, row, cache):
         if not lines or not 1 <= row["line"] <= len(lines):
             return None
         text = store.clean(lines[row["line"] - 1])
+        if text.startswith("[反馈 #"):
+            return None
         when = datetime.fromtimestamp(int(row["stamp"].split(":")[1]) / 1e9).isoformat(
             timespec="minutes"
         )

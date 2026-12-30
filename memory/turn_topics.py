@@ -1,13 +1,18 @@
 """本机短期兴趣索引。保留逐条证据，聚合时重新校验，永不作为联网授权。"""
 
+from contextlib import nullcontext
 import json
 import re
 from datetime import date, datetime, timedelta
 
 from core.next_steps import prepare
 from recall import signature
+from memory import followup_state as state
+from memory.followup_state import canonical
 
-SCHEMA = """
+SCHEMA = (
+    state.SCHEMA
+    + """
 CREATE TABLE IF NOT EXISTS turn_topics(
  mid INTEGER, sid INTEGER, source TEXT, topic TEXT, key TEXT, preference INTEGER,
  goal INTEGER, due TEXT, stamp REAL, choices TEXT, PRIMARY KEY(mid,key));
@@ -23,11 +28,12 @@ CREATE TRIGGER IF NOT EXISTS remove_turn_topic AFTER DELETE ON messages BEGIN
  DELETE FROM turn_topics WHERE mid=old.id;
 END;
 """
+)
 PREFERENCE = r"喜欢|偏好|关注|对.+感兴趣|感兴趣"
 GOAL = r"计划|打算|准备|想要|想学|想去|要去|我要|在学|正在研究|正在学习|正在|得去|需要|想跟进|想了解"
 WHEN = r"今天|明天|后天|下周[一二三四五六日天]|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}月\d{1,2}[日号]"
 JOB = re.compile(
-    r"(表弟|表妹|堂弟|堂妹|弟弟|妹妹|哥哥|姐姐|朋友|同事|我)?(?:最近|正在|在|想|准备|打算|开始|帮忙|帮)*(?:找工作|求职|找岗位)"
+    r"(表弟|表妹|堂弟|堂妹|弟弟|妹妹|哥哥|姐姐|朋友|同事|我)?(?:的|最近|正在|在|想|准备|打算|开始|帮忙|帮)*(?:找工作|求职|找岗位)"
 )
 SKIP = re.compile(
     r"比如|举例|假设|如果|转述|提醒我|不要|不再|不想|不喜欢|没打算|不用|取消|别推|已完成|搞定了|[“”「」]"
@@ -51,20 +57,13 @@ def _eligible(store, text: str) -> bool:
     )
 
 
-def canonical(topic: str) -> str:
-    return (
-        re.sub(r"\s+", "", topic)
-        .casefold()
-        .replace("求职", "找工作")
-        .replace("找岗位", "找工作")
-    )
-
-
 def extract(text: str, day: date) -> list[dict]:
     from discovery import parse_date
 
     if (
         SKIP.search(text)
+        or state.INDIRECT.search(text)
+        or re.search(state.STOP, text)
         or len(text) > 800
         or re.search(
             r"(?:需要|希望|想请|想让|要求)你|找工作(?:吗|了没)|没有在|不准备|不打算|不用管|不感兴趣|不需要|不打扰|已解决|有没有|想不想|是否|你喜欢|你需要",
@@ -150,7 +149,10 @@ def extract(text: str, day: date) -> list[dict]:
 def ingest(store, stamp: float) -> tuple[int, bool]:
     from discovery import state_get, state_set
 
-    cursor = max(int(state_get(store, k, "0")) for k in ("turn_cursor", "clear_cursor"))
+    clear = int(state_get(store, "clear_cursor", "0"))
+    legacy = int(state_get(store, "turn_cursor", "0"))
+    # 历史游标前的发言只回放停止信号，避免把用户已纠正的兴趣重新写入。
+    cursor = max(clear, int(state_get(store, "followup_cursor_v1", "0")))
     rows = store.rows(
         """SELECT m.id,m.sid,m.content,t.created FROM messages m
         JOIN message_time t ON t.id=m.id WHERE m.role='user' AND m.id>?
@@ -160,15 +162,16 @@ def ingest(store, stamp: float) -> tuple[int, bool]:
     if not rows:
         return 0, False
     extracted = 0
-    with store.db:
-        store.db.execute("BEGIN IMMEDIATE")
+    with nullcontext() if store.db.in_transaction else store.db:
+        if not store.db.in_transaction:
+            store.db.execute("BEGIN IMMEDIATE")
         for r in rows:
             mid, sid, text = r["id"], r["sid"], r["content"]
             try:
                 when = datetime.fromisoformat(r["created"])
             except (ValueError, TypeError):
                 continue
-            if stamp - when.timestamp() > 14 * 86400 or not _eligible(store, text):
+            if stamp - when.timestamp() > 21 * 86400 or not _eligible(store, text):
                 continue
             source = signature(f"会话 {sid} · 消息 {mid}", text)
             if store.rows(
@@ -182,26 +185,12 @@ def ingest(store, stamp: float) -> tuple[int, bool]:
                 mid,
             ):
                 continue
-            # 明确撤销或完成时，清理此前的同名候选。保留原发言和联网设置。
-            correction = re.fullmatch(
-                r"(?:我)?(?:不再关注|不喜欢|取消|不用跟进|别再推荐)(.{2,24}?)(?:了)?[。！]?",
-                text,
-            )
-            if correction:
-                store.db.execute(
-                    "DELETE FROM turn_topics WHERE key=?", (canonical(correction[1]),)
-                )
-                continue
-            finished = re.fullmatch(
-                r"(表弟|表妹|堂弟|堂妹|弟弟|妹妹|哥哥|姐姐|朋友|同事|我)(?:已经|已)?找到工作了?[。！]?",
-                text,
-            )
-            if finished:
-                store.db.execute(
-                    "DELETE FROM turn_topics WHERE key=?", (finished[1] + "找工作",)
-                )
+            text = state.signals(store, sid, text, when, mid, source)
+            if mid <= legacy or stamp - when.timestamp() > 14 * 86400:
                 continue
             for item in extract(text, when.date()):
+                if state.blocked(store, item["topic"], stamp):
+                    continue
                 extracted += 1
                 store.db.execute(
                     "INSERT OR IGNORE INTO turn_topics VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -218,21 +207,15 @@ def ingest(store, stamp: float) -> tuple[int, bool]:
                         json.dumps(item["choices"], ensure_ascii=False),
                     ),
                 )
-        state_set(store, "turn_cursor", rows[-1]["id"])
+        state_set(store, "turn_cursor", max(legacy, rows[-1]["id"]))
+        state_set(store, "followup_cursor_v1", rows[-1]["id"])
     return extracted, len(rows) == 64
 
 
 def aggregate(store, stamp: float) -> list[dict]:
     from discovery import valid_evidence
 
-    blocked = {
-        canonical(r["topic"])
-        for r in store.rows(
-            """SELECT topic FROM discovery_muted WHERE until>?
-        UNION SELECT topic FROM discovery_interests WHERE status IN ('paused','rejected','removed')""",
-            stamp,
-        )
-    }
+    blocked = state.muted(store, stamp)
     groups = {}
     for row in store.rows(
         """SELECT t.*,m.content FROM turn_topics t JOIN messages m ON m.id=t.mid
@@ -240,8 +223,12 @@ def aggregate(store, stamp: float) -> list[dict]:
         stamp - 14 * 86400,
         stamp,
     ):
-        if row["key"] in blocked or not valid_evidence(
-            store, dict(sid=row["sid"], mid=row["mid"], quote=row["content"]), {}
+        if (
+            state.pair(row["key"]) in blocked
+            or state.blocked(store, row["topic"], stamp)
+            or not valid_evidence(
+                store, dict(sid=row["sid"], mid=row["mid"], quote=row["content"]), {}
+            )
         ):
             continue
         group = groups.setdefault(row["key"], dict(row, mids=[], weight=0))

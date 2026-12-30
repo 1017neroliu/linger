@@ -229,7 +229,7 @@ def tables(db):
     return [
         x[0]
         for x in db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'recall_*' AND name NOT IN ('task_checkpoints','task_recovery','recipe_usage','recipe_dismissed','improvement_tasks')"
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'recall_*' AND name NOT IN ('decision_events','decision_sources','help_turns','help_evidence','source_trials','linger_migrations','task_checkpoints','task_recovery','recipe_usage','recipe_dismissed','improvement_tasks')"
         )
     ]
 
@@ -305,6 +305,8 @@ def restore(blob, password, target, *, ledger=()):
             data = doc["data"]
             allowed = set(tables(db))
             optional = {
+                "decision_settings",
+                "ics_source", "ics_events",
                 "usage_context",
                 "pi_meter",
                 "failure_details",
@@ -322,6 +324,8 @@ def restore(blob, password, target, *, ledger=()):
                 "memory_anchors",
                 "turn_topics",
                 "proactive_sent",
+                "followup_state", "followup_sources",
+                "proactive_review", "proactive_trial", "proactive_steps", "proactive_activity",
                 "discovery_config",
                 "discovery_state",
                 "discovery_interests",
@@ -330,6 +334,8 @@ def restore(blob, password, target, *, ledger=()):
                 "discovery_muted",
                 "discovery_usage",
             }
+            from core import goal_service
+            optional |= goal_service.TABLES
             optional |= conversation.TABLES | progress.TABLES | {"knowledge_links"} | workflows.TABLES | experience.TABLES | execution.TABLES
             allowed -= optional
             if (
@@ -376,6 +382,8 @@ def restore(blob, password, target, *, ledger=()):
             replay(store, ledger)
             # 恢复到另一台设备后必须重新确认定时联网和模型选择。
             db.execute("UPDATE discovery_config SET enabled=0")
+            db.execute("UPDATE proactive_trial SET enabled=0")
+            db.execute("UPDATE proactive_review SET queued=0")
             db.execute("DELETE FROM discovery_state WHERE key GLOB 'news_watch_*'")
             db.execute("DELETE FROM capability_checks")
             db.execute("DELETE FROM model_roles WHERE role IN ('compress','router','rerank','embed','extract','batch_extract','auto_save')")

@@ -4,7 +4,7 @@ import asyncio
 import fnmatch
 from pathlib import Path
 import re
-import secrets
+from core import decision_events
 import shlex
 import tempfile
 import time
@@ -120,21 +120,15 @@ def readonly(root, files, command):
 async def approve(run, tool, detail):
     from agent import Declined, APPROVAL_TIMEOUT
 
-    token = secrets.token_urlsafe()
-    future = asyncio.get_running_loop().create_future()
-    run.pending[token] = future
     run.send("state", "等待确认")
-    run.send("approval", dict(token=token, tool=tool, args=detail))
     try:
-        if not await asyncio.wait_for(future, APPROVAL_TIMEOUT):
+        if not await decision_events.ask(run, dict(tool=tool, args=detail), APPROVAL_TIMEOUT):
             raise Declined("已拒绝，未执行")
     except asyncio.TimeoutError:
         raise Declined("授权超时，未执行") from None
-    finally:
-        run.pending.pop(token, None)
-        run.send("close", None)
 
 
+@decision_events.tracked
 async def local(run, text):
     from pi_bridge import paths, workspace
     from core import conversation, file_access
@@ -219,6 +213,7 @@ async def local(run, text):
             await approve(run, "pi_edit", {"文件": str(root / rel), "变更": body})
             if grant(s, sid) is not row:
                 raise ValueError("授权已变化，请重新指定目录")
+            decision_events.start("pi_edit")
             run.inflight = "新建文件"
             workspace.apply(root, rel, s.root, None, body)
             run.effects.append("已新建文件")
@@ -235,6 +230,7 @@ def scoped(store, sid):
     return bool(linked and linked["path"])
 
 
+@decision_events.tracked
 async def model_tool(run, name, args):
     """授权根与手输指令复用执行器，读取结果分享给模型前单独核对。"""
     fields = {"read": {"name"}, "write": {"name", "content"}, "shell": {"command"}}

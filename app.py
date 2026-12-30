@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, HttpUrl
 
-from core import local_files, json_lines, file_access
+from core import local_files, json_lines, file_access, self_help, decision_events
 import assistant_feed
 import discovery
 import json
@@ -25,12 +25,11 @@ from memory import graph, rerank, embeddings, service_profiles
 from memory import facts, forget, summaries
 import stage3
 import stage4
-import studio
 from agent import Run, dump, memory_request as agent_memory_request
 from jobs import Jobs
 from presence import Presence
 from stage2 import lifecycle, routes
-from storage import Store, atomic, now as db_time
+from storage import Store, now as db_time
 
 BASE = Path(__file__).parent
 
@@ -54,6 +53,8 @@ class Probe(BaseModel):
 
 
 class Chat(BaseModel):
+    help_id: str = Field(default="",max_length=48)
+    help_event_id: str = Field(default="",max_length=100)
     quick_reads: bool = False
     ask_extra_memory: bool = False
     unified: bool = False
@@ -104,11 +105,15 @@ class Decision(BaseModel):
     token: str
     accept: bool
     unattended: bool = False
+    offline: bool = False
 
 
 def create_app(root=None):
     db = Store(root or os.getenv("LINGER_DATA", BASE / "data"))
-    jobs = Jobs(db)
+    import runtime
+    with runtime.owner(db.root):
+        decision_events.restart(db)
+        jobs = Jobs(db)
     app = FastAPI(
         docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifecycle(jobs)
     )
@@ -118,6 +123,9 @@ def create_app(root=None):
     if missing_tools():
         db.audit(None, "启动自检", "缺失核心工具 · " + ",".join(missing_tools()))
     routes(app, jobs)
+    from core import calendar_local
+    calendar_local.routes(app, db)
+    self_help.routes(app, db)
     facts.routes(app, db)
     summaries.routes(app, db)
     model_roles.routes(app, db)
@@ -128,6 +136,7 @@ def create_app(root=None):
     experience.routes(app, db)
     execution.routes(app, db)
     receipts.routes(app, db)
+    decision_events.routes(app, db)
     intent.routes(app, db)
     plan_review.routes(app, db)
     progress.routes(app, db)
@@ -258,7 +267,20 @@ def create_app(root=None):
             "SELECT h.id,h.role,h.content,d.card,mm.provider AS meta_provider,mm.label AS meta_label,fd.detail AS failure FROM chat_history h LEFT JOIN failure_details fd ON fd.mid=h.id LEFT JOIN decisions d ON d.mid=h.id LEFT JOIN message_meta mm ON mm.mid=h.id WHERE h.sid=? OR h.sid IN (SELECT child FROM conversation_projects WHERE parent=?) ORDER BY h.id",
             sid,sid,
         )
+        help_messages = {item["result"] for item in db.rows(
+            "SELECT result FROM audit WHERE sid=? AND action='查询联网确认设置'", sid
+        )}
+        previous_user = None
+        self_help.history(db, sid, rows)
         for row in rows:
+            if row["role"] in ("help_question", "help_result"):
+                row["role"] = "user" if row["role"] == "help_question" else "assistant"
+            if row["role"] == "user":
+                previous_user = str(row["id"])
+            elif row["role"] == "assistant":
+                if previous_user in help_messages and row["meta_provider"] == "offline":
+                    row["open_read_settings"] = True
+                previous_user = None
             if row["role"] in ("path_question", "path_result"):
                 row["role"] = "user" if row["role"] == "path_question" else "assistant"
             if detail := row.pop("failure"):
@@ -281,6 +303,8 @@ def create_app(root=None):
             ).fetchone()
             if feedback:
                 row["feedback"] = dict(feedback)
+            if row["role"] == "assistant" and (used := experience.rule_sources(db, row["id"])):
+                row["rule_sources"] = used
         return rows
 
     @app.get("/api/context/{sid}")
@@ -475,11 +499,8 @@ def create_app(root=None):
             raise HTTPException(409, "记忆已变化，请重新打开")
         if db.clean(n.content) != n.content:
             raise HTTPException(400, "请移除敏感信息")
-        if n.name == "MEMORY.md":
-            studio.retire(db, notes[n.name], n.content)
-        db.exclude_replaced(notes[n.name], n.content)
-        atomic(db.memory / n.name, n.content)
-        db.audit(None, n.name, "手动编辑")
+        from memory.revisions import replace_note
+        replace_note(db, n.name, n.original, n.content)
         return True
 
     @app.post("/api/decision")
@@ -487,6 +508,10 @@ def create_app(root=None):
         for run in active.values():
             future = run.pending.get(d.token)
             if future and not future.done():
+                if d.offline:
+                    if d.accept or d.unattended or getattr(run, "web_token", None) != d.token:
+                        raise HTTPException(409, "仅可拒绝当前网页请求并离线继续")
+                    run.offline_requested = True
                 if d.accept and d.unattended:
                     from core import recovery
                     if not getattr(run, "recovery_spec", None):
@@ -494,14 +519,18 @@ def create_app(root=None):
                     try:
                         recovery.enqueue(run)
                     except ValueError as exc:
+                        decision_events.submitted(future, False)
                         future.set_result(False)
                         raise HTTPException(409, str(exc)) from exc
+                decision_events.submitted(future, d.accept)
                 future.set_result(d.accept)
                 return True
         raise HTTPException(409, "确认已失效")
 
     @app.post("/api/chat")
     async def chat(c: Chat, request: Request):
+        help_id = self_help.resolve(db, c)
+        turn = intent.from_chat(c, db, help_id=help_id)
         sid = c.sid
         text = c.text.strip()
         routing = None
@@ -536,8 +565,16 @@ def create_app(root=None):
         path_check = None
         question = None
         selected_provider = c.provider
+        help_card = None
+        if help_id:
+            help_card = self_help.answer(db, c, help_id)
+            question = 'self_help'
+            c.answer_only = True
+            c.provider = 'offline'
+            main_role = False
         if (
             c.unified
+            and not turn.guarded and not c.answer_only
             and not (c.literal or c.project or c.resume or c.review or c.continuation)
             and not attachment_request
             and not text.startswith(
@@ -574,6 +611,12 @@ def create_app(root=None):
                     db.clean(str(exc))[:160],
                 )
                 raise HTTPException(400, str(exc)) from exc
+        # 独立查看记忆无需解析主力模型或检查自动路由配置。
+        if text == "/记忆" and not (
+            c.answer_only or c.project or c.resume or c.attachments or c.review or c.continuation
+        ):
+            c.provider = "offline"
+            main_role = False
         if c.provider == "auto":
             routing = model_roles.settings(db)
             if not routing["routing"] or (
@@ -587,6 +630,18 @@ def create_app(root=None):
                 raise HTTPException(409, "请先指定主力模型或传入具体会话模型")
         if db.provider_kind(c.provider) is None:
             raise HTTPException(400, "模型配置不存在")
+        comparison = None
+        if text.startswith('/资料对照') and not c.literal:
+            attribute = text.removeprefix('/资料对照 ').strip()
+            if (len(c.attachments) != 3 or len(pending) != 3 or c.simulate or c.project
+                    or c.resume or c.answer_only or c.review or c.continuation or path_check
+                    or text != '/资料对照 ' + attribute or not 1 <= len(attribute) <= 100
+                    or '\n' in attribute or db.clean(attribute) != attribute
+                    or any(row['kind'] != 'text' or not row['text'].strip() or len(row['text']) > 2000 for row in pending)):
+                raise HTTPException(400, '请仅附三份各不超过 2000 字的文本，并输入 /资料对照 属性名')
+            if db.provider_kind(c.provider) == 'offline':
+                raise HTTPException(400, '资料对照需要先选择可调用工具的模型，确认前不分享资料')
+            comparison = (attribute, tuple(c.attachments))
         if sid and conversation.parent(db.db,sid)!=sid:
             raise HTTPException(409,"请打开所属对话")
         binding = conversation.binding(db.db,sid)
@@ -594,9 +649,11 @@ def create_app(root=None):
         if c.unified:
             if c.origin_sid or c.server_path:
                 raise HTTPException(400,"不支持旧版会话交接参数")
-            if c.auto_route and not (attachment_request or path_check or c.answer_only or c.project or c.resume or c.attachments or c.review or c.continuation):
+            if c.auto_route and not turn.guarded and not (attachment_request or path_check or c.answer_only or c.project or c.resume or c.attachments or c.review or c.continuation):
                 try:
-                    c.project, routed = conversation.route(db, sid, text)
+                    c.project, routed = conversation.route(db, sid, text, turn=turn)
+                    if c.project:
+                        turn = intent.from_chat(c, db)
                 except HTTPException as exc:
                     db.audit(sid or None,"请求 "+request.state.trace+" · 路由",db.clean(str(exc.detail))[:160])
                     raise
@@ -650,6 +707,8 @@ def create_app(root=None):
             intent.validate_resume(db,c.continuation,sid,text)
         if c.resume and c.attachments:
             raise HTTPException(400, "续写时不能添加新附件")
+        if not text and help_card:
+            text = help_card["title"]
         if not text and not pending:
             raise HTTPException(400, "请输入内容或添加附件")
         if not text and pending:
@@ -660,6 +719,11 @@ def create_app(root=None):
             raise HTTPException(400, "请输入内容并移除敏感信息")
         if c.resume and (not sid or db.provider_kind(c.provider) == "offline"):
             raise HTTPException(400, "请在原会话中选择模型后续写")
+        if c.unified and not (c.project or c.answer_only or c.resume or path_check) and "提醒" in text:
+            try:
+                conversation.setting(text)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
         if not sid:
             title = text[:28] or (pending[0]["name"][:28] if pending else "附件")
             sid = db.db.execute(
@@ -689,17 +753,19 @@ def create_app(root=None):
         else:
             # 授权目录的本地指令存入项目分支，避免正文随普通聊天和记忆索引外发。
             root_sid=None
-            if not attachment_request and not path_check and c.unified and c.auto_route and not c.attachments and (text.startswith(('/命令 ','/读取 ','/写入 ')) or re.fullmatch(r'(?:ls|pwd|date|find|grep)(?:\s+.*)?',text)):
+            if not turn.guarded and not attachment_request and not path_check and c.unified and c.auto_route and not c.attachments and (text.startswith(('/命令 ','/读取 ','/写入 ')) or re.fullmatch(r'(?:ls|pwd|date|find|grep)(?:\s+.*)?',text)):
                 focus=conversation.current(db.db,sid)
                 if focus and focus['path']:
                     root_sid,sid=sid,focus['sid']
             run = Run(db, sid, jobs)
+            run.turn = turn
             run.ask_extra_memory = c.ask_extra_memory
-            run.quick_reads = c.quick_reads
+            run.quick_reads = c.quick_reads if "quick_reads" in c.model_fields_set else None
             run.root_sid = root_sid
             run.main_role = main_role
             run.path_check = path_check
             run.question = question
+            run.help_card = help_card
             run.selected_provider = selected_provider
             if routing and not (
                 c.attachments
@@ -710,6 +776,7 @@ def create_app(root=None):
                 or text.startswith("/")
             ):
                 run.routing = routing
+        run.reported_quick_reads = c.quick_reads if "quick_reads" in c.model_fields_set else None
         run.unified = c.unified and c.auto_route and not c.attachments
         run.reviewed_plan = c.review
         run.answer_only = c.answer_only
@@ -735,9 +802,24 @@ def create_app(root=None):
             run.resuming = True
             db.audit(sid, "断点续写", "用户发起")
         else:
-            mid = db.add(sid, "path_question" if path_check else "user", text)
+            mid = db.add(sid, "help_question" if help_card else "path_question" if path_check else "user", text)
             run.goal_mid = mid
-            if not path_check and run.unified and not c.project and not c.simulate and not run.root_sid and not c.answer_only and not text.startswith("/") and db.provider_kind(c.provider)!="offline":
+            run.comparison = comparison
+            turn.compare(db, sid)
+            if 'one_turn' in turn.restrictions and not c.project and not path_check:
+                from memory import personal
+                personal.exclude_command(db, sid, text)
+            if not (path_check or question or c.project or c.attachments or c.simulate or run.root_sid or c.answer_only or c.review or c.continuation):
+                from core import goal_chat, mail_draft
+                if db.provider_kind(c.provider) == 'offline':
+                    run.goal_reply = mail_draft.handle(db, sid, mid, db.clean(text))
+                # 指名的提醒始终交给日程。只有没有指定对象的改期才可能属于当前目标。
+                move = turn.setting and turn.setting[0] == 'move' and not turn.setting[1]['id']
+                if not getattr(run, 'goal_reply', None) and (not turn.guarded or turn.task in ('reference', 'draft')) and (not turn.setting or move):
+                    run.goal_reply = goal_chat.handle(db, sid, mid, db.clean(text))
+                if getattr(run, "goal_reply", None):
+                    jobs.stop_revoked_goals()
+            if not getattr(run, "goal_reply", None) and not turn.guarded and not turn.setting and 'one_turn' not in turn.restrictions and not path_check and run.unified and not c.project and not c.simulate and not run.root_sid and not c.answer_only and not text.startswith("/") and db.provider_kind(c.provider)!="offline":
                 from memory import candidates
                 if not agent_memory_request(text) and not conversation.setting(text):
                     candidates.enqueue(db,mid,sid,text)
@@ -769,7 +851,7 @@ def create_app(root=None):
                     outcome = "done"
             finally:
                 presence.update(run, outcome)
-                if outcome == "done" and not c.project and not text.startswith("/"):
+                if outcome == "done" and not help_card and not c.project and not text.startswith("/"):
                     app.state.turn_finished.set()
                 task.cancel()
                 if task.done():

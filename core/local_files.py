@@ -17,7 +17,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from core import session_root, file_access
+from core import session_root, file_access, decision_events
 from pi_bridge import paths, preview, workspace
 from storage import atomic
 
@@ -632,6 +632,7 @@ def summary(docs):
     return "\n\n".join(result)
 
 
+@decision_events.tracked
 async def execute(run, request):
     from agent import model
 
@@ -659,6 +660,7 @@ async def execute(run, request):
         recheck(run, targets, modes)
         remember(store, run.sid, root, results)
         store.audit(run.sid, "本机目录检索", f"{op} · {len(results)} 项")
+        decision_events.finish("path_check")
         if request.analysis and 0 < len(results) <= MAX_FILES:
             analysis = await execute(
                 run, Request("analyze", tuple(results), request.analysis)
@@ -709,6 +711,7 @@ async def execute(run, request):
         # 跨目录选择保持文件集合，不把共同祖先扩大为新的读取范围。
         remember(store, run.sid, versions[0], list(targets), list(targets))
     store.audit(run.sid, "本机文件读取", f"{op} · {len(docs)} 份")
+    decision_events.finish("path_check")
     if op != "analyze" or run.kind == "offline":
         run.provider = run.kind = "offline"
         run.send("local", None)
@@ -745,6 +748,7 @@ async def execute(run, request):
         ),
         dict(role="user", content=payload),
     ]
+    decision_events.start("share_result")
     run.model_requested = True
     run.send("state", "思考中")
     chunks = []

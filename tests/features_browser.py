@@ -5,7 +5,6 @@
 """
 
 import asyncio
-import sys
 import tempfile
 from pathlib import Path
 import uvicorn

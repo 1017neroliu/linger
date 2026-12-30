@@ -4,6 +4,7 @@ import re
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from .execution import LABELS, Execution, READS
+from .turn_request import TurnRequest as TurnRequest, from_chat as from_chat, interpret as interpret, guard
 
 
 class Request(BaseModel):
@@ -19,6 +20,8 @@ QUOTED = re.compile(r"[「“《`\"]([\w-][\w .-]{0,119})[」”》`\"]")
 
 
 def infer(goal, available):
+    if guard(goal)[0]:
+        return dict(goal=goal, operations=[], files=[], output="", warnings=["仅讨论或待澄清，未选择执行步骤"], receipts=[])
     operations = set()
     inputs = []
     outputs = []

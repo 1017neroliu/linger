@@ -168,15 +168,6 @@ body #examples .ideaActions .primary,
 #today strong {
   font-size: 13px;
 }
-#today .compact {
-  padding: 10px;
-  background: var(--paper);
-  margin-top: 10px;
-}
-#today .ideaActions button {
-  font-size: 12px;
-  padding: 5px;
-}
 #inboxView,
 #sideDraft {
   width: min(460px, 40vw);
@@ -204,10 +195,9 @@ body #examples .ideaActions .primary,
 }
 .entry {
   margin: 8px 0;
+  cursor: pointer;
 }
-.entry.unread {
-  border-left: 3px solid var(--accent);
-}
+.entryDetails { cursor: auto; }
 .entry button.entryTitle {
   display: block;
   width: 100%;
@@ -263,9 +253,7 @@ body #examples .ideaActions .primary,
   overflow: hidden;
   background: var(--panel);
   color: var(--ink);
-  box-shadow: 0 24px 80px rgb(0 0 0 / 42%);
 }
-.diagramViewer::backdrop { background: rgb(3 9 16 / 76%); backdrop-filter: blur(5px); }
 .diagramViewerHead {
   display: flex;
   align-items: center;
@@ -286,7 +274,7 @@ body #examples .ideaActions .primary,
   color: var(--ink);
 }
 .diagramViewerActions button:hover { border-color: var(--accent); color: var(--accent); }
-.diagramViewerActions output { min-width: 48px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.diagramViewerActions output { min-width: 48px; text-align: center; color: var(--ink); font-variant-numeric: tabular-nums; }
 .diagramViewerStage {
   position: relative;
   height: calc(100% - 58px);
@@ -407,8 +395,7 @@ body #examples .lead button {
   padding: 4px 8px;
   background: transparent;
 }
-#intro .ideaActions button,
-#today .ideaActions button {
+#intro .ideaActions button {
   min-width: 0;
   width: auto;
 }
@@ -491,10 +478,19 @@ body #examples .lead button {
 .discoveryReason {
   color: var(--muted);
 }
-.discoveryOff {
-  color: var(--muted);
-  font-weight: 600;
+.discoveryBlock:has(> .discoveryOff) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin: var(--s4) 0;
+  padding: var(--s3) 0;
+  border: 0;
+  border-top: 1px solid var(--edge);
+  border-radius: 0;
+  background: transparent;
 }
+.discoveryOff { color: var(--muted); font-size: var(--label); }
 .discoveryInterest details p {
   font-size: 12px;
   color: var(--muted);
@@ -504,10 +500,6 @@ body #examples .lead button {
   gap: 6px;
   flex-wrap: wrap;
   margin: 0 0 10px;
-}
-.inboxFilters button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-primary, #001926);
 }
 .inboxNotice {
   min-height: 0;
@@ -524,14 +516,12 @@ body #examples .lead button {
 
 /* 点子生成与结果共享同一面板，进度条只表示请求仍在进行。 */
 .ideaGeneration {
-  padding: 16px;
-  border: 1px solid var(--edge);
-  border-radius: 14px;
-  background: var(--wash);
+  padding-bottom: var(--s4);
+  border-bottom: 1px solid var(--edge);
   overflow-wrap: anywhere;
 }
+.ideaGeneration p:empty { display: none; }
 .ideaGenerationHead,
-.ideaGenerationHead strong,
 .ideaGenerationInfo {
   display: flex;
   align-items: center;
@@ -541,11 +531,6 @@ body #examples .lead button {
 .ideaGenerationHead,
 .ideaGenerationInfo {
   justify-content: space-between;
-}
-.ideaGenerationHead .lineIcon {
-  color: var(--accent);
-  width: 20px;
-  height: 20px;
 }
 .ideaGeneration p {
   margin: 8px 0 0;
@@ -564,9 +549,6 @@ body #examples .lead button {
   height: 8px;
   margin: 12px 0;
   accent-color: var(--accent);
-}
-.ideaSectionTitle {
-  margin-top: 20px;
 }
 .allIdeas + .discoveryHost {
   margin-top: 20px;
@@ -675,3 +657,10 @@ body #examples .lead button {
   .storyCover { width:100%; aspect-ratio: 2 / 1; }
   .storyByline time { margin-left:0; }
 }
+
+/* 滚动新闻与每日精选共用推荐区域，标题直达原报道。 */
+.discoveryNews { margin-bottom: var(--s4); text-align: left; }
+.discoveryNews .recommendationToolbar { margin: 0; color: var(--ink); font-size: var(--body); }
+.discoveryNews a { display: grid; gap: var(--s1); padding: var(--s2) 0; color: var(--ink); text-decoration: none; line-height: 1.55; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; }
+.discoveryNews a:is(:focus-visible, :hover) span { text-decoration: underline; color: var(--accent); }
+.discoveryNews small { color: var(--muted); font-size: var(--label); }

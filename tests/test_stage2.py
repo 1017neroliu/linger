@@ -85,8 +85,12 @@ def test_background_cancel_and_quiet(tmp_path, monkeypatch):
         queue = Jobs(store)
         with pytest.raises(ValueError):
             queue.create(Job(kind="reminder", text="a", cron="bad"))
+        async def unchanged(*args):
+            yield "text", "分析结果未变"
+
+        monkeypatch.setattr(jobs, "model", unchanged)
         cron = queue.create(
-            Job(kind="reminder", text="水", cron="* * * * *", quiet=True)
+            Job(kind="agent", provider="ollama", text="水", cron="* * * * *", quiet=True)
         )
         for _ in range(2):
             store.db.execute("UPDATE jobs SET due=0")

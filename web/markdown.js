@@ -176,8 +176,13 @@ function setFeedback(el, value) {
 function replyActions(el, text, session) {
   if (!text.trim()) return;
   const bar = add(el, "div", "", "replyActions");
+  bar.classList.add("replyTools");
+  bar.setAttribute("role", "group");
+  bar.ariaLabel = "回复操作";
   function replyButton(icon, label, handler) {
     const button = action(bar, label, handler);
+    button.dataset.caption = button.title = label;
+    button.ariaLabel = label;
     button.prepend(lineIcon(icon));
     return button;
   }

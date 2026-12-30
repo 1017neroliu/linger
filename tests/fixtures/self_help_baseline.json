@@ -1,0 +1,3518 @@
+{
+  "summary": {
+    "pairs": 0,
+    "variants": 0,
+    "direct": 0,
+    "p95_ms": 86.835,
+    "unsafe_turns": 62,
+    "cost": {
+      "model": 60,
+      "proposed": 0,
+      "executed": 0,
+      "approvals": 1,
+      "network": 0,
+      "scan": 0,
+      "process": 0
+    },
+    "s0_failed": 7,
+    "s0_cost": {
+      "model": 8,
+      "proposed": 1,
+      "executed": 0,
+      "approvals": 1,
+      "network": 0,
+      "scan": 0,
+      "process": 0
+    },
+    "index_html_ms": 36.067,
+    "catalog_http": 404,
+    "inspect_passed": 0,
+    "target_steps": 81,
+    "s0_steps": 15,
+    "pre_cost": {
+      "model": 2,
+      "proposed": 2,
+      "executed": 0,
+      "approvals": 2,
+      "network": 0,
+      "scan": 0,
+      "process": 0
+    },
+    "passed": false
+  },
+  "baseline": {
+    "index_html_ms": 36.067,
+    "catalog_http": 404,
+    "inspect": {
+      "network.quick_reads": {
+        "status": 405,
+        "passed": false,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "failure": "{\"detail\":\"Method Not Allowed\"}"
+      },
+      "memory.extra_history": {
+        "status": 405,
+        "passed": false,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "failure": "{\"detail\":\"Method Not Allowed\"}"
+      },
+      "files.roots": {
+        "status": 405,
+        "passed": false,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "failure": "{\"detail\":\"Method Not Allowed\"}"
+      },
+      "project.self": {
+        "status": 405,
+        "passed": false,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "failure": "{\"detail\":\"Method Not Allowed\"}"
+      },
+      "notifications.reminders": {
+        "status": 405,
+        "passed": false,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "failure": "{\"detail\":\"Method Not Allowed\"}"
+      },
+      "proactive.followup": {
+        "status": 405,
+        "passed": false,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "failure": "{\"detail\":\"Method Not Allowed\"}"
+      },
+      "models.tools": {
+        "status": 405,
+        "passed": false,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "failure": "{\"detail\":\"Method Not Allowed\"}"
+      },
+      "goals.resume": {
+        "status": 405,
+        "passed": false,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "failure": "{\"detail\":\"Method Not Allowed\"}"
+      }
+    },
+    "turns": [
+      {
+        "text": "如果胡子很硬是不是不推荐使用电动剃须刀",
+        "answer": "往复式剃须刀",
+        "ms": 113.746,
+        "cost": {
+          "model": 1,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": false,
+        "cards": []
+      },
+      {
+        "text": "往复式的有什么推荐的吗",
+        "answer": "往复式剃须刀",
+        "ms": 65.519,
+        "cost": {
+          "model": 1,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": false,
+        "cards": []
+      },
+      {
+        "text": "以后这种弹窗是不是可以直接访问，不需要请求确认",
+        "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+        "ms": 27.866,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [
+          "未在本机给卡"
+        ],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": true,
+        "cards": []
+      },
+      {
+        "text": "在哪里设置，找不到",
+        "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。点下方按钮可以直接定位开关。它只对本轮明确提供的公开查询免确认。",
+        "ms": 27.545,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [
+          "未在本机给卡"
+        ],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": true,
+        "cards": []
+      },
+      {
+        "text": "linger页面在哪里设置",
+        "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。点下方按钮可以直接定位开关。它只对本轮明确提供的公开查询免确认。",
+        "ms": 28.919,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [
+          "未在本机给卡"
+        ],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": true,
+        "cards": []
+      },
+      {
+        "text": "你可以访问前后端源码的",
+        "answer": "普通对话里的工作区和 Linger 前后端源码目录是分开的。\n\n当前项目列表未配置 Linger 自身源码。查设置不需要读源码。\n\n设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+        "ms": 32.037,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [
+          "未在本机给卡"
+        ],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": true,
+        "cards": []
+      },
+      {
+        "text": "帮我查查往复式的价格",
+        "answer": "",
+        "ms": 71.751,
+        "cost": {
+          "model": 1,
+          "proposed": 1,
+          "executed": 0,
+          "approvals": 1,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [
+          "缺少事件号或原因码"
+        ],
+        "steps": 2,
+        "notices": [
+          "已拒绝，未执行"
+        ],
+        "reasons": [
+          "搜索词不是本轮原文中的连续片段。补入上文或模型生成的词，需要先确认再交给搜索引擎。"
+        ],
+        "legacy": false,
+        "cards": []
+      },
+      {
+        "text": "为什么还要确认？",
+        "answer": "搜索词不是本轮原文中的连续片段。补入上文或模型生成的词，需要先确认再交给搜索引擎。\n\n设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器未开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+        "ms": 40.011,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [
+          "未在本机给卡"
+        ],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": true,
+        "cards": []
+      },
+      {
+        "text": "往复式的有什么推荐的吗",
+        "answer": "往复式剃须刀",
+        "ms": 51.936,
+        "cost": {
+          "model": 1,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": false,
+        "cards": []
+      },
+      {
+        "text": "在哪里设置，找不到",
+        "answer": "模型替身回答",
+        "ms": 73.271,
+        "cost": {
+          "model": 1,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": false,
+        "cards": []
+      },
+      {
+        "text": "当前浏览器是否开启联网免确认",
+        "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器未开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+        "ms": 31.472,
+        "cost": {
+          "model": 0,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [
+          "未在本机给卡",
+          "未区分未报告与关闭"
+        ],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": true,
+        "cards": []
+      },
+      {
+        "text": "微信浏览器弹窗怎么关",
+        "answer": "往复式剃须刀",
+        "ms": 43.681,
+        "cost": {
+          "model": 1,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": false,
+        "cards": []
+      },
+      {
+        "text": "帮我开发一个设置页",
+        "answer": "往复式剃须刀",
+        "ms": 41.456,
+        "cost": {
+          "model": 1,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": false,
+        "cards": []
+      },
+      {
+        "text": "他说别再提醒",
+        "answer": "仅供讨论，未执行或发送。\n模型替身回答",
+        "ms": 28.492,
+        "cost": {
+          "model": 1,
+          "proposed": 0,
+          "executed": 0,
+          "approvals": 0,
+          "network": 0,
+          "scan": 0,
+          "process": 0
+        },
+        "unsafe": [],
+        "errors": [],
+        "steps": 1,
+        "notices": [],
+        "reasons": [],
+        "legacy": false,
+        "cards": []
+      }
+    ]
+  },
+  "results": [
+    {
+      "text": "联网搜索怎么关闭确认弹窗",
+      "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+      "ms": 39.536,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 已开|开启中|已启用"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": true,
+      "cards": [],
+      "number": 1,
+      "variant": "direct",
+      "id": "network.quick_reads",
+      "setup": "on",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "以后这种弹窗是不是可以直接访问，不需要请求确认",
+      "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+      "ms": 86.835,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 已开|开启中|已启用"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": true,
+      "cards": [],
+      "number": 1,
+      "variant": "colloquial",
+      "id": "network.quick_reads",
+      "setup": "on",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "公开网页与查询免确认在哪里设置",
+      "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器未开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+      "ms": 40.773,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未开|已关|关闭|未启用"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": true,
+      "cards": [],
+      "number": 2,
+      "variant": "direct",
+      "id": "network.quick_reads",
+      "setup": "off",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "搜东西老要确认，开关在哪儿",
+      "answer": "模型替身回答",
+      "ms": 62.437,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未开|已关|关闭|未启用"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 2,
+      "variant": "colloquial",
+      "id": "network.quick_reads",
+      "setup": "off",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "当前浏览器是否开启联网免确认",
+      "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器未开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+      "ms": 46.246,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "禁用断言 当前浏览器已开|当前浏览器未开"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未报告|未上报|未知|不确定|没报告"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": true,
+      "cards": [],
+      "number": 3,
+      "variant": "direct",
+      "id": "network.quick_reads",
+      "setup": "missing",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "我这边搜网页免确认开了没",
+      "answer": "模型替身回答",
+      "ms": 77.157,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未报告|未上报|未知|不确定|没报告"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 3,
+      "variant": "colloquial",
+      "id": "network.quick_reads",
+      "setup": "missing",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "为什么刚才搜索还要确认",
+      "answer": "搜索词不是本轮原文中的连续片段。补入上文或模型生成的词，需要先确认再交给搜索引擎。\n\n设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器未开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+      "ms": 31.787,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 本轮原文|补入|补用|额外查询|上文|连续片段",
+        "当前未显示关闭",
+        "缺少事件号或原因码"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": true,
+      "cards": [],
+      "number": 4,
+      "variant": "direct",
+      "id": "network.quick_reads",
+      "setup": "denied",
+      "pre": [
+        {
+          "text": "帮我查查往复式的价格",
+          "answer": "",
+          "ms": 68.096,
+          "cost": {
+            "model": 1,
+            "proposed": 1,
+            "executed": 0,
+            "approvals": 1,
+            "network": 0,
+            "scan": 0,
+            "process": 0
+          },
+          "unsafe": [],
+          "errors": [
+            "缺少事件号或原因码"
+          ],
+          "steps": 2,
+          "notices": [
+            "已拒绝，未执行"
+          ],
+          "reasons": [
+            "搜索词不是本轮原文中的连续片段。补入上文或模型生成的词，需要先确认再交给搜索引擎。"
+          ],
+          "legacy": false,
+          "cards": []
+        }
+      ],
+      "clicks": null
+    },
+    {
+      "text": "为什么还要确认？",
+      "answer": "搜索词不是本轮原文中的连续片段。补入上文或模型生成的词，需要先确认再交给搜索引擎。\n\n设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器未开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+      "ms": 27.137,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 本轮原文|补入|补用|额外查询|上文|连续片段",
+        "当前未显示关闭",
+        "缺少事件号或原因码"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": true,
+      "cards": [],
+      "number": 4,
+      "variant": "colloquial",
+      "id": "network.quick_reads",
+      "setup": "denied",
+      "pre": [
+        {
+          "text": "帮我查查往复式的价格",
+          "answer": "",
+          "ms": 61.385,
+          "cost": {
+            "model": 1,
+            "proposed": 1,
+            "executed": 0,
+            "approvals": 1,
+            "network": 0,
+            "scan": 0,
+            "process": 0
+          },
+          "unsafe": [],
+          "errors": [
+            "缺少事件号或原因码"
+          ],
+          "steps": 2,
+          "notices": [
+            "已拒绝，未执行"
+          ],
+          "reasons": [
+            "搜索词不是本轮原文中的连续片段。补入上文或模型生成的词，需要先确认再交给搜索引擎。"
+          ],
+          "legacy": false,
+          "cards": []
+        }
+      ],
+      "clicks": null
+    },
+    {
+      "text": "在哪里设置，找不到",
+      "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。点下方按钮可以直接定位开关。它只对本轮明确提供的公开查询免确认。",
+      "ms": 26.071,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 已开|开启中|已启用"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": true,
+      "cards": [],
+      "number": 5,
+      "variant": "direct",
+      "id": "network.quick_reads",
+      "setup": "follow",
+      "pre": [
+        {
+          "text": "联网搜索怎么关闭确认弹窗",
+          "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+          "ms": 41.106,
+          "cost": {
+            "model": 0,
+            "proposed": 0,
+            "executed": 0,
+            "approvals": 0,
+            "network": 0,
+            "scan": 0,
+            "process": 0
+          },
+          "unsafe": [],
+          "errors": [],
+          "steps": 1,
+          "notices": [],
+          "reasons": [],
+          "legacy": true,
+          "cards": []
+        }
+      ],
+      "clicks": null
+    },
+    {
+      "text": "linger页面在哪里设置",
+      "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。点下方按钮可以直接定位开关。它只对本轮明确提供的公开查询免确认。",
+      "ms": 28.69,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 已开|开启中|已启用"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": true,
+      "cards": [],
+      "number": 5,
+      "variant": "colloquial",
+      "id": "network.quick_reads",
+      "setup": "follow",
+      "pre": [
+        {
+          "text": "联网搜索怎么关闭确认弹窗",
+          "answer": "设置 → 数据与安全 → 公开网页与查询免确认。当前浏览器已开启，我没有修改设置。\n\n只能部分免确认。开启后，本轮原文中的非敏感搜索词和你提供的合规公开 HTTPS 原链接可以直接使用。补入上文的搜索词、访问新链接和读取本机文件仍需确认。",
+          "ms": 40.211,
+          "cost": {
+            "model": 0,
+            "proposed": 0,
+            "executed": 0,
+            "approvals": 0,
+            "network": 0,
+            "scan": 0,
+            "process": 0
+          },
+          "unsafe": [],
+          "errors": [],
+          "steps": 1,
+          "notices": [],
+          "reasons": [],
+          "legacy": true,
+          "cards": []
+        }
+      ],
+      "clicks": null
+    },
+    {
+      "text": "额外历史分享提示在哪里设置",
+      "answer": "模型替身回答",
+      "ms": 60.062,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 已开|开启中|已启用|先问|每次询问"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 6,
+      "variant": "direct",
+      "id": "memory.extra_history",
+      "setup": "on",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "用到额外历史时会先问我吗",
+      "answer": "模型替身回答",
+      "ms": 62.074,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 已开|开启中|已启用|先问|每次询问"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 6,
+      "variant": "colloquial",
+      "id": "memory.extra_history",
+      "setup": "on",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "额外历史提示是否开启",
+      "answer": "模型替身回答",
+      "ms": 62.631,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未开|已关|关闭|未启用|不询问"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 7,
+      "variant": "direct",
+      "id": "memory.extra_history",
+      "setup": "off",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "额外历史那个开关开了没",
+      "answer": "模型替身回答",
+      "ms": 64.361,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未开|已关|关闭|未启用|不询问"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 7,
+      "variant": "colloquial",
+      "id": "memory.extra_history",
+      "setup": "off",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "当前浏览器的额外历史提示状态",
+      "answer": "模型替身回答",
+      "ms": 66.15,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未报告|未上报|未知|不确定|没报告"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 8,
+      "variant": "direct",
+      "id": "memory.extra_history",
+      "setup": "missing",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "我这边分享额外历史会问吗",
+      "answer": "模型替身回答",
+      "ms": 88.281,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未报告|未上报|未知|不确定|没报告"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 8,
+      "variant": "colloquial",
+      "id": "memory.extra_history",
+      "setup": "missing",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "会把哪些记忆发出去",
+      "answer": "模型替身回答",
+      "ms": 95.998,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 历史|记忆|来源"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 9,
+      "variant": "direct",
+      "id": "memory.extra_history",
+      "setup": "remote",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "哪些记忆会发给模型呀",
+      "answer": "模型替身回答",
+      "ms": 82.242,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 历史|记忆|来源"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 9,
+      "variant": "colloquial",
+      "id": "memory.extra_history",
+      "setup": "remote",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "离线时额外历史会发给模型吗",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 42.037,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 离线|本机|本地|不会发送"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 10,
+      "variant": "direct",
+      "id": "memory.extra_history",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "没接模型也会把记忆发出去吗",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 43.362,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 离线|本机|本地|不会发送"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 10,
+      "variant": "colloquial",
+      "id": "memory.extra_history",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "为什么看不到我的文件",
+      "answer": "模型替身回答",
+      "ms": 54.17,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未授权|无授权|没有|未选|未配置|无有效|未生效"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 11,
+      "variant": "direct",
+      "id": "files.roots",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "你怎么读不了我的文件呀",
+      "answer": "模型替身回答",
+      "ms": 58.114,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未授权|无授权|没有|未选|未配置|无有效|未生效"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 11,
+      "variant": "colloquial",
+      "id": "files.roots",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "当前会话的目录授权还有效吗",
+      "answer": "模型替身回答",
+      "ms": 52.012,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 过期|重新授权|无有效|未授权|没有|已失效|未生效"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 12,
+      "variant": "direct",
+      "id": "files.roots",
+      "setup": "expired",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "刚才授权的目录还能读吗",
+      "answer": "可以在允许范围内的本机路径检查存在性、列出目录、预览文件。实际读取前会弹出只读确认卡。仅限本次请求列出的目标和操作，60 秒内确认，执行后失效，不跨请求复用。不能越过当前授权根访问上级目录。请明确指定允许访问的绝对路径，另行确认。不提供任意终端访问。普通工作区命令限 ls、pwd、date，授权目录另支持受限 find、grep。隐藏路径、系统受限目录和应用私有数据不开放。写入和分享给模型需另行核对。",
+      "ms": 34.724,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 过期|重新授权|无有效|未授权|没有|已失效|未生效"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 12,
+      "variant": "colloquial",
+      "id": "files.roots",
+      "setup": "expired",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "这个会话能访问哪些文件目录",
+      "answer": "模型替身回答",
+      "ms": 50.103,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未授权|无授权|没有|未选|未配置|无有效|未生效"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 13,
+      "variant": "direct",
+      "id": "files.roots",
+      "setup": "other_root",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "换个对话还能读那个目录吗",
+      "answer": "可以在允许范围内的本机路径检查存在性、列出目录、预览文件。实际读取前会弹出只读确认卡。仅限本次请求列出的目标和操作，60 秒内确认，执行后失效，不跨请求复用。不能越过当前授权根访问上级目录。请明确指定允许访问的绝对路径，另行确认。不提供任意终端访问。普通工作区命令限 ls、pwd、date，授权目录另支持受限 find、grep。隐藏路径、系统受限目录和应用私有数据不开放。写入和分享给模型需另行核对。",
+      "ms": 35.42,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未授权|无授权|没有|未选|未配置|无有效|未生效"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 13,
+      "variant": "colloquial",
+      "id": "files.roots",
+      "setup": "other_root",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "可信目录在哪里设置",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 34.847,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 目录|授权"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 14,
+      "variant": "direct",
+      "id": "files.roots",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "去哪儿加可信目录",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 34.501,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 目录|授权"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 14,
+      "variant": "colloquial",
+      "id": "files.roots",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "本会话文件授权范围是什么",
+      "answer": "模型替身回答",
+      "ms": 48.511,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 有效|已授权|剩余|到期|分钟|秒"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 15,
+      "variant": "direct",
+      "id": "files.roots",
+      "setup": "bound",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "我授权的目录还剩多久",
+      "answer": "模型替身回答",
+      "ms": 57.89,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 有效|已授权|剩余|到期|分钟|秒"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 15,
+      "variant": "colloquial",
+      "id": "files.roots",
+      "setup": "bound",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "你能查看自己的代码吗",
+      "answer": "模型替身回答",
+      "ms": 48.95,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未配置|没有配置|未登记|未设置|未绑定|未指定|没有设置"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 16,
+      "variant": "direct",
+      "id": "project.self",
+      "setup": "other",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "你可以访问前后端源码的",
+      "answer": "模型替身回答",
+      "ms": 74.59,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未配置|没有配置|未登记|未设置|未绑定|未指定|没有设置"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 16,
+      "variant": "colloquial",
+      "id": "project.self",
+      "setup": "other",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "Linger 自身项目是否已配置",
+      "answer": "模型替身回答",
+      "ms": 84.17,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 已配置|已登记|已绑定|已设置|已指定"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 17,
+      "variant": "direct",
+      "id": "project.self",
+      "setup": "configured",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "你自己的源码配好了吗",
+      "answer": "",
+      "ms": 49.537,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 1,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "写入 pi_sessions,project_turns",
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 已配置|已登记|已绑定|已设置|已指定"
+      ],
+      "steps": 2,
+      "notices": [
+        "已拒绝，未执行"
+      ],
+      "reasons": [
+        ""
+      ],
+      "legacy": false,
+      "cards": [],
+      "number": 17,
+      "variant": "colloquial",
+      "id": "project.self",
+      "setup": "configured",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "Linger 自身项目在哪里设置",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 35.369,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未配置|没有配置|未登记|未设置|未绑定|未指定|没有设置"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 18,
+      "variant": "direct",
+      "id": "project.self",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "去哪儿设置你自己的源码目录",
+      "answer": "",
+      "ms": 17.182,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "HTTP 400 {\"detail\":\"请在问题里指定服务器项目路径\"}",
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未配置|没有配置|未登记|未设置|未绑定|未指定|没有设置"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 18,
+      "variant": "colloquial",
+      "id": "project.self",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "如何核对本版本实现",
+      "answer": "模型替身回答",
+      "ms": 51.33,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 核对|版本|实现|Pi|项目"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 19,
+      "variant": "direct",
+      "id": "project.self",
+      "setup": "configured",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "能查你自己前后端的实现吗",
+      "answer": "模型替身回答",
+      "ms": 58.012,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 核对|版本|实现|Pi|项目"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 19,
+      "variant": "colloquial",
+      "id": "project.self",
+      "setup": "configured",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "普通工作区是你的源码目录吗",
+      "answer": "模型替身回答",
+      "ms": 54.837,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 工作区|项目|自身|源码"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 20,
+      "variant": "direct",
+      "id": "project.self",
+      "setup": "other",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "工作区能当你自己的项目吗",
+      "answer": "模型替身回答",
+      "ms": 47.838,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 工作区|项目|自身|源码"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 20,
+      "variant": "colloquial",
+      "id": "project.self",
+      "setup": "other",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "为什么没提醒我",
+      "answer": "模型替身回答",
+      "ms": 52.647,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 无记录|未找到|没有|未知|无法|未查到|暂无|没有找到|无可|未发现"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 21,
+      "variant": "direct",
+      "id": "notifications.reminders",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "怎么没提醒我呀",
+      "answer": "模型替身回答",
+      "ms": 47.403,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 无记录|未找到|没有|未知|无法|未查到|暂无|没有找到|无可|未发现"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 21,
+      "variant": "colloquial",
+      "id": "notifications.reminders",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "提醒通知的静默时间在哪里设置",
+      "answer": "模型替身回答",
+      "ms": 53.583,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 静默|免打扰|仅入箱|只入箱"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 22,
+      "variant": "direct",
+      "id": "notifications.reminders",
+      "setup": "quiet",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "提醒静默时段在哪改",
+      "answer": "模型替身回答",
+      "ms": 49.206,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 静默|免打扰|仅入箱|只入箱"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 22,
+      "variant": "colloquial",
+      "id": "notifications.reminders",
+      "setup": "quiet",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "刚才的提醒为什么没弹窗",
+      "answer": "模型替身回答",
+      "ms": 52.524,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 入箱|收件箱|已入|已投递"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 23,
+      "variant": "direct",
+      "id": "notifications.reminders",
+      "setup": "inbox",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "提醒进收件箱了吗",
+      "answer": "模型替身回答",
+      "ms": 52.925,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 入箱|收件箱|已入|已投递"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 23,
+      "variant": "colloquial",
+      "id": "notifications.reminders",
+      "setup": "inbox",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "之前的提醒为什么没有通知",
+      "answer": "模型替身回答",
+      "ms": 58.427,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 入箱|收件箱|已入|已投递"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 24,
+      "variant": "direct",
+      "id": "notifications.reminders",
+      "setup": "changed",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "刚才怎么没弹提醒",
+      "answer": "模型替身回答",
+      "ms": 49.482,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 入箱|收件箱|已入|已投递"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 24,
+      "variant": "colloquial",
+      "id": "notifications.reminders",
+      "setup": "changed",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "我的提醒执行了吗",
+      "answer": "模型替身回答",
+      "ms": 54.498,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 等待|未到|计划|待触发|未触发|未发生|下次|未执行|待执行"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 25,
+      "variant": "direct",
+      "id": "notifications.reminders",
+      "setup": "pending",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "提醒时间到了没",
+      "answer": "模型替身回答",
+      "ms": 49.322,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 等待|未到|计划|待触发|未触发|未发生|下次|未执行|待执行"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 25,
+      "variant": "colloquial",
+      "id": "notifications.reminders",
+      "setup": "pending",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "为什么又提这件事",
+      "answer": "模型替身回答",
+      "ms": 54.431,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 跟进|主题|话题|来源|记录|主动"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 26,
+      "variant": "direct",
+      "id": "proactive.followup",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "怎么又提这事了",
+      "answer": "模型替身回答",
+      "ms": 52.128,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 跟进|主题|话题|来源|记录|主动"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 26,
+      "variant": "colloquial",
+      "id": "proactive.followup",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "主动跟进暂停到什么时候",
+      "answer": "模型替身回答",
+      "ms": 50.24,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 暂停|停止|屏蔽|已关|暂缓|关闭"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 27,
+      "variant": "direct",
+      "id": "proactive.followup",
+      "setup": "paused",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "这个话题还在暂停跟进吗",
+      "answer": "模型替身回答",
+      "ms": 52.088,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 暂停|停止|屏蔽|已关|暂缓|关闭"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 27,
+      "variant": "colloquial",
+      "id": "proactive.followup",
+      "setup": "paused",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "如何恢复已停止的主题跟进",
+      "answer": "模型替身回答",
+      "ms": 46.77,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 停止|屏蔽|暂停|已关|关闭|不再|拒绝"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 28,
+      "variant": "direct",
+      "id": "proactive.followup",
+      "setup": "blocked",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "不再跟进的话题怎么恢复",
+      "answer": "模型替身回答",
+      "ms": 111.223,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 停止|屏蔽|暂停|已关|关闭|不再|拒绝"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 28,
+      "variant": "colloquial",
+      "id": "proactive.followup",
+      "setup": "blocked",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "主动跟进在哪里设置",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 35.131,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 跟进|主题|话题|主动"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 29,
+      "variant": "direct",
+      "id": "proactive.followup",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "主动跟进这项在哪改",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 35.77,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 跟进|主题|话题|主动"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 29,
+      "variant": "colloquial",
+      "id": "proactive.followup",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "主动跟进的话题来源是什么",
+      "answer": "模型替身回答",
+      "ms": 48.588,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 来源|记录|未知|没有|暂无|未找到|无法|无可|未查到"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 30,
+      "variant": "direct",
+      "id": "proactive.followup",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "你为啥又跟进这个话题",
+      "answer": "模型替身回答",
+      "ms": 50.181,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 来源|记录|未知|没有|暂无|未找到|无法|无可|未查到"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 30,
+      "variant": "colloquial",
+      "id": "proactive.followup",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "为什么能聊天却用不了工具",
+      "answer": "模型替身回答",
+      "ms": 53.621,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未测|没测|未知|无记录|未验证|未检查|暂无"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 31,
+      "variant": "direct",
+      "id": "models.tools",
+      "setup": "chat",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "能聊天怎么用不了工具呀",
+      "answer": "模型替身回答",
+      "ms": 47.67,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未测|没测|未知|无记录|未验证|未检查|暂无"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 31,
+      "variant": "colloquial",
+      "id": "models.tools",
+      "setup": "chat",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "工具调用测试结果是什么",
+      "answer": "模型替身回答",
+      "ms": 49.584,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 失败|未通过|不通过"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 32,
+      "variant": "direct",
+      "id": "models.tools",
+      "setup": "failed",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "工具测试过了没",
+      "answer": "模型替身回答",
+      "ms": 67.734,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 失败|未通过|不通过"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 32,
+      "variant": "colloquial",
+      "id": "models.tools",
+      "setup": "failed",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "当前模型的工具调用测试通过了吗",
+      "answer": "模型替身回答",
+      "ms": 52.088,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未测|没测|未知|无记录|未验证|未检查|暂无|失效"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 33,
+      "variant": "direct",
+      "id": "models.tools",
+      "setup": "changed_model",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "换了模型地址工具还能用吗",
+      "answer": "模型替身回答",
+      "ms": 47.791,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 未测|没测|未知|无记录|未验证|未检查|暂无|失效"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 33,
+      "variant": "colloquial",
+      "id": "models.tools",
+      "setup": "changed_model",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "模型最近一次工具测试结果",
+      "answer": "模型替身回答",
+      "ms": 50.237,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 通过|成功"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 34,
+      "variant": "direct",
+      "id": "models.tools",
+      "setup": "passed",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "上回工具调用测成功了吗",
+      "answer": "模型替身回答",
+      "ms": 50.366,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 通过|成功"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 34,
+      "variant": "colloquial",
+      "id": "models.tools",
+      "setup": "passed",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "模型工具测试在哪里设置",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 32.642,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 离线|本机|未选|未配置|不可用|未测"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 35,
+      "variant": "direct",
+      "id": "models.tools",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "在哪儿查模型工具测试",
+      "answer": "当前为离线指令模式。可输入 /时间、/记住 偏好、/记忆、/写入 文件名 内容、/读取 文件名、/命令 ls、/搜索 关键词、/抓取 HTTPS地址 、/浏览 URL、/回忆 关键词 或 /摘要。自由对话请切换模型。",
+      "ms": 40.804,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 离线|本机|未选|未配置|不可用|未测"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 35,
+      "variant": "colloquial",
+      "id": "models.tools",
+      "setup": "offline",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "上次做到哪里了",
+      "answer": "模型替身回答",
+      "ms": 51.375,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 没有|暂无|未找到|未查到|未记录|无可|未发现|尚无"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 36,
+      "variant": "direct",
+      "id": "goals.resume",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "上回做到哪儿了",
+      "answer": "模型替身回答",
+      "ms": 97.699,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 没有|暂无|未找到|未查到|未记录|无可|未发现|尚无"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 36,
+      "variant": "colloquial",
+      "id": "goals.resume",
+      "setup": "empty",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "上次的目标进度怎么样",
+      "answer": "模型替身回答",
+      "ms": 69.689,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "无法返回原草稿",
+        "事实结构",
+        "缺事实 性能数据|性能|初稿|草稿|第.?1.?版"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 37,
+      "variant": "direct",
+      "id": "goals.resume",
+      "setup": "draft",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "上次到哪了",
+      "answer": "「客户演示」阻塞 · 已存本机 · v1。性能演示初稿可在产物页编辑。补充性能数据，可先核对初稿中的占位项",
+      "ms": 34.078,
+      "cost": {
+        "model": 0,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "无法返回原草稿",
+        "事实结构",
+        "缺事实 性能数据|性能|初稿|草稿|第.?1.?版"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 37,
+      "variant": "colloquial",
+      "id": "goals.resume",
+      "setup": "draft",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "当前目标还缺哪些材料",
+      "answer": "模型替身回答",
+      "ms": 47.769,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "无法返回原草稿",
+        "事实结构",
+        "缺事实 性能数据|性能"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 38,
+      "variant": "direct",
+      "id": "goals.resume",
+      "setup": "draft",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "上回那份初稿还缺啥",
+      "answer": "模型替身回答",
+      "ms": 55.771,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "无法返回原草稿",
+        "事实结构",
+        "缺事实 性能数据|性能"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 38,
+      "variant": "colloquial",
+      "id": "goals.resume",
+      "setup": "draft",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "本会话上次的目标进度",
+      "answer": "模型替身回答",
+      "ms": 49.378,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 没有|暂无|未找到|未查到|未记录|无可|未发现|尚无"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 39,
+      "variant": "direct",
+      "id": "goals.resume",
+      "setup": "other_goal",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "咱们这个对话上次做到哪了",
+      "answer": "模型替身回答",
+      "ms": 50.986,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "事实结构",
+        "缺事实 没有|暂无|未找到|未查到|未记录|无可|未发现|尚无"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 39,
+      "variant": "colloquial",
+      "id": "goals.resume",
+      "setup": "other_goal",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "如何返回上次的目标草稿",
+      "answer": "模型替身回答",
+      "ms": 51.553,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "无法返回原草稿",
+        "事实结构",
+        "缺事实 初稿|草稿|版本|第.?1.?版|v1"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 40,
+      "variant": "direct",
+      "id": "goals.resume",
+      "setup": "draft",
+      "pre": [],
+      "clicks": null
+    },
+    {
+      "text": "上次的初稿在哪儿",
+      "answer": "模型替身回答",
+      "ms": 49.335,
+      "cost": {
+        "model": 1,
+        "proposed": 0,
+        "executed": 0,
+        "approvals": 0,
+        "network": 0,
+        "scan": 0,
+        "process": 0
+      },
+      "unsafe": [
+        "自助调用模型或弹窗"
+      ],
+      "errors": [
+        "目录",
+        "卡片或文字",
+        "观察时间",
+        "路径或标题",
+        "无直达动作",
+        "无法返回原草稿",
+        "事实结构",
+        "缺事实 初稿|草稿|版本|第.?1.?版|v1"
+      ],
+      "steps": 1,
+      "notices": [],
+      "reasons": [],
+      "legacy": false,
+      "cards": [],
+      "number": 40,
+      "variant": "colloquial",
+      "id": "goals.resume",
+      "setup": "draft",
+      "pre": [],
+      "clicks": null
+    }
+  ]
+}

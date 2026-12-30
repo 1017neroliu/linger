@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import agent
 import recall
-from core import proactive, notification_policy as policy
+from core import agenda, proactive, goal_service, notification_policy as policy
 from core.experience import paused
 from core.continuity import suggestion
 import studio
@@ -30,25 +30,9 @@ def plain(line):
 
 
 def goals(store):
-    result = store.rows("""SELECT g.id,g.sid,g.title,g.plan,d.id draft,
-    (SELECT body FROM versions WHERE draft=d.id ORDER BY revision DESC LIMIT 1) body
-    FROM goals g LEFT JOIN drafts d ON d.goal=g.id WHERE g.done=0 ORDER BY g.id DESC""")
+    result = goal_service.listing(store, active=True)
     for g in result:
-        body = g.pop("body") or ""
-        lines = body.splitlines()
-        step = ""
-        for i, line in enumerate(lines):
-            if re.search(r"下一步|待办|接下来|下一项|\[ \]", line):
-                step = re.sub(
-                    r"^\s*[-*# ]*(?:下一步|待办|接下来|下一项|\[ \])[ ：:]*", "", line
-                ).strip()
-                if not step:
-                    step = next((v for v in lines[i + 1 :] if v.strip()), "")
-                if step:
-                    break
-        g["step"] = plain(step or ("查看最新成果，确认下一步" if body else g["plan"]))[
-            :120
-        ]
+        g['step'] = plain(g['step'])[:120]
     return result
 
 
@@ -76,7 +60,8 @@ def sources(store):
         put("进行中的目标", g["title"] + " · " + g["step"], g["sid"])
     for r in store.rows("SELECT * FROM relations ORDER BY id DESC LIMIT 12"):
         put("你记录的关系", r["person"] + " " + r["link"] + " " + r["other"])
-    for name, body in store.notes(archive=True).items():
+    from memory.personal import visible_notes
+    for name, body in visible_notes(store, store.notes(archive=True)).items():
         for line in reversed(body.splitlines()):
             put(
                 {"USER.md": "你的偏好", "MEMORY.md": "长期记忆"}.get(name, "你的日记"),
@@ -87,6 +72,8 @@ def sources(store):
     for m in store.rows(
         """SELECT m.* FROM messages m LEFT JOIN session_flags f ON f.sid=m.sid WHERE m.role='user' AND coalesce(f.archived,0)=0 AND m.content NOT LIKE '/%' AND m.content NOT LIKE '一起开始「%'  AND NOT EXISTS(SELECT 1 FROM pi_sessions p WHERE p.sid=m.sid) AND NOT EXISTS(SELECT 1 FROM peers p WHERE p.sid=m.sid) AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.sid=m.sid AND n.id>m.id AND n.role='user' AND (n.content LIKE '%已完成%' OR n.content LIKE '%取消%' OR n.content LIKE '%搞定%')) ORDER BY m.id DESC LIMIT 80"""
     ):
+        if goal_service.managed_source(store, m["id"]):
+            continue
         if store.rows(
             "SELECT 1 FROM excluded WHERE digest=?",
             recall.signature(f"会话 {m['sid']} · 消息 {m['id']}", m["content"]),
@@ -213,15 +200,13 @@ def routes(app, store, active):
         stamp = time.time()
         settings = policy.state(db)
         rhythm = {k: settings[k] for k in ("start", "end", "cap")}
+        rhythm["reminder_channel"] = policy.reminder_channel(settings)
         rhythm["summary"] = policy.history(db, settings, datetime.fromtimestamp(stamp))[0]
         if settings["until"] > stamp:
             rhythm["reducedUntil"] = datetime.fromtimestamp(settings["until"]).strftime(
                 "%m-%d %H:%M"
             )
-        reminders = store.rows(
-            "SELECT text,due,sid,status FROM jobs WHERE kind='reminder' AND status IN ('等待中','运行中','完成') AND date(due,'unixepoch','localtime')=date(?,'unixepoch','localtime') ORDER BY due",
-            stamp,
-        )
+        schedule = agenda.query(store, datetime.fromtimestamp(stamp).date())
         counts = store.rows(
             """SELECT count(*) FILTER (WHERE seen=0 AND later<=?) unread,
                       count(*) FILTER (WHERE seen=0 AND later<=? AND kind='提醒') pending,
@@ -238,7 +223,8 @@ def routes(app, store, active):
             focus=suggestion(store),
             goals=goals(store),
             ideas=ideas(store),
-            reminders=reminders,
+            **schedule,
+            legacy_quiet=db.execute("SELECT count(*) FROM jobs WHERE kind='reminder' AND quiet=1 AND status='等待中'").fetchone()[0],
             rhythm=rhythm,
             pending_items=store.rows(
                 "SELECT id,title FROM activity_items WHERE seen=0 AND later<=? ORDER BY id DESC LIMIT 2",
@@ -415,7 +401,7 @@ def routes(app, store, active):
                 return None
             db.execute(f"UPDATE activity_items SET announced=1 WHERE {condition}", (t,))
             policy.record(db, datetime.fromtimestamp(t), rows)
-            if r["until"] <= t or any(row["kind"] != "提醒" for row in rows):
+            if any(row["kind"] != "提醒" for row in rows):
                 day = datetime.fromtimestamp(t).date().isoformat()
                 n = r["count"] if day == r["day"] else 0
                 db.execute("UPDATE rhythm SET count=?,last=?,day=?", (n + 1, t, day))
@@ -436,7 +422,11 @@ def routes(app, store, active):
         }
         args = [] if folder == "all" else [time.time()]
         return store.rows(
-            "SELECT id,sid,draft,kind,title,stamp,seen,later FROM activity_items "
+            "SELECT id,sid,draft,kind,title,stamp,seen,later,"
+            "EXISTS(SELECT 1 FROM quality_events WHERE item=activity_items.id AND scene='reminder' AND confirmed=0 "
+            "AND (SELECT enabled FROM quality_settings WHERE id=1)) AS awaiting_confirmation,"
+            "EXISTS(SELECT 1 FROM quality_events WHERE item=activity_items.id AND scene='proactive' AND status='pending' "
+            "AND (SELECT enabled FROM quality_settings WHERE id=1)) AS awaiting_feedback FROM activity_items "
             f"WHERE (?=0 OR id<?) AND {filters[folder]} ORDER BY id DESC LIMIT 50",
             before, before, *args,
         )
@@ -445,6 +435,7 @@ def routes(app, store, active):
     async def activity_detail(ident: int):
         rows = store.rows(
             """SELECT a.*,l.design,l.job,l.runs,
+                      (SELECT id FROM proactive_review WHERE activity=a.id) proactive_id,
                       CASE WHEN json_valid(d.base) THEN json_extract(d.base,'$.kind') END AS image_task
                FROM activity_items a LEFT JOIN activity_links l ON l.item=a.id
                LEFT JOIN design_tasks d ON d.id=l.design WHERE a.id=?""",
@@ -458,10 +449,12 @@ def routes(app, store, active):
     async def read(ident: int, action: Literal["open", "later", "unread", "read"]):
         later = time.time() + 3600 if action == "later" else 0
         if not db.execute(
-            "UPDATE activity_items SET seen=?,later=?,announced=? WHERE id=?",
+            "UPDATE activity_items SET seen=?,later=?,announced=CASE WHEN kind='目标变化' THEN 1 ELSE ? END WHERE id=?",
             (int(action in ("read", "open")), later, int(action != "later"), ident),
         ).rowcount:
             raise HTTPException(404, "动态不存在")
+        if action in ("read", "open"):
+            db.execute("UPDATE quality_events SET seen=1 WHERE item=? AND scene='reminder' AND (SELECT enabled FROM quality_settings WHERE id=1)", (ident,))
         return await activity_detail(ident)
 
     @app.post("/api/sessions/manage")

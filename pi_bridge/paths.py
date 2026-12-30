@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from . import workspace, preview
+from core import decision_events
 
 LISTING_TTL = 1800
 
@@ -431,6 +432,7 @@ def scoped_path(store, sid, raw):
     return store.workspace / rel, None
 
 
+@decision_events.tracked
 async def check_once(run, request):
     from core.session_root import scoped as session_scoped
 

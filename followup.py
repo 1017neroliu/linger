@@ -4,7 +4,9 @@ from datetime import date, datetime, timedelta
 import re
 import hashlib
 from recall import signature
+from memory import followup_state as state, turn_topics
 from core.experience import paused
+from core.goal_service import managed_source
 from weekend import CITIES
 from studio import expired
 
@@ -27,6 +29,19 @@ PRIVATE = r"\[隐私\]|\[密钥\]|隐私|保密|别记|不记录|密码|住址|�
 
 def candidate(store, now):
     today = date.fromisoformat(now[:10])
+    stamp = datetime.fromisoformat(now).timestamp()
+    if not store.rows("SELECT 1 FROM sqlite_master WHERE name='followup_state'"):
+        from discovery import SCHEMA
+
+        store.db.executescript(SCHEMA + turn_topics.SCHEMA)
+    if turn_topics.ingest(store, stamp)[1]:
+        return None
+
+    muted = state.muted(store, stamp)
+
+    def stopped(label):
+        return state.pair(label) in muted or state.blocked(store, label, stamp)
+
     week = today - timedelta(days=today.weekday())
     excluded = {x["digest"] for x in store.rows("SELECT digest FROM excluded")}
     recent = store.rows(
@@ -37,7 +52,6 @@ def candidate(store, now):
         return None
     seen = {x["result"] for x in recent}
     choices = []
-    closed = set()
     outcomes = {}
     blocked = set()
     rows = store.rows(
@@ -49,19 +63,21 @@ def candidate(store, now):
     for r in rows:
         text = store.clean(r["content"])
         sid = r["sid"]
-        if paused(store,sid):
+        if paused(store, sid) or managed_source(store, r["id"]) or store.rows(
+            """SELECT 1 FROM session_flags WHERE sid=? AND archived=1
+            UNION SELECT 1 FROM peers WHERE sid=? UNION SELECT 1 FROM message_attachments WHERE mid=?""",
+            sid,
+            sid,
+            r["id"],
+        ):
             continue
         if signature(f"会话 {sid} · 消息 {r['id']}", text) in excluded or re.search(
             PRIVATE, text
         ):
             continue
-        if re.search(STOP, text):
-            closed.add(sid)
-            for topic, pattern in TOPICS.items():
-                if re.search(pattern, text, re.I):
-                    blocked.add(topic)
-            if any(c in text for c in CITIES):
-                blocked.add("出游")
+        if re.search(r"比如|假如|如果|转述|引用|[“”「」]", text):
+            continue
+        if re.search(state.STOP + "|" + state.DONE + "|" + STOP, text):
             continue
         outcome = outcomes.get(sid)
         outcomes[sid] = bool(
@@ -71,8 +87,6 @@ def candidate(store, now):
             )
             and not re.search("没|是否|如果|假如|[?？吗]", text)
         )
-        if sid in closed:
-            continue
         when = date.fromisoformat(r["created"][:10])
         age = (today - when).days
         topic = next(
@@ -92,6 +106,13 @@ def candidate(store, now):
             continue
         city = next((c for c in CITIES if c in text), None) if topic == "出游" else None
         label = (city or "") + topic
+        if (
+            stopped(label)
+            or stopped(topic)
+            or (city and stopped(city))
+            or stopped(text)
+        ):
+            continue
         previous_week = week - timedelta(days=7) <= when < week
         status = "仅提过，未确认是否成行或完成"
         if re.search(
@@ -120,14 +141,20 @@ def candidate(store, now):
             )
         )
     # 用户在现有记忆中明确写下的跟进事项不限于预设兴趣类别。
-    for name, body in store.notes().items():
-        for line in body.splitlines():
+    from memory.personal import visible_notes
+    for name, body in visible_notes(store, store.notes()).items():
+        for number, line in enumerate(body.splitlines(), 1):
+            if (
+                signature(name, line) in excluded
+                or signature(f"{name}:{number}", line) in excluded
+            ):
+                continue
             m = re.fullmatch(r"[-* ]*跟进[：:]\s*(.{2,100})", line.strip())
             if not m or expired(line) or re.search(PRIVATE + "|" + STOP, line):
                 continue
             label = m[1]
             key = "记忆-" + hashlib.sha256(label.encode()).hexdigest()[:16]
-            if key in seen:
+            if key in seen or stopped(label):
                 continue
             choices.append(
                 (

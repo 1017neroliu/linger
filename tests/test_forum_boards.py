@@ -26,13 +26,13 @@ def test_direct_forums():
         and v["replies"] == 15
         and "content" not in v
     )
-    (l,) = news.parse(
+    (linux_topic,) = news.parse(
         forums.LINUX, json.dumps({"topic_list": {"topics": topics}}).encode()
     )
     assert (
-        l["url"] == "https://linux.do/t/topic/9"
-        and l["views"] == 32
-        and l["replies"] == 12
+        linux_topic["url"] == "https://linux.do/t/topic/9"
+        and linux_topic["views"] == 32
+        and linux_topic["replies"] == 12
     )
     assert all(news.SOURCES[name][1] == 600 for name in forums.BOARDS)
 

@@ -35,6 +35,12 @@ class Exclude(BaseModel):
 def lifecycle(jobs):
     @asynccontextmanager
     async def lifespan(app):
+        with runtime.owner(jobs.store.root):
+            async with running(app):
+                yield
+
+    @asynccontextmanager
+    async def running(app):
         log = runtime.runtime_log(jobs.store.root)
         log.info("服务启动")
         from pi_bridge import improvement, releases
@@ -45,38 +51,23 @@ def lifecycle(jobs):
         jobs.store.db.execute("UPDATE execution_trace SET state='中断待核' WHERE state IN ('待执行','等待确认','已批准')")
         app.state.restarting = False
         from core import recovery, improvement_signals
-        signals_task=asyncio.create_task(improvement_signals.maintain(jobs.store,log))
-        recovery_task = asyncio.create_task(recovery.maintain(app, jobs.store, log))
-        task = asyncio.create_task(runtime.supervise(app, jobs, log))
-        app.state.scheduler = task
-        extraction=asyncio.create_task(candidates.maintain(jobs.store))
-        proactive_task = asyncio.create_task(proactive.maintain(app, jobs))
-        news_task = asyncio.create_task(app.state.news_watch.maintain())
-        indexing = asyncio.create_task(index.maintain(jobs.store))
-        vector_worker = asyncio.create_task(embeddings.maintain(jobs.store))
-        embedding = asyncio.create_task(semantic.maintain(jobs.store))
+        workers = runtime.Workers(app, log)
+        workers.start('signals', improvement_signals.maintain, jobs.store, log)
+        workers.start('recovery', recovery.maintain, app, jobs.store, log)
+        app.state.scheduler = workers.start('scheduler', runtime.supervise, app, jobs, log)
+        workers.start('extraction', candidates.maintain, jobs.store)
+        workers.start('proactive', proactive.maintain, app, jobs)
+        workers.start('news', app.state.news_watch.maintain)
+        workers.start('index', index.maintain, jobs.store)
+        workers.start('vectors', embeddings.maintain, jobs.store)
+        workers.start('semantic', semantic.maintain, jobs.store, optional=True)
         discovery = getattr(app.state, "discovery", None)
-        discovery_task = (
-            asyncio.create_task(discovery.scheduler()) if discovery else None
-        )
+        if discovery:
+            workers.start('discovery', discovery.scheduler)
         try:
             yield
         finally:
-            signals_task.cancel()
-            await asyncio.gather(signals_task,return_exceptions=True)
-            recovery_task.cancel()
-            await asyncio.gather(recovery_task, return_exceptions=True)
-            task.cancel()
-            proactive_task.cancel()
-            news_task.cancel()
-            extraction.cancel()
-            indexing.cancel()
-            embedding.cancel()
-            vector_worker.cancel()
-            await asyncio.gather(task, proactive_task, news_task, extraction, indexing, embedding, vector_worker, return_exceptions=True)
-            if discovery_task:
-                discovery_task.cancel()
-                await asyncio.gather(discovery_task, return_exceptions=True)
+            await workers.stop()
             pending = list(getattr(app.state, "design_tasks", {}).values())
             for work in pending:
                 work.cancel()
@@ -96,7 +87,9 @@ def routes(app, jobs):
     @app.get("/api/jobs")
     async def items():
         rows = db.rows(
-            "SELECT id,sid,kind,text,provider,due,cron,quiet,status,result,runs FROM jobs ORDER BY id DESC"
+            """SELECT id,sid,kind,text,provider,due,cron,quiet,status,result,runs,
+            (SELECT max(scheduled_at) FROM reminder_occurrences WHERE job_id=jobs.id) scheduled_at
+            FROM jobs ORDER BY id DESC"""
         )
 
         parts = {x["job"]: x["body"] for x in db.rows("SELECT * FROM job_parts")}
@@ -108,6 +101,18 @@ def routes(app, jobs):
             if row["id"] in jobs.progress and row["kind"] == "agent":
                 row["received"] = jobs.progress[row["id"]]
         return rows
+
+    @app.post("/api/jobs/{ident}/confirm-reminder")
+    async def confirm_reminder(ident: int, request: Retry):
+        with db.db as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute(
+                "UPDATE jobs SET quiet=0 WHERE id=? AND kind='reminder' AND quiet=1 AND runs=? AND status='等待中'",
+                (ident, request.runs),
+            ).rowcount:
+                raise HTTPException(409, "提醒已变化，请刷新后重新核对")
+            db.audit(None, f"提醒 #{ident}", "已确认移除旧的结果去重选项")
+        return True
 
     @app.post("/api/jobs/{ident}/again")
     async def again(ident: int, request: Retry):
@@ -194,21 +199,21 @@ def routes(app, jobs):
 
     @app.post("/api/exclude")
     async def exclude(item: Exclude):
-        from recall import signature
-
-        row = db.db.execute(
-            "SELECT * FROM recall_docs WHERE digest=? AND file IS NOT NULL",
-            (item.digest,),
-        ).fetchone()
-        if row and (doc := index.resolve(db, row, {})):
-            # 即使尚未建成锚点，按文件与正文的排除也应跨行号变化保留。
-            db.db.execute(
-                "INSERT OR IGNORE INTO excluded VALUES(?)",
-                (signature(row["file"], doc["text"]),),
-            )
-        db.db.execute("INSERT OR IGNORE INTO excluded VALUES(?)", (item.digest,))
+        from memory.forget import exclude_source
         from core import experience
 
-        experience.invalidate(db)
+        await index.drain(db)
+        index.files(db)
+        with db.db as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM recall_docs WHERE digest=?", (item.digest,)).fetchone()
+            doc = index.resolve(db, row, {}) if row else None
+            if doc:
+                message = conn.execute("SELECT sid FROM messages WHERE id=?", (row["mid"],)).fetchone()
+                exclude_source(db, item.digest, mid=row["mid"], sid=message[0] if message else None,
+                               file=row["file"], body=doc["text"])
+            elif not conn.execute("SELECT 1 FROM excluded WHERE digest=?", (item.digest,)).fetchone():
+                raise HTTPException(409, "来源已变化，请重新检索")
+            experience.invalidate(db)
         db.audit(None, "记忆检索", "排除来源")
         return True

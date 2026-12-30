@@ -7,6 +7,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.session_root import approve
+from core import decision_events
 from identity import address_field, read_profile
 
 
@@ -216,6 +217,7 @@ async def generate(run, instruction):
         raise ValueError("模型未返回有效表达式及样例") from exc
 
 
+@decision_events.tracked
 async def execute(run, tool, body):
     validate(tool)
     if run.store.clean(tool.model_dump_json()) != tool.model_dump_json():
@@ -239,6 +241,7 @@ async def execute(run, tool, body):
         ).fetchone()
         if row != run.skill:
             raise ValueError("技能已停用或版本已变化")
+    decision_events.start("run_transform")
     result = await sandbox(tool, body.splitlines())
     run.store.audit(
         run.sid, "隔离文本工具", f"样例通过 {len(checked)} 项 · 已处理 {len(result)} 行"

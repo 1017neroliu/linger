@@ -113,11 +113,13 @@ def resolve_query(store, sid: int, text: str) -> str:
         and RETRY.search(text)
         and not UNSAFE.search(text)
     ):
-        for (prior,) in store.db.execute(
-            "SELECT content FROM messages WHERE sid=? AND role='user' ORDER BY id DESC LIMIT 5",
+        from memory.context import visible
+        for row in store.db.execute(
+            "SELECT id,role,content FROM messages WHERE sid=? AND role='user' ORDER BY id DESC LIMIT 5",
             (sid,),
         ):
-            if prior != text and is_question(prior):
+            prior = row["content"]
+            if prior != text and is_question(prior) and visible(store, sid, row):
                 return prior
     return ""
 
@@ -137,6 +139,7 @@ def evidence_text(text: str, *, history=False) -> bool:
 
     if (
         not text.strip()
+        or text.startswith("[反馈 #")
         or UNSAFE.search(text)
         or expired(text)
         or re.search(
@@ -189,7 +192,7 @@ def visible_notes(store, notes: dict) -> dict:
     result = {name: [] for name in notes}
     for row in file_rows(store, notes, hidden):
         line = row["text"]
-        if not line.startswith(("[已过期]", "[隐私]")) and not expired(line):
+        if not line.startswith(("[已过期]", "[隐私]", "[反馈 #")) and not expired(line):
             result[row["file"]].append(line)
     return {name: "\n".join(lines) for name, lines in result.items()}
 

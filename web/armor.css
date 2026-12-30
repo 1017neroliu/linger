@@ -73,9 +73,6 @@
     transform: scaleX(1.1);
     transform-origin: left;
   }
-  .brand img {
-    filter: drop-shadow(0 0 10px #00deff44);
-  }
   #new,
   .primary,
   #send {

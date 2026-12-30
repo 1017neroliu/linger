@@ -137,7 +137,7 @@ def routes(app, jobs, active):
     async def state():
         services = [r["name"] for r in store.rows("SELECT name FROM integrations")]
         return dict(
-            skills=store.rows("SELECT * FROM skills ORDER BY name"),
+            skills=store.rows("SELECT s.*,coalesce(m.maintainer,'本人') maintainer,m.verified_revision FROM skills s LEFT JOIN skill_metadata m USING(name) ORDER BY s.name"),
             services=services,
             scopes=(
                 remote.get(store, "google")["scopes"] if "google" in services else []

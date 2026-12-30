@@ -573,6 +573,7 @@ function capabilityPanel(models, revision) {
           note.textContent = err.message;
         } finally {
           e.target.disabled = false;
+          readAvailability();
           await draw();
         }
       });
