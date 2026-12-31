@@ -10,3 +10,10 @@ reports/
 
 .venv313/
 .python313/
+
+# 本机 OCR 语言包和浏览器回归截图，保留验证文档与测试源码
+*.traineddata
+/docs/verification/**/*.png
+/docs/verification/**/*.webp
+/docs/verification/*-v2/results.json
+/docs/verification/*-self-help-results.json

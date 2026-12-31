@@ -13,6 +13,8 @@ chmod +x run.sh
 ./run.sh
 ```
 
+仓库已包含 `web/art/` 主题插画和 `web/components/` 日程组件，日常启动无需安装 Node.js。修改 `frontend/today.ts` 或前端依赖后，在项目根目录用 Node.js 22.12 或更高的兼容版本运行 `npm ci && npm run build`，将生成的 `today.js` 和 `LICENSES.md` 一起提交。构建会清空 `web/components/`，请勿在该目录存放手写文件。参见[主题验证记录](docs/verification/2026-12-30-theme-collection.md)和[伙伴布局验证记录](docs/verification/2026-12-30-companion-ui.md)。
+
 打开 http://127.0.0.1:8765/ 。前台运行时按 Ctrl+C 停止。可用 `PORT=8877 LINGER_DATA=/私有目录/linger ./run.sh` 改端口和数据路径。只运行一个进程。当前采用本机虚拟环境，方便直接连接本机 Ollama。未配置 Docker、开机自启或远程访问。
 
 - **Ollama** 请在本机 `127.0.0.1:11434` 启动服务，在设置里填写已安装的模型名，默认示例为 `qwen3:8b`。灵儿不自动下载模型。
