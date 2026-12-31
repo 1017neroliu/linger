@@ -20,7 +20,7 @@ import identity
 import live
 import pi_bridge
 from pi_bridge import improvement, history as project_history, paths
-from core import capabilities, receipts, report_sources, model_roles, workflows, experience, execution, intent, plan_review, conversation, continuity as progress
+from core import capabilities, receipts, report_sources, model_roles, workflows, experience, execution, intent, plan_review, conversation, continuity as progress, state_machines
 from memory import graph, rerank, embeddings, service_profiles
 from memory import facts, forget, summaries
 import stage3
@@ -418,6 +418,23 @@ def create_app(root=None):
     @app.get("/api/audit")
     async def audit():
         return db.rows("SELECT * FROM audit ORDER BY id DESC LIMIT 100")
+
+    @app.get("/api/state-machines")
+    async def state_machines_snapshot():
+        """只读状态目录和当前运行快照，供诊断工具与 Agent 检查上下文。"""
+        return {
+            "machines": state_machines.catalog(),
+            "runtime": {
+                "active_chats": [
+                    run.state_snapshot()
+                    for run in active.values()
+                    if hasattr(run, "state_snapshot")
+                ],
+                "jobs_running": len(jobs.running),
+                "news_checking": app.state.news_watch.lock.locked(),
+                "discovery_running": bool(app.state.discovery.progress.get("running")),
+            },
+        }
 
     @app.get('/api/audit/{trace}')
     async def request_audit(trace: str):

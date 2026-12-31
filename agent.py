@@ -12,7 +12,7 @@ import followup
 from core.model_gateway import ModelGateway
 
 import budget
-from core import experience, model_roles, notification_policy, receipts, session_root, file_access
+from core import experience, model_roles, notification_policy, receipts, session_root, file_access, state_machines
 from core.research import Research
 from core.execution import Execution, Trace
 import studio
@@ -239,6 +239,8 @@ class Run:
         self.store = store
         self.sid = sid
         self.tool_name = ""
+        self.phase = "created"
+        self.phase_history = []
         self.model_requested = False
         self.unverified = ""
         self.pending = {}
@@ -333,7 +335,34 @@ class Run:
             self.store.set_message_source(self.partial_id, self.provider)
         self.saved_at = self.progress_at
 
+    def state_snapshot(self) -> dict:
+        return {
+            "sid": self.sid,
+            "trace": self.trace_id,
+            "phase": self.phase,
+            "tool": self.tool_name or "",
+            "provider": self.provider or self.kind or "offline",
+            "waiting_for_approval": bool(self.pending),
+            "history": [entry.copy() for entry in self.phase_history],
+        }
+
+    def _record_phase(self, label: str) -> None:
+        phase = state_machines.normalize_run_phase(label)
+        if phase != self.phase:
+            self.phase_history.append({
+                "from": self.phase, "to": phase, "at": time.time(),
+                "label": label if label in state_machines.RUN_PHASES else "处理中",
+            })
+            del self.phase_history[:-20]
+            self.phase = phase
+
     def send(self, kind, value):
+        if kind == "state" and value != "空闲":
+            self._record_phase(str(value))
+        elif kind == "approval":
+            self._record_phase("等待确认")
+        elif kind == "close" and self.phase == "waiting" and not self.pending:
+            self._record_phase("工作中")
         if hasattr(self, "quality_started"):
             if kind == "text" and value.strip() and self.first_ms is None:
                 self.first_ms = (time.monotonic() - self.quality_started) * 1000
@@ -2062,5 +2091,6 @@ class Run:
                 "请求 " + self.trace_id + " · " + (self.provider or self.kind),
                 f"{outcome} · {int((time.monotonic()-started)*1000)} ms",
             )
+            self._record_phase(outcome)
             self.send("state", "空闲")
             self.queue.put_nowait(None)
