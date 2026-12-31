@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 180" fill="none" stroke="#deb874" stroke-width="1.4">
+  <defs><g id="fan"><path d="M100 162 17 95 25 70 49 68 52 45 75 43 100 16 125 43 148 45 151 68 175 70 183 95Z"/>
+    <path d="M17 94H0M175 70H266M176 78H244M178 86H220M100 162 25 70m75 92L49 68m51 94L52 45m48 117L75 43m25 119L125 43m-25 119 48-117m-48 117 51-94m-51 94 75-92M100 16V162"/>
+    <path fill="#dda454" fill-opacity=".26" d="m100 162-14-88 14-27 14 27Z"/><path fill="#f1cf85" d="m100 75 5 13-5 42-5-42Z"/><path d="m202 44 4-9 4 9-4 9Z"/></g></defs>
+  <use href="#fan"/><use href="#fan" transform="translate(800 0) scale(-1 1)"/>
+</svg>

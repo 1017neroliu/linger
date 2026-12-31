@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 180" fill="none">
+  <defs><g id="vine"><path d="M0 5Q55 82 187 22M79 43Q41 80 51 137M122 38Q99 76 122 96" stroke="#807aaa" stroke-width="2"/>
+    <path fill="#69ae99" d="M40 34Q69-1 94 16 72 48 40 34M105 41Q126 10 153 16 131 41 105 41M104 50Q65 42 80 77 101 79 104 50"/>
+    <g fill="#9867d4"><ellipse cx="67" cy="60" rx="13" ry="10"/><ellipse cx="46" cy="81" rx="12" ry="15"/><ellipse cx="58" cy="106" rx="11" ry="14"/><ellipse cx="109" cy="50" rx="12" ry="14"/><ellipse cx="123" cy="76" rx="10" ry="12"/></g>
+    <g fill="#cf9dff"><ellipse cx="48" cy="53" rx="15" ry="12"/><ellipse cx="65" cy="82" rx="13" ry="17"/><ellipse cx="45" cy="115" rx="9" ry="13"/><ellipse cx="52" cy="139" rx="6" ry="10"/><ellipse cx="132" cy="53" rx="15" ry="12"/><ellipse cx="106" cy="77" rx="9" ry="11"/><ellipse cx="122" cy="98" rx="6" ry="8"/></g>
+    <path fill="#b56497" d="M178 76q18 5 21 17-19 2-21-17M161 121q-10 22-26 17 10-17 26-17"/></g></defs>
+  <use href="#vine"/><use href="#vine" transform="translate(800 18) scale(-.87 .87)"/>
+</svg>
